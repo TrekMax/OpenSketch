@@ -1,0 +1,114 @@
+import Foundation
+import OpenSketchCore
+
+/// Bounded XML resource index; references are resolved locally, never fetched.
+final class SVGResources: NSObject, XMLParserDelegate {
+    final class Element {
+        let name: String
+        let attributes: [String: String]
+        let line: Int
+        var content: [Content] = []
+        init(_ name: String, _ attributes: [String: String], line: Int) {
+            self.name = name; self.attributes = attributes; self.line = line
+        }
+        var children: [Element] { content.compactMap { if case .element(let e) = $0 { e } else { nil } } }
+    }
+    enum Content { case element(Element), text(String) }
+    var root: Element?
+    var ids: [String: Element] = [:]
+    private var stack: [Element] = []
+    private var count = 0
+    private var invalid = false
+
+    static func read(_ data: Data) throws -> SVGResources {
+        guard data.count <= DocumentCodec.maximumDataBytes else { throw SVGParseError.limitExceeded }
+        let result = SVGResources(), parser = XMLParser(data: data)
+        parser.shouldResolveExternalEntities = false
+        parser.delegate = result
+        guard parser.parse(), !result.invalid, result.root?.name == "svg" else { throw SVGParseError.invalidDocument }
+        return result
+    }
+    func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName qName: String?, attributes: [String: String]) {
+        count += 1
+        guard count <= DocumentCodec.maximumNodeCount, stack.count < DocumentCodec.maximumDepth else { invalid = true; parser.abortParsing(); return }
+        let element = Element(name, attributes, line: parser.lineNumber)
+        if let parent = stack.last { parent.content.append(.element(element)) } else { root = element }
+        if let id = attributes["id"], ids[id] == nil { ids[id] = element }
+        stack.append(element)
+    }
+    func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName qName: String?) { _ = stack.popLast() }
+    func parser(_ parser: XMLParser, foundCharacters string: String) { stack.last?.content.append(.text(string)) }
+    func parser(_ parser: XMLParser, foundCDATA data: Data) { stack.last?.content.append(.text(String(decoding: data, as: UTF8.self))) }
+
+    static func reference(_ paint: String) -> String? {
+        let value = paint.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.hasPrefix("url("), value.hasSuffix(")") else { return nil }
+        let inner = value.dropFirst(4).dropLast().trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
+        return inner.hasPrefix("#") ? String(inner.dropFirst()) : nil
+    }
+
+    func gradient(_ paint: String, node: DesignNode, viewport: CGSize, opacity: Double) throws -> LinearGradient? {
+        guard let id = Self.reference(paint), let element = ids[id], element.name == "linearGradient" else { return nil }
+        var visited = Set<String>()
+        func resolve(_ e: Element) throws -> ([String: String], [Element]) {
+            guard visited.count < 32, visited.insert(e.attributes["id"] ?? "").inserted else { throw SVGParseError.invalidDocument }
+            var attributes: [String: String] = [:], stops: [Element] = []
+            if let href = e.attributes["href"] ?? e.attributes["xlink:href"] {
+                guard href.hasPrefix("#"), let parent = ids[String(href.dropFirst())], parent.name == "linearGradient" else { throw SVGParseError.invalidDocument }
+                (attributes, stops) = try resolve(parent)
+            }
+            attributes.merge(e.attributes) { _, new in new }
+            let own = e.children.filter { $0.name == "stop" }
+            return (attributes, own.isEmpty ? stops : own)
+        }
+        let (attributes, elements) = try resolve(element)
+        guard attributes["spreadMethod"] == nil || attributes["spreadMethod"] == "pad", !elements.isEmpty,
+              elements.count <= 64 else { return nil }
+        let units = attributes["gradientUnits"] ?? "objectBoundingBox"
+        guard ["userSpaceOnUse", "objectBoundingBox"].contains(units) else { return nil }
+        let userSpace = units == "userSpaceOnUse"
+        func coordinate(_ key: String, fallback: String, reference: Double) throws -> Double {
+            try SVGValues.length(attributes[key] ?? fallback, reference: userSpace ? reference : 1)
+        }
+        let start = try CGPoint(x: coordinate("x1", fallback: "0%", reference: viewport.width), y: coordinate("y1", fallback: "0%", reference: viewport.height))
+        let end = try CGPoint(x: coordinate("x2", fallback: "100%", reference: viewport.width), y: coordinate("y2", fallback: "0%", reference: viewport.height))
+        var transform = try SVGCoordinates.transform(attributes["gradientTransform"])
+        if userSpace {
+            transform = transform.concatenating(CGAffineTransform(translationX: -node.frame.minX, y: -node.frame.minY))
+        } else {
+            let bounds = node.kind == .path ? SceneGeometry.cgPath(for: node.path).boundingBoxOfPath : CGRect(origin: .zero, size: node.frame.size)
+            guard bounds.width > 0, bounds.height > 0 else { return nil }
+            transform = transform.concatenating(CGAffineTransform(a: bounds.width, b: 0, c: 0, d: bounds.height, tx: bounds.minX, ty: bounds.minY))
+        }
+        // Transform the gradient's covector, not simply its endpoints: this
+        // preserves diagonal gradients under nonuniform object bounding boxes.
+        let points = try Self.transformedAxis(start: start, end: end, transform: transform)
+        var previous = 0.0
+        let stops = try elements.map { stop -> GradientStop in
+            var values = stop.attributes
+            for part in (values["style"] ?? "").split(separator: ";") {
+                let pair = part.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+                if pair.count == 2 { values[pair[0]] = pair[1] }
+            }
+            let position = max(previous, try SVGValues.opacity(values["offset"] ?? "0")); previous = position
+            guard var color = SVGValues.color(values["stop-color"] ?? "black") else { throw SVGParseError.invalidDocument }
+            color.alpha *= try SVGValues.opacity(values["stop-opacity"]) * opacity
+            return GradientStop(position: position, color: color)
+        }
+        var gradient = LinearGradient(start: points.0, end: points.1, stops: stops.count == 1 ? [stops[0], GradientStop(position: 1, color: stops[0].color)] : stops)
+        gradient.usesUserSpace = true
+        return gradient
+    }
+
+    static func transformedAxis(start: CGPoint, end: CGPoint, transform: CGAffineTransform) throws -> (CGPoint, CGPoint) {
+        let dx = end.x - start.x, dy = end.y - start.y, length = dx * dx + dy * dy
+        let determinant = transform.a * transform.d - transform.b * transform.c
+        guard abs(determinant) > 1e-12 else { throw SVGParseError.invalidTransform }
+        let origin = start.applying(transform)
+        if length == 0 { return (origin, origin) }
+        let x = (transform.d * dx - transform.b * dy) / determinant / length
+        let y = (-transform.c * dx + transform.a * dy) / determinant / length
+        let norm = x * x + y * y
+        return (origin, CGPoint(x: origin.x + x / norm, y: origin.y + y / norm))
+    }
+}

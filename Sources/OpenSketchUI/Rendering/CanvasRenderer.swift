@@ -11,7 +11,7 @@ import OpenSketchCore
     static func localBounds(_ node: DesignNode) -> CGRect {
         let path = node.kind == .path ? SceneGeometry.cgPath(for: node.path) : CGPath(rect: CGRect(origin: .zero, size: node.frame.size), transform: nil)
         var bounds = path.boundingBoxOfPath
-        if node.style.stroke != nil, node.style.strokeWidth > 0 { bounds = bounds.union(path.copy(strokingWithWidth: node.style.strokeWidth, lineCap: node.style.strokeLineCap.cg, lineJoin: node.style.strokeLineJoin.cg, miterLimit: CGFloat(node.style.miterLimit)).boundingBoxOfPath) }
+        if node.style.stroke != nil || node.style.strokeGradient != nil, node.style.strokeWidth > 0 { bounds = bounds.union(path.copy(strokingWithWidth: node.style.strokeWidth, lineCap: node.style.strokeLineCap.cg, lineJoin: node.style.strokeLineJoin.cg, miterLimit: CGFloat(node.style.miterLimit)).boundingBoxOfPath) }
         return bounds
     }
     static func selectionGeometry(id: UUID, page: DesignPage) -> SelectionGeometry? {
@@ -43,22 +43,31 @@ import OpenSketchCore
         if node.kind == .text { TextLayout.draw(node) }
         else {
             if let gradient = node.style.linearGradient, gradient.stops.count >= 2 {
-                let colors = gradient.stops.map { $0.color.nsColor.cgColor } as CFArray
-                let locations = gradient.stops.map { CGFloat($0.position) }
-                if let cgGradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: locations) {
-                    let start = CGPoint(x: gradient.start.x * rect.width, y: gradient.start.y * rect.height)
-                    let end = CGPoint(x: gradient.end.x * rect.width, y: gradient.end.y * rect.height)
-                    c.saveGState(); c.addPath(path); c.clip()
-                    c.drawLinearGradient(cgGradient, start: start, end: end, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-                    c.restoreGState()
-                }
+                drawGradient(gradient, clippedTo: path, rect: rect, in: c)
             } else if let fill = node.style.fill {
                 c.setFillColor(fill.nsColor.cgColor); c.addPath(path); c.fillPath()
             }
-            if let stroke = node.style.stroke, node.style.strokeWidth > 0 { c.setStrokeColor(stroke.nsColor.cgColor); c.setLineWidth(node.style.strokeWidth); c.setLineCap(node.style.strokeLineCap.cg); c.setLineJoin(node.style.strokeLineJoin.cg); c.setMiterLimit(CGFloat(node.style.miterLimit)); c.addPath(path); c.strokePath() }
+            if let gradient = node.style.strokeGradient, node.style.strokeWidth > 0 {
+                let outline = path.copy(strokingWithWidth: node.style.strokeWidth, lineCap: node.style.strokeLineCap.cg, lineJoin: node.style.strokeLineJoin.cg, miterLimit: CGFloat(node.style.miterLimit))
+                drawGradient(gradient, clippedTo: outline, rect: rect, in: c)
+            } else if let stroke = node.style.stroke, node.style.strokeWidth > 0 { c.setStrokeColor(stroke.nsColor.cgColor); c.setLineWidth(node.style.strokeWidth); c.setLineCap(node.style.strokeLineCap.cg); c.setLineJoin(node.style.strokeLineJoin.cg); c.setMiterLimit(CGFloat(node.style.miterLimit)); c.addPath(path); c.strokePath() }
         }
         if node.kind == .frame && node.clipsContent { c.clip(to: rect) }
         for child in node.children { draw(child, in: c) }
+    }
+    private static func drawGradient(_ gradient: OpenSketchCore.LinearGradient, clippedTo path: CGPath, rect: CGRect, in c: CGContext) {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
+        let colors = gradient.stops.compactMap { stop in
+            CGColor(colorSpace: space, components: [stop.color.red, stop.color.green, stop.color.blue, stop.color.alpha])
+        } as CFArray
+        let locations = gradient.stops.map { CGFloat($0.position) }
+        guard let cgGradient = CGGradient(colorsSpace: space, colors: colors, locations: locations) else { return }
+        let start = gradient.usesUserSpace == true ? gradient.start : CGPoint(x: gradient.start.x * rect.width, y: gradient.start.y * rect.height)
+        let end = gradient.usesUserSpace == true ? gradient.end : CGPoint(x: gradient.end.x * rect.width, y: gradient.end.y * rect.height)
+        c.saveGState(); defer { c.restoreGState() }
+        c.addPath(path); c.clip()
+        if start == end, let last = gradient.stops.last { c.setFillColor(last.color.nsColor.cgColor); c.fill(path.boundingBoxOfPath) }
+        else { c.drawLinearGradient(cgGradient, start: start, end: end, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]) }
     }
     static func bounds(page: DesignPage) -> CGRect {
         var result = CGRect.null

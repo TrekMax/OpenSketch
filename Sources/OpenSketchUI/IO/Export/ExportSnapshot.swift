@@ -77,6 +77,8 @@ struct ExportOptions: Equatable {
                     // Structural ancestors retain transforms, clip and group opacity only.
                     result.style.fill = nil
                     result.style.stroke = nil
+                    result.style.linearGradient = nil
+                    result.style.strokeGradient = nil
                 }
                 result.children = included ? node.children : children
                 return result
@@ -105,7 +107,7 @@ struct ExportOptions: Equatable {
         }
         var paths: [CGPath] = []
         if ((node.style.fill?.alpha ?? 0) > 0 || node.style.linearGradient != nil), node.kind != .text || !node.text.isEmpty { paths.append(path) }
-        if node.kind != .text, let stroke = node.style.stroke, stroke.alpha > 0, node.style.strokeWidth > 0 {
+        if node.kind != .text, (node.style.stroke?.alpha ?? 0) > 0 || node.style.strokeGradient != nil, node.style.strokeWidth > 0 {
             paths.append(path.copy(strokingWithWidth: node.style.strokeWidth, lineCap: .butt, lineJoin: .miter, miterLimit: 10))
         }
         return paths

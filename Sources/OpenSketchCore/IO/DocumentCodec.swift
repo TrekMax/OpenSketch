@@ -172,6 +172,7 @@ public enum DocumentCodec {
                 try number(node.fontSize, in: 0.1...1e5, field: "fontSize")
                 try color(node.style.fill); try color(node.style.stroke)
                 try gradient(node.style.linearGradient)
+                try gradient(node.style.strokeGradient)
                 try number(node.style.strokeWidth, in: 0...1e5, field: "strokeWidth")
                 try number(node.style.cornerRadius, in: 0...1e7, field: "cornerRadius")
                 try number(node.style.miterLimit, in: 1...1e5, field: "miterLimit")
@@ -201,6 +202,7 @@ public enum DocumentCodec {
         for shared in document.sharedStyles {
             try unique(shared.id); try string(shared.name)
             try color(shared.style.fill); try color(shared.style.stroke); try gradient(shared.style.linearGradient)
+            try gradient(shared.style.strokeGradient)
             try number(shared.style.opacity, in: 0...1, field: "opacity")
             try number(shared.style.strokeWidth, in: 0...1e5, field: "strokeWidth")
             try number(shared.style.cornerRadius, in: 0...1e7, field: "cornerRadius")

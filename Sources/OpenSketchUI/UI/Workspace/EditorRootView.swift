@@ -44,6 +44,9 @@ private struct DocumentEditorView: View {
             HStack {
                 Text(session.message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
+                if !session.svgImportDiagnostics.isEmpty {
+                    SVGImportReportButton(diagnostics: session.svgImportDiagnostics)
+                }
                 Toggle(L10n.text("吸附"), isOn: Binding(get: { session.snapping }, set: { session.finishInput?(); session.snapping = $0 })).accessibilityIdentifier("view.snapping")
                 Toggle(L10n.text("网格"), isOn: $session.grid).accessibilityIdentifier("view.grid")
             }.padding(8)

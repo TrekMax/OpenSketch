@@ -1,0 +1,131 @@
+import Foundation
+import CoreGraphics
+import OpenSketchCore
+
+enum SVGCoordinates {
+    static func numbers(_ text: String) throws -> [Double] {
+        var scanner = SVGNumberScanner(text)
+        var values: [Double] = []
+        while !scanner.isAtEnd { values.append(try scanner.number()) }
+        return values
+    }
+
+    static func transform(_ source: String?) throws -> CGAffineTransform {
+        guard let source else { return .identity }
+        let regex = try NSRegularExpression(pattern: #"([A-Za-z]+)\s*\(([^()]*)\)"#)
+        var result = CGAffineTransform.identity
+        var cursor = source.startIndex
+        for match in regex.matches(in: source, range: NSRange(source.startIndex..., in: source)) {
+            guard let range = Range(match.range, in: source),
+                  source[cursor..<range.lowerBound].allSatisfy({ $0.isWhitespace || $0 == "," }),
+                  let nameRange = Range(match.range(at: 1), in: source), let argsRange = Range(match.range(at: 2), in: source) else {
+                throw SVGParseError.invalidTransform
+            }
+            cursor = range.upperBound
+            let args = try numbers(String(source[argsRange]))
+            let next: CGAffineTransform
+            switch String(source[nameRange]) {
+            case "translate" where (1...2).contains(args.count):
+                next = CGAffineTransform(translationX: args[0], y: args.count == 2 ? args[1] : 0)
+            case "scale" where (1...2).contains(args.count):
+                next = CGAffineTransform(scaleX: args[0], y: args.count == 2 ? args[1] : args[0])
+            case "rotate" where args.count == 1 || args.count == 3:
+                let rotation = CGAffineTransform(rotationAngle: args[0] * .pi / 180)
+                if args.count == 3 {
+                    next = CGAffineTransform(translationX: -args[1], y: -args[2]).concatenating(rotation)
+                        .concatenating(CGAffineTransform(translationX: args[1], y: args[2]))
+                } else { next = rotation }
+            case "matrix" where args.count == 6:
+                next = CGAffineTransform(a: args[0], b: args[1], c: args[2], d: args[3], tx: args[4], ty: args[5])
+            case "skewX" where args.count == 1:
+                next = CGAffineTransform(a: 1, b: 0, c: tan(args[0] * .pi / 180), d: 1, tx: 0, ty: 0)
+            case "skewY" where args.count == 1:
+                next = CGAffineTransform(a: 1, b: tan(args[0] * .pi / 180), c: 0, d: 1, tx: 0, ty: 0)
+            default: throw SVGParseError.invalidTransform
+            }
+            // SVG transform lists multiply on the right; CoreGraphics uses
+            // row-vector concatenation, so the new operation goes first.
+            result = next.concatenating(result)
+        }
+        guard source[cursor...].allSatisfy(\.isWhitespace),
+              [result.a, result.b, result.c, result.d, result.tx, result.ty].allSatisfy(\.isFinite) else {
+            throw SVGParseError.invalidTransform
+        }
+        return result
+    }
+
+    static func viewport(_ viewBox: CGRect, size: CGSize, aspect: String?) throws -> CGAffineTransform {
+        let parts = (aspect ?? "xMidYMid meet").split(whereSeparator: \.isWhitespace).map(String.init)
+        var sx = size.width / viewBox.width, sy = size.height / viewBox.height
+        var x = 0.0, y = 0.0
+        if parts.first != "none" {
+            let align = parts.first ?? "xMidYMid"
+            guard ["xMinYMin", "xMidYMin", "xMaxYMin", "xMinYMid", "xMidYMid", "xMaxYMid", "xMinYMax", "xMidYMax", "xMaxYMax"].contains(align),
+                  parts.count <= 2, parts.count < 2 || ["meet", "slice"].contains(parts[1]) else { throw SVGParseError.invalidDocument }
+            let scale = parts.last == "slice" ? max(sx, sy) : min(sx, sy)
+            sx = scale; sy = scale
+            let freeX = size.width - viewBox.width * scale, freeY = size.height - viewBox.height * scale
+            x = align.hasPrefix("xMid") ? freeX / 2 : align.hasPrefix("xMax") ? freeX : 0
+            y = align.hasSuffix("YMid") ? freeY / 2 : align.hasSuffix("YMax") ? freeY : 0
+        } else if parts.count != 1 { throw SVGParseError.invalidDocument }
+        return CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: x - viewBox.minX * sx, ty: y - viewBox.minY * sy)
+    }
+
+    /// Bake affine geometry into editable nodes; retain groups as identity
+    /// containers so nested transforms are applied exactly once.
+    static func applying(_ transform: CGAffineTransform, to original: DesignNode) throws -> DesignNode {
+        if transform.isIdentity { return original }
+        var node = original
+        if node.kind == .group {
+            node.children = try node.children.map { try applying(transform, to: $0) }
+            return node
+        }
+        var world = SceneGeometry.localTransform(for: node).concatenating(transform)
+        let sx = hypot(world.a, world.b), sy = hypot(world.c, world.d)
+        let orthogonal = abs(world.a * world.c + world.b * world.d) <= 1e-9 * max(1, sx * sy)
+        if node.kind != .path, orthogonal, world.a * world.d - world.b * world.c > 0 {
+            let center = CGPoint(x: node.frame.width / 2, y: node.frame.height / 2).applying(world)
+            node.frame.size = CGSize(width: node.frame.width * sx, height: node.frame.height * sy)
+            node.frame.origin = CGPoint(x: center.x - node.frame.width / 2, y: center.y - node.frame.height / 2)
+            node.rotation = atan2(world.b, world.a) * 180 / .pi
+            try transformGradients(&node, from: original, world: world)
+            return node
+        }
+        guard node.kind != .text else { throw SVGParseError.invalidTransform }
+        let rect = CGRect(origin: .zero, size: node.frame.size)
+        let path: CGPath
+        switch node.kind {
+        case .path: path = SceneGeometry.cgPath(for: node.path)
+        case .ellipse: path = CGPath(ellipseIn: rect, transform: nil)
+        default: path = CGPath(roundedRect: rect, cornerWidth: node.style.cornerRadius, cornerHeight: node.style.cornerRadius, transform: nil)
+        }
+        guard let transformed = path.copy(using: &world) else { throw SVGParseError.invalidTransform }
+        var commands: [PathCommand] = []
+        transformed.applyWithBlock { element in
+            let e = element.pointee
+            switch e.type {
+            case .moveToPoint: commands.append(.move(to: e.points[0]))
+            case .addLineToPoint: commands.append(.line(to: e.points[0]))
+            case .addCurveToPoint: commands.append(.cubic(control1: e.points[0], control2: e.points[1], to: e.points[2]))
+            case .closeSubpath: commands.append(.close)
+            default: break
+            }
+        }
+        let geometry = try PathEditing.normalized(VectorPath(commands: commands))
+        node.kind = .path; node.frame = geometry.frame; node.path = geometry.path; node.rotation = 0
+        try transformGradients(&node, from: original, world: world)
+        return node
+    }
+
+    private static func transformGradients(_ node: inout DesignNode, from original: DesignNode, world: CGAffineTransform) throws {
+        let local = world.concatenating(SceneGeometry.localTransform(for: node).inverted())
+        for key in [\NodeStyle.linearGradient, \NodeStyle.strokeGradient] {
+            guard var gradient = original.style[keyPath: key] else { continue }
+            let start = gradient.usesUserSpace == true ? gradient.start : CGPoint(x: gradient.start.x * original.frame.width, y: gradient.start.y * original.frame.height)
+            let end = gradient.usesUserSpace == true ? gradient.end : CGPoint(x: gradient.end.x * original.frame.width, y: gradient.end.y * original.frame.height)
+            (gradient.start, gradient.end) = try SVGResources.transformedAxis(start: start, end: end, transform: local)
+            gradient.usesUserSpace = true
+            node.style[keyPath: key] = gradient
+        }
+    }
+}

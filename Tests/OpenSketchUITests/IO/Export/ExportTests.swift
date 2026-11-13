@@ -50,7 +50,12 @@ import OpenSketchCore
         let svg = "<svg viewBox=\"0 0 200 100\"><rect x=\"10\" y=\"20\" width=\"20\" height=\"10\" transform=\"translate(5 7) rotate(10)\"/></svg>"
         let document = try SVGImporter.document(data: Data(svg.utf8), name: "transformed")
         #expect(document.pages[0].size == CGSize(width: 200, height: 100))
-        #expect(document.pages[0].nodes.first?.frame.origin == CGPoint(x: 15, y: 27))
+        // SVG rotates about (0, 0), unlike the editor's center-based rotation.
+        // The original center (20, 25) rotates first, then translates (5, 7).
+        let node = try #require(document.pages[0].nodes.first)
+        let angle = 10.0 * Double.pi / 180
+        #expect(abs(node.frame.midX - (20 * cos(angle) - 25 * sin(angle) + 5)) < 0.0001)
+        #expect(abs(node.frame.midY - (20 * sin(angle) + 25 * cos(angle) + 7)) < 0.0001)
         #expect(document.pages[0].nodes.first?.rotation == 10)
     }
 

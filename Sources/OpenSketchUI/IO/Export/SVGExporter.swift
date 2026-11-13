@@ -49,9 +49,12 @@ import OpenSketchCore
         if node.style.linearGradient != nil { values.append("fill:url(#gradient-\(node.id.uuidString))") }
         else if let fill = node.style.fill { values.append("fill:\(color(fill))"); values.append("fill-opacity:\(number(fill.alpha))") }
         else { values.append("fill:none") }
-        if let stroke = node.style.stroke {
-            values.append("stroke:\(color(stroke))")
-            values.append("stroke-opacity:\(number(stroke.alpha))")
+        if node.style.stroke != nil || node.style.strokeGradient != nil {
+            if node.style.strokeGradient != nil { values.append("stroke:url(#stroke-gradient-\(node.id.uuidString))") }
+            else if let stroke = node.style.stroke {
+                values.append("stroke:\(color(stroke))")
+                values.append("stroke-opacity:\(number(stroke.alpha))")
+            }
             values.append("stroke-width:\(number(node.style.strokeWidth))")
             values.append("stroke-linecap:\(node.style.strokeLineCap.rawValue)")
             values.append("stroke-linejoin:\(node.style.strokeLineJoin.rawValue)")
@@ -60,10 +63,14 @@ import OpenSketchCore
     }
 
     private static func gradientDefinitions(_ nodes: [DesignNode]) -> String? {
-        let all = SceneGeometry.traversal(in: DesignPage(nodes: nodes)).compactMap { node -> String? in
-            guard let gradient = node.style.linearGradient, gradient.stops.count >= 2 else { return nil }
+        let all = SceneGeometry.traversal(in: DesignPage(nodes: nodes)).flatMap { node -> [String] in
+          [("gradient-", node.style.linearGradient), ("stroke-gradient-", node.style.strokeGradient)].compactMap { prefix, gradient -> String? in
+            guard let gradient, gradient.stops.count >= 2 else { return nil }
             let stops = gradient.stops.map { "<stop offset=\"\(number($0.position * 100))%\" stop-color=\"\(color($0.color))\" stop-opacity=\"\(number($0.color.alpha))\"/>" }.joined()
-            return "<linearGradient id=\"gradient-\(node.id.uuidString)\" x1=\"\(number(gradient.start.x * 100))%\" y1=\"\(number(gradient.start.y * 100))%\" x2=\"\(number(gradient.end.x * 100))%\" y2=\"\(number(gradient.end.y * 100))%\">\(stops)</linearGradient>"
+            @MainActor func coordinate(_ value: CGFloat) -> String { gradient.usesUserSpace == true ? number(value) : number(value * 100) + "%" }
+            let units = gradient.usesUserSpace == true ? "userSpaceOnUse" : "objectBoundingBox"
+            return "<linearGradient id=\"\(prefix)\(node.id.uuidString)\" gradientUnits=\"\(units)\" x1=\"\(coordinate(gradient.start.x))\" y1=\"\(coordinate(gradient.start.y))\" x2=\"\(coordinate(gradient.end.x))\" y2=\"\(coordinate(gradient.end.y))\">\(stops)</linearGradient>"
+          }
         }
         return all.isEmpty ? nil : all.joined()
     }

@@ -1,4 +1,14 @@
 // Application-owned interface text. User document strings are never keys.
+"SVG 已导入，%@ 项兼容性提示" = "SVG imported with %@ compatibility notices";
+"SVG 提示 (%d)" = "SVG Notices (%d)";
+"SVG 导入报告" = "SVG Import Report";
+"以下内容未完整导入，请对照源文件检查。" = "The following content was not fully imported. Compare it with the source file.";
+"第 %d 行" = "Line %d";
+"已跳过不支持的元素及其内容" = "Unsupported element and its contents were skipped";
+"未应用该属性" = "This attribute was not applied";
+"不支持的填充或描边已使用回退颜色" = "Unsupported paint was replaced with a fallback color";
+"文字内容已合并，子段样式与定位未保留" = "Text was flattened; span styling and positioning were not retained";
+"已跳过无效路径" = "Invalid path was skipped";
 "导入 SVG…" = "Import SVG…";
 "导出 SVG…" = "Export SVG…";
 "浅色" = "Light";

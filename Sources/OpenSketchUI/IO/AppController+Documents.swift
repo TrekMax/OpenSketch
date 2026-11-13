@@ -57,9 +57,13 @@ extension AppController {
             finishDocumentInput()
             if url.pathExtension.lowercased() == "svg" {
                 let data = try Data(contentsOf: url, options: [.mappedIfSafe])
-                let imported = try SVGImporter.document(data: data, name: url.deletingPathExtension().lastPathComponent)
+                let imported = try SVGImporter.importDocument(data: data, name: url.deletingPathExtension().lastPathComponent)
                 let document = workspace.newDocument()
-                document.session.replace(imported)
+                document.session.replace(imported.document)
+                document.session.svgImportDiagnostics = imported.diagnostics
+                if !imported.diagnostics.isEmpty {
+                    document.session.setMessage(.format("SVG 已导入，%@ 项兼容性提示", [.value(String(imported.diagnostics.count))]))
+                }
                 document.session.needsInitialFit = true
                 window?.makeKeyAndOrderFront(nil)
                 return true

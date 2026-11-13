@@ -40,7 +40,8 @@ import OpenSketchCore
     }
     static func png(page: DesignPage, bounds: CGRect, scale: Double = 1) throws -> Data {
         let size = try pixelSize(bounds: bounds, scale: scale)
-        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0), let graphics = NSGraphicsContext(bitmapImageRep: bitmap) else { throw EditorError.invalid("无法分配导出图像") }
+        guard let allocated = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
+              let bitmap = allocated.retagging(with: .sRGB), let graphics = NSGraphicsContext(bitmapImageRep: bitmap) else { throw EditorError.invalid("无法分配导出图像") }
         NSGraphicsContext.saveGraphicsState(); defer { NSGraphicsContext.restoreGraphicsState() }; NSGraphicsContext.current = graphics
         let c = graphics.cgContext
         c.clear(CGRect(origin: .zero, size: size))

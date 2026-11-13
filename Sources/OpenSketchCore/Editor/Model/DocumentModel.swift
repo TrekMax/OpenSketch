@@ -69,6 +69,7 @@ public struct GradientStop: Codable, Equatable, Sendable {
 }
 
 public struct LinearGradient: Codable, Equatable, Sendable {
+    public var usesUserSpace: Bool?
     public var start: CGPoint
     public var end: CGPoint
     public var stops: [GradientStop]
@@ -88,6 +89,7 @@ public enum StrokeLineJoin: String, Codable, CaseIterable, Sendable { case miter
 public struct NodeStyle: Codable, Equatable, Sendable {
     public var fill: RGBAColor?
     public var linearGradient: LinearGradient?
+    public var strokeGradient: LinearGradient?
     public var stroke: RGBAColor?
     public var strokeWidth: Double
     public var opacity: Double
@@ -112,7 +114,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case fill, linearGradient, stroke, strokeWidth, opacity, cornerRadius
+        case fill, linearGradient, strokeGradient, stroke, strokeWidth, opacity, cornerRadius
         case strokeLineCap, strokeLineJoin, miterLimit
     }
 
@@ -120,6 +122,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         fill = try container.decodeIfPresent(RGBAColor.self, forKey: .fill)
         linearGradient = try container.decodeIfPresent(LinearGradient.self, forKey: .linearGradient)
+        strokeGradient = try container.decodeIfPresent(LinearGradient.self, forKey: .strokeGradient)
         stroke = try container.decodeIfPresent(RGBAColor.self, forKey: .stroke)
         strokeWidth = try container.decodeIfPresent(Double.self, forKey: .strokeWidth) ?? 1
         opacity = try container.decodeIfPresent(Double.self, forKey: .opacity) ?? 1
