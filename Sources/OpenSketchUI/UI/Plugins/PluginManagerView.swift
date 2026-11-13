@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import OpenSketchCore
 
@@ -149,7 +150,20 @@ private struct PluginDetailPanel: View {
                 .foregroundStyle(PreferencesStyle.accent)
                 .frame(width: 64, height: 64)
                 .background(PreferencesStyle.secondarySurface, in: RoundedRectangle(cornerRadius: 12))
-            Text(item.manifest.name).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(item.manifest.name).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Button {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(item.manifest.name, forType: .string)
+                } label: {
+                    Image(systemName: "doc.on.doc")
+                }
+                .buttonStyle(.plain).foregroundStyle(.secondary)
+                .help(L10n.text("复制插件名称"))
+                .accessibilityLabel(L10n.text("复制插件名称"))
+                .accessibilityIdentifier("plugin.copyName")
+            }
             Text(item.summary).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Toggle(L10n.text("启用"), isOn: Binding(get: { item.enabled }, set: { model.setEnabled($0, id: item.id) }))
                 .toggleStyle(.checkbox)
