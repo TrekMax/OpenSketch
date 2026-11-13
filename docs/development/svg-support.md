@@ -27,8 +27,10 @@ M4 第四轮加入严格数值及绝对长度单位（px/in/cm/mm/pt/pc/Q，96 C
 
 M4 第五轮以仓库 `Resources/AppIcon/AppIcon.svg`（与用户提供的金色纸飞机一致）作为真实样例：支持本地 use 引用 path/rect/circle/ellipse/line/g/use、前向引用、实例样式继承和独立 UUID，循环/外部引用报告且不联网；支持线性渐变 objectBoundingBox/userSpaceOnUse、stop alpha、href 继承、gradientTransform 与 pad 延展。渐变填充和描边可保存重开、画布绘制和 SVG 往返；非正方形对角渐变通过 WebKit 像素对比。相等 rx/ry 圆角矩形可编辑，不相等 rx/ry 暂近似并提示。
 
-该样例的全部可见面均展开，当前仅产生三项 filter 提示：Gaussian blur 和阴影合成尚未实现，因此阴影会显示为未模糊的原图形。不得将此预览视为与原 SVG 像素一致。可设置 `OPENSKETCH_WRITE_SVG_PREVIEW=1` 运行资源测试，生成 `build/svg-preview/golden-plane-import.png` 与往返 SVG。
+M4 第六轮加入该样例的滤镜链：等轴 feGaussianBlur、feOffset、feFlood 和 feComposite operator=in，支持 SourceGraphic/SourceAlpha、命名结果、根/组/use 滤镜、滤镜区域裁剪及组级透明度。效果参数保留在可序列化 NodeFilter 中，底层图形仍可编辑；SVG 导出保留滤镜原语，画布/PNG/JPEG/PDF 通过有界离屏图像渲染滤镜。样例现在无降级提示并显示柔和阴影；独立阴影样例通过 WebKit alpha/颜色像素对比，不能据此宣称完整 SVG 滤镜实现或任意文件无损。
 
-已知实现缺口：嵌套 svg/symbol 视口、字体相对单位（em/ex 等）、完整命名色/HSL、描边随变换缩放、完整文字变换仍需完善；文本斜切/反射目前明确失败。根尺寸百分比采用宿主默认 1440×900 视口，font-size 百分比暂按默认 24pt 解析。径向渐变、repeat/reflect、clipPath/mask、图片、CSS 样式表、滤镜及动画仍未完整支持。渐变描边可通过图层模型/MCP 编辑，专用检查器控件仍待完善。报告尚非完整 SVG 特性诊断。
+滤镜首版边界：只支持 userSpaceOnUse 原语坐标、等轴模糊、默认原语子区域和 none 边缘模式，filterUnits 可为 userSpaceOnUse/objectBoundingBox；不支持原语子区域、自定义混合/算术合成、滤镜继承和非等轴模糊。未支持链整体回退并报告，不执行半条滤镜链。非均匀缩放模糊或剪切等无法保持语义的变换拒绝导入。中间图像上限 4096 边长/1600 万像素/4×，更大倍率会降低滤镜栅格分辨率；滤镜区域保守用于导出边界。可设置 `OPENSKETCH_WRITE_SVG_PREVIEW=1` 运行资源测试，生成 `build/svg-preview/golden-plane-import.png` 与往返 SVG。
+
+已知实现缺口：嵌套 svg/symbol 视口、字体相对单位（em/ex 等）、完整命名色/HSL、描边随变换缩放、完整文字变换仍需完善；文本斜切/反射目前明确失败。根尺寸百分比采用宿主默认 1440×900 视口，font-size 百分比暂按默认 24pt 解析。径向渐变、repeat/reflect、clipPath/mask、图片、CSS 样式表、其余滤镜及动画仍未完整支持。渐变描边和滤镜效果的专用检查器控件仍待完善。报告尚非完整 SVG 特性诊断。
 
 因此，当前导出能力明显高于导入，不能将“可以打开 SVG”视为通用兼容性；后续优先补齐解析器与降级诊断。

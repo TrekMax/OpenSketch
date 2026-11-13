@@ -6,6 +6,8 @@
 
 ## Apple 系统依赖
 
+SVG 滤镜渲染使用 macOS 自带 CoreImage 的 GaussianBlur、ColorMatrix、SourceInCompositing 等滤镜，不引入外部滤镜库。
+
 原型使用 macOS 自带的 Foundation、CoreGraphics、AppKit、SwiftUI、Observation、UniformTypeIdentifiers 与 Darwin API；测试使用工具链提供的 Swift Testing。字体按系统字体名称调用，缺失字体回退，不随项目分发字体文件。工具栏使用系统 SF Symbols API，没有复制符号资源。
 
 构建/验证使用系统 Swift、Xcode SDK、Bash、`codesign`、`plutil`；基准另外读取 `sw_vers`、`uname`、`sysctl`、`xcodebuild`。Sketch 元数据检查通过系统 `/usr/bin/unzip` 有界读取 ZIP 的 `meta.json`，不解压到磁盘。Apple 系统框架、SDK 和工具由系统/开发环境提供，遵循各自条款，仓库 MIT 许可不覆盖它们。

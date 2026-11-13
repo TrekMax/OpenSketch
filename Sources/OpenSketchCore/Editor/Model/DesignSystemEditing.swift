@@ -90,6 +90,7 @@ public extension DesignDocument {
             inherit(\.style); inherit(\.text); inherit(\.fontName); inherit(\.fontSize)
             inherit(\.textAlignment); inherit(\.path); inherit(\.stackLayout); inherit(\.constraints)
             inherit(\.clipsContent); inherit(\.isVisible); inherit(\.prototypeLink)
+            inherit(\.filter)
             if !root { inherit(\.frame); inherit(\.rotation); inherit(\.name) }
             else if instance.frame.size == old.frame.size { result.frame.size = new.frame.size }
             result.componentSourceID = new.id

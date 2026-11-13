@@ -16,6 +16,12 @@ import OpenSketchCore
         guard xml.parse(), parser.failure == nil, !parser.nodes.isEmpty else { throw EditorError.invalid("SVG 文件无法解析或没有受支持的图形。") }
         let size = CGSize(width: parser.width ?? 1440, height: parser.height ?? 900)
         var nodes = parser.nodes
+        if let raw = parser.rootFilter, raw != "none" {
+            var root = DesignNode(name: "SVG", kind: .group, frame: CGRect(origin: .zero, size: size), children: nodes)
+            root.filter = try? resources.filter(raw, node: root, viewport: parser.viewBox?.size ?? size)
+            if root.filter != nil { nodes = [root] }
+            else { parser.diagnostics.append(SVGImportDiagnostic(code: .unsupportedAttribute, element: "svg", sourceID: resources.root?.attributes["id"], feature: "filter", line: resources.root?.line ?? 1)) }
+        }
         if let viewBox = parser.viewBox {
             let transform = try SVGCoordinates.viewport(viewBox, size: size, aspect: parser.aspect)
             nodes = try nodes.map { try SVGCoordinates.applying(transform, to: $0) }
@@ -45,6 +51,7 @@ import OpenSketchCore
         var aspect: String?
         var rootTransform = CGAffineTransform.identity
         var rootOpacity = 1.0
+        var rootFilter: String?
         var failure: Error?
         var diagnostics: [SVGImportDiagnostic] = []
         private var skippedDepth = 0
@@ -58,6 +65,7 @@ import OpenSketchCore
         private var groups: [[DesignNode]] = []
         private var groupTransforms: [CGAffineTransform] = []
         private var groupOpacities: [Double] = []
+        private var groupAttributes: [[String: String]] = []
         private var styleContexts: [[String: String]] = [[:]]
 
         func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName qName: String?, attributes: [String : String] = [:]) {
@@ -105,6 +113,7 @@ import OpenSketchCore
                 styleContexts[0] = inheritedStyle(attributes, parent: [:])
                 rootTransform = try SVGCoordinates.transform(attributes["transform"])
                 rootOpacity = try SVGValues.opacity(merged(attributes)["opacity"])
+                rootFilter = merged(attributes)["filter"]
                 if let raw = attributes["viewBox"] {
                     let values = try SVGCoordinates.numbers(raw)
                     guard values.count == 4, values[2] > 0, values[3] > 0 else { throw SVGParseError.invalidDocument }
@@ -122,6 +131,7 @@ import OpenSketchCore
                 groups.append([])
                 groupTransforms.append(try SVGCoordinates.transform(attributes["transform"]))
                 groupOpacities.append(try SVGValues.opacity(merged(attributes)["opacity"]))
+                groupAttributes.append(attributes)
                 styleContexts.append(inheritedStyle(attributes, parent: styleContexts.last ?? [:]))
                 diagnose(name, attributes: attributes, parser: parser)
                 return
@@ -145,6 +155,7 @@ import OpenSketchCore
                     warn(.unsupportedPaint, element: name, sourceID: attributes["id"], feature: paint, line: parser.lineNumber)
                 }
             }
+            applyFilter(to: &node, attributes: attributes, element: name, line: parser.lineNumber)
             node = try SVGCoordinates.applying(SVGCoordinates.transform(attributes["transform"]), to: node)
             if name == "text" { pendingText = PendingText(node: node, sourceID: attributes["id"]) }
             else { append(node) }
@@ -167,8 +178,10 @@ import OpenSketchCore
                 _ = styleContexts.popLast()
                 let transform = groupTransforms.popLast() ?? .identity
                 let opacity = groupOpacities.popLast() ?? 1
+                let attributes = groupAttributes.popLast() ?? [:]
                 guard !children.isEmpty else { return }
                 var group = DesignNode(name: "SVG Group", kind: .group, frame: CGRect(x: 0, y: 0, width: width ?? 1440, height: height ?? 900), style: NodeStyle(opacity: opacity), children: children)
+                applyFilter(to: &group, attributes: attributes, element: "g", line: parser.lineNumber)
                 do { group = try SVGCoordinates.applying(transform, to: group) }
                 catch { failure = error; parser.abortParsing(); return }
                 append(group)
@@ -178,6 +191,12 @@ import OpenSketchCore
 
         private func append(_ node: DesignNode) {
             if groups.isEmpty { nodes.append(node) } else { groups[groups.count - 1].append(node) }
+        }
+
+        private func applyFilter(to node: inout DesignNode, attributes: [String: String], element: String, line: Int) {
+            guard let value = merged(attributes)["filter"], value != "none" else { return }
+            node.filter = try? resources.filter(value, node: node, viewport: CGSize(width: viewBox?.width ?? width ?? 1440, height: viewBox?.height ?? height ?? 900))
+            if node.filter == nil { warn(.unsupportedAttribute, element: element, sourceID: attributes["id"], feature: "filter", line: line) }
         }
 
         private func replay(_ element: SVGResources.Element, parser: XMLParser) throws {
@@ -200,7 +219,7 @@ import OpenSketchCore
 
         private func diagnose(_ name: String, attributes: [String: String], parser: XMLParser) {
             let values = merged(attributes)
-            for feature in ["clip-path", "mask", "filter", "stroke-dasharray", "fill-rule", "text-anchor", "font-family", "rx", "ry", "class"] where values[feature] != nil {
+            for feature in ["clip-path", "mask", "stroke-dasharray", "fill-rule", "text-anchor", "font-family", "rx", "ry", "class"] where values[feature] != nil {
                 // rx/ry are implemented for ellipses, but not rounded rectangles.
                 if ["ellipse", "rect"].contains(name) && ["rx", "ry"].contains(feature) { continue }
                 warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: feature, line: parser.lineNumber)

@@ -11,6 +11,7 @@ import OpenSketchCore
         if let gradients = gradientDefinitions(page.nodes), !gradients.isEmpty {
             output += "<defs>\(gradients)</defs>\n"
         }
+        output += "<defs>\(filterDefinitions(page.nodes))</defs>\n"
         output += nodes(page.nodes, parent: .identity)
         output += "</svg>\n"
         return Data(output.utf8)
@@ -26,7 +27,8 @@ import OpenSketchCore
             let clipID = "clip-\(node.id.uuidString)"
             let clip = node.clipsContent ? "<defs><clipPath id=\"\(clipID)\"><rect width=\"\(number(node.frame.width))\" height=\"\(number(node.frame.height))\"/></clipPath></defs>" : ""
             let content = node.clipsContent ? "<g clip-path=\"url(#\(clipID))\">\(children)</g>" : children
-            return "<g data-node-id=\"\(node.id.uuidString)\" transform=\"\(matrix)\" opacity=\"\(number(node.style.opacity))\" style=\"\(style)\">\(clip)\(shape ?? "")\(content)</g>\n"
+            let filter = node.filter == nil ? "" : " filter=\"url(#filter-\(node.id.uuidString))\""
+            return "<g data-node-id=\"\(node.id.uuidString)\" transform=\"\(matrix)\" opacity=\"\(number(node.style.opacity))\" style=\"\(style)\"\(filter)>\(clip)\(shape ?? "")\(content)</g>\n"
         }.joined()
     }
 
@@ -84,6 +86,25 @@ import OpenSketchCore
             case .close: "Z"
             }
         }.joined(separator: " ")
+    }
+
+    private static func filterDefinitions(_ nodes: [DesignNode]) -> String {
+        SceneGeometry.traversal(in: DesignPage(nodes: nodes)).compactMap { node -> String? in
+            guard let filter = node.filter else { return nil }
+            let region = filter.region
+            let primitives = filter.primitives.map { primitive in
+                let inputs = (primitive.input.map { " in=\"\(escape($0))\"" } ?? "")
+                    + (primitive.input2.map { " in2=\"\(escape($0))\"" } ?? "")
+                    + (primitive.result.map { " result=\"\(escape($0))\"" } ?? "")
+                switch primitive.kind {
+                case .blur: return "<feGaussianBlur stdDeviation=\"\(number(primitive.x)) \(number(primitive.y))\"\(inputs)/>"
+                case .offset: return "<feOffset dx=\"\(number(primitive.x))\" dy=\"\(number(primitive.y))\"\(inputs)/>"
+                case .flood: return "<feFlood flood-color=\"\(color(primitive.color))\" flood-opacity=\"\(number(primitive.color.alpha))\"\(inputs)/>"
+                case .compositeIn: return "<feComposite operator=\"in\"\(inputs)/>"
+                }
+            }.joined()
+            return "<filter id=\"filter-\(node.id.uuidString)\" filterUnits=\"userSpaceOnUse\" x=\"\(number(region.minX))\" y=\"\(number(region.minY))\" width=\"\(number(region.width))\" height=\"\(number(region.height))\" color-interpolation-filters=\"\(filter.linearRGB ? "linearRGB" : "sRGB")\">\(primitives)</filter>"
+        }.joined()
     }
 
     private static func color(_ color: RGBAColor) -> String { "#" + [color.red, color.green, color.blue].map { String(format: "%02X", Int(($0 * 255).rounded())) }.joined() }

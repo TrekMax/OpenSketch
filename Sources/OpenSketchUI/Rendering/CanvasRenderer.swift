@@ -9,6 +9,7 @@ import OpenSketchCore
         var visibleBounds: CGRect { clips.reduce(localBounds.applying(transform)) { $0.intersection($1.boundingBoxOfPath) } }
     }
     static func localBounds(_ node: DesignNode) -> CGRect {
+        if let filter = node.filter { return filter.region }
         let path = node.kind == .path ? SceneGeometry.cgPath(for: node.path) : CGPath(rect: CGRect(origin: .zero, size: node.frame.size), transform: nil)
         var bounds = path.boundingBoxOfPath
         if node.style.stroke != nil || node.style.strokeGradient != nil, node.style.strokeWidth > 0 { bounds = bounds.union(path.copy(strokingWithWidth: node.style.strokeWidth, lineCap: node.style.strokeLineCap.cg, lineJoin: node.style.strokeLineJoin.cg, miterLimit: CGFloat(node.style.miterLimit)).boundingBoxOfPath) }
@@ -33,6 +34,7 @@ import OpenSketchCore
         c.saveGState(); defer { c.restoreGState() }
         c.concatenate(SceneGeometry.localTransform(for: node)); c.setAlpha(node.style.opacity)
         c.beginTransparencyLayer(auxiliaryInfo: nil); defer { c.endTransparencyLayer() }
+        if let filter = node.filter, FilterRenderer.draw(node, filter: filter, in: c) { return }
         let rect = CGRect(origin: .zero, size: node.frame.size)
         let radius = min(node.style.cornerRadius, min(rect.width, rect.height) / 2)
         let path: CGPath = switch node.kind {

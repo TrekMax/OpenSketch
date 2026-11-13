@@ -176,6 +176,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var path: VectorPath
     public var children: [DesignNode]
     public var booleanSource: BooleanSource?
+    public var filter: NodeFilter?
     public var componentDefinitionID: UUID?
     public var componentSourceID: UUID?
     public var prototypeLink: PrototypeLink?
@@ -201,7 +202,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, frame, rotation, isVisible, isLocked, clipsContent, style, text, fontName
         case fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID
-        case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice
+        case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice, filter
     }
 
     public init(from decoder: Decoder) throws {
@@ -220,6 +221,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         path = try c.decodeIfPresent(VectorPath.self, forKey: .path) ?? .init()
         children = try c.decodeIfPresent([DesignNode].self, forKey: .children) ?? []
         booleanSource = try c.decodeIfPresent(BooleanSource.self, forKey: .booleanSource)
+        filter = try c.decodeIfPresent(NodeFilter.self, forKey: .filter)
         componentDefinitionID = try c.decodeIfPresent(UUID.self, forKey: .componentDefinitionID)
         componentSourceID = try c.decodeIfPresent(UUID.self, forKey: .componentSourceID)
         prototypeLink = try c.decodeIfPresent(PrototypeLink.self, forKey: .prototypeLink)
@@ -227,6 +229,29 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         sharedStyleID = try c.decodeIfPresent(UUID.self, forKey: .sharedStyleID)
         stackLayout = try c.decodeIfPresent(StackLayout.self, forKey: .stackLayout)
         constraints = try c.decodeIfPresent(NodeConstraints.self, forKey: .constraints)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id); try c.encode(name, forKey: .name); try c.encode(kind, forKey: .kind)
+        try c.encode(frame, forKey: .frame); try c.encode(rotation, forKey: .rotation)
+        try c.encode(isVisible, forKey: .isVisible); try c.encode(isLocked, forKey: .isLocked)
+        try c.encode(clipsContent, forKey: .clipsContent); try c.encode(style, forKey: .style)
+        try c.encode(text, forKey: .text); try c.encode(fontName, forKey: .fontName)
+        try c.encode(fontSize, forKey: .fontSize); try c.encode(textAlignment, forKey: .textAlignment)
+        try c.encode(path, forKey: .path); try c.encodeIfPresent(booleanSource, forKey: .booleanSource)
+        try c.encodeIfPresent(filter, forKey: .filter)
+        try c.encodeIfPresent(componentDefinitionID, forKey: .componentDefinitionID)
+        try c.encodeIfPresent(componentSourceID, forKey: .componentSourceID)
+        try c.encodeIfPresent(sharedStyleID, forKey: .sharedStyleID)
+        try c.encodeIfPresent(prototypeLink, forKey: .prototypeLink)
+        try c.encode(isExportSlice, forKey: .isExportSlice)
+        try c.encodeIfPresent(stackLayout, forKey: .stackLayout)
+        try c.encodeIfPresent(constraints, forKey: .constraints)
+        // Avoid recursively boxing whole DesignNode arrays in JSONEncoder's
+        // generic encode path. The on-disk children array remains identical.
+        var childrenContainer = c.nestedUnkeyedContainer(forKey: .children)
+        for child in children { try child.encode(to: childrenContainer.superEncoder()) }
     }
 }
 

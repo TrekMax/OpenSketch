@@ -177,6 +177,7 @@ public enum DocumentCodec {
                 try number(node.style.cornerRadius, in: 0...1e7, field: "cornerRadius")
                 try number(node.style.miterLimit, in: 1...1e5, field: "miterLimit")
                 try number(node.style.opacity, in: 0...1, field: "opacity")
+                try node.filter?.validate()
                 if let layout = node.stackLayout {
                     guard node.kind == .frame || node.kind == .group else { throw DocumentCodecError.invalidContent("stackContainer") }
                     for value in [layout.spacing, layout.padding.top, layout.padding.right, layout.padding.bottom, layout.padding.left] {

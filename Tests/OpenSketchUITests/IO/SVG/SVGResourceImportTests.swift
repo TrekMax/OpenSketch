@@ -9,7 +9,7 @@ import OpenSketchCore
         try SVGImporter.importDocument(data: Data(source.utf8), name: "Resources")
     }
 
-    @Test func goldenPlaneImportsEveryVisibleFaceAndReportsOnlyFilters() throws {
+    @Test func goldenPlaneImportsEveryVisibleFaceAndSupportedFilters() throws {
         // The user's supplied sample is identical to the project's MIT artwork.
         let url = try TestPaths.repositoryRoot().appendingPathComponent("Resources/AppIcon/AppIcon.svg")
         let result = try SVGImporter.importDocument(data: Data(contentsOf: url), name: "Golden Paper Plane")
@@ -22,8 +22,8 @@ import OpenSketchCore
         #expect(page.nodes[0].children[1].style.linearGradient?.stops.count == 3)
         let upperFace = SceneGeometry.traversal(in: DesignPage(nodes: [page.nodes[1].children[8]])).first { $0.kind == .path }
         #expect(upperFace?.style.linearGradient?.stops.count == 4)
-        #expect(result.diagnostics.count == 3)
-        #expect(result.diagnostics.allSatisfy { $0.feature == "filter" })
+        #expect(result.diagnostics.isEmpty)
+        #expect(SceneGeometry.traversal(in: page).filter { $0.filter != nil }.count == 3)
         let all = SceneGeometry.traversal(in: page)
         #expect(Set(all.map(\.id)).count == all.count)
         #expect(try DocumentCodec.decode(DocumentCodec.encode(result.document)) == result.document)

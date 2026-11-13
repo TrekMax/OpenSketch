@@ -96,6 +96,7 @@ struct ExportOptions: Equatable {
 
     /// Bounds follow painted geometry; unpainted group frames are structural only.
     private static func paintedPaths(_ node: DesignNode) -> [CGPath] {
+        if let filter = node.filter { return [CGPath(rect: filter.region, transform: nil)] }
         let rect = CGRect(origin: .zero, size: node.frame.size)
         let radius = min(node.style.cornerRadius, min(rect.width, rect.height) / 2)
         let path: CGPath = switch node.kind {

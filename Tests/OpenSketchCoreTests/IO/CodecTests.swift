@@ -114,11 +114,19 @@ private func temporaryPackage() -> URL {
 }
 
 @Test func depthLimitIsCheckedOnDecodeAndStringsDoNotCountAsJSONNesting() throws {
-    var node = DesignNode(kind: .group)
-    for _ in 0..<DocumentCodec.maximumDepth { node = DesignNode(kind: .group, children: [node]) }
-    let deep = DesignDocument(pages: [DesignPage(nodes: [node])])
+    // Build decoder input independently. Recursive JSONEncoder setup can exhaust
+    // Swift Testing's worker stack before the decoder under test is reached.
+    let leaf = String(decoding: try JSONEncoder().encode(DesignNode(kind: .group)), as: UTF8.self)
+    var nested = leaf
+    for _ in 0..<DocumentCodec.maximumDepth {
+        let template = String(decoding: try JSONEncoder().encode(DesignNode(kind: .group)), as: UTF8.self)
+        let shell = template.replacingOccurrences(of: "\"children\":[]", with: "\"children\":[\(nested)]")
+        nested = shell
+    }
+    let blank = String(decoding: try JSONEncoder().encode(DesignDocument()), as: UTF8.self)
+    let deep = Data(blank.replacingOccurrences(of: "\"nodes\":[]", with: "\"nodes\":[\(nested)]").utf8)
     #expect(throws: DocumentCodecError.limitExceeded("nodeDepth")) {
-        try DocumentCodec.decode(JSONEncoder().encode(deep))
+        try DocumentCodec.decode(deep)
     }
     let brackets = String(repeating: "[{\\\"", count: 500)
     let valid = DesignDocument(name: brackets)

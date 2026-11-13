@@ -78,6 +78,7 @@ enum SVGCoordinates {
         var node = original
         if node.kind == .group {
             node.children = try node.children.map { try applying(transform, to: $0) }
+            try transformFilter(&node, transform: transform)
             return node
         }
         var world = SceneGeometry.localTransform(for: node).concatenating(transform)
@@ -89,6 +90,7 @@ enum SVGCoordinates {
             node.frame.origin = CGPoint(x: center.x - node.frame.width / 2, y: center.y - node.frame.height / 2)
             node.rotation = atan2(world.b, world.a) * 180 / .pi
             try transformGradients(&node, from: original, world: world)
+            try transformFilter(&node, transform: world.concatenating(SceneGeometry.localTransform(for: node).inverted()))
             return node
         }
         guard node.kind != .text else { throw SVGParseError.invalidTransform }
@@ -114,7 +116,22 @@ enum SVGCoordinates {
         let geometry = try PathEditing.normalized(VectorPath(commands: commands))
         node.kind = .path; node.frame = geometry.frame; node.path = geometry.path; node.rotation = 0
         try transformGradients(&node, from: original, world: world)
+        try transformFilter(&node, transform: world.concatenating(SceneGeometry.localTransform(for: node).inverted()))
         return node
+    }
+
+    private static func transformFilter(_ node: inout DesignNode, transform: CGAffineTransform) throws {
+        guard var filter = node.filter else { return }
+        guard abs(transform.b) < 1e-9, abs(transform.c) < 1e-9 else { throw SVGParseError.invalidTransform }
+        filter.region = filter.region.applying(transform)
+        for i in filter.primitives.indices {
+            if filter.primitives[i].kind == .blur {
+                filter.primitives[i].x *= abs(transform.a); filter.primitives[i].y *= abs(transform.d)
+            } else if filter.primitives[i].kind == .offset {
+                filter.primitives[i].x *= transform.a; filter.primitives[i].y *= transform.d
+            }
+        }
+        try filter.validate(); node.filter = filter
     }
 
     private static func transformGradients(_ node: inout DesignNode, from original: DesignNode, world: CGAffineTransform) throws {
