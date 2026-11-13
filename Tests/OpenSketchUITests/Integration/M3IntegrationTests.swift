@@ -54,7 +54,7 @@ import OpenSketchCore
         let port = try #require(server.port)
         #expect(server.address == "http://127.0.0.1:\(port)/mcp")
         #expect(endpointInfo["url"] as? String == server.address)
-        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let repo = try TestPaths.repositoryRoot()
         let result = try await Task.detached {
             let process = Process(), input = Pipe(), output = Pipe()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/env")

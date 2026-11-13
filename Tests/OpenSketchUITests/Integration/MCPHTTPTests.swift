@@ -48,7 +48,7 @@ import OpenSketchCore
         let (_, query) = try await send(["jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": "query_document"]])
         #expect(String(decoding: query, as: UTF8.self).contains(session.document.id.uuidString))
         if let python = ProcessInfo.processInfo.environment["OPENSKETCH_MCP_SDK_PYTHON"] {
-            let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            let repo = try TestPaths.repositoryRoot()
             let exitCode = try await Task.detached {
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: python)

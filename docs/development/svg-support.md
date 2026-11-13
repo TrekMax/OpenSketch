@@ -16,8 +16,8 @@ M4 专项开发 SVG 完整支持；原 M4“迁移与稳定性”顺延为 M5。
 
 ## 导入
 
-当前是有限解析器：rect、circle、ellipse、line、path、text、g 的初始实现，支持基础十六进制颜色和部分 inline style。路径实际仅适合命令和数值以空格分隔的绝对 M/L/C/Z；紧凑路径、相对坐标、H/V/Q/S/T/A 不完整。
+当前是有限解析器：rect、circle、ellipse、line、path、text、g 的初始实现，支持基础十六进制颜色和部分 inline style。M4 首个 TDD 切片接入独立路径解析器，支持紧凑数字/科学计数、相对坐标、隐式重复以及 M/L/H/V/C/S/Q/T/A/Z。二次曲线转三次曲线，圆弧按不超过 90° 的片段近似为三次曲线，不宣称精确圆弧往返；路径按局部坐标规范化，修复重复平移。
 
-已知实现缺口：分组 transform 未正确应用，viewBox 仅用于补充尺寸，非完整坐标映射；matrix/rotate/scale 只作部分近似；分组内文字、line 的 x1/y1、路径局部坐标处理仍需修复。渐变定义、clipPath/mask、use/symbol、图片、CSS 样式表、滤镜及动画不支持可靠导入，部分未支持内容会被忽略或错误解释。
+已知实现缺口：分组 transform 未正确应用，viewBox 仅用于补充尺寸，非完整坐标映射；matrix/rotate/scale 只作部分近似；分组内文字、line 的 x1/y1 仍需修复。渐变定义、clipPath/mask、use/symbol、图片、CSS 样式表、滤镜及动画不支持可靠导入，部分未支持内容会被忽略或错误解释。
 
 因此，当前导出能力明显高于导入，不能将“可以打开 SVG”视为通用兼容性；后续优先补齐解析器与降级诊断。

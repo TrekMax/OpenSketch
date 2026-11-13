@@ -63,6 +63,8 @@ M3 新增 `EditorSession+DesignSystem.swift`、`DesignSystemInspector.swift` 接
 
 测试保留 `Tests/OpenSketchCoreTests` 和 `Tests/OpenSketchUITests` 两个 target，按 Swift 模块导入，不依赖源文件目录。
 
+测试内部按 Editor、IO、UI、Rendering、Plugins、Integration、Support 分层，SwiftPM 自动递归发现 Swift 文件。M4 SVG 用例统一在 `Tests/OpenSketchUITests/IO/SVG`。TDD、样例管理和双目标覆盖统计见 [测试开发约定](../Tests/README.md)；`scripts/test-coverage.py` 合并全部测试 bundle，避免只统计 Core。
+
 `scripts/benchmark.sh` 使用 Bash 数组和 NUL 分隔路径递归收集 `Sources/OpenSketchCore` 内的 Swift 文件，与 `scripts/GeometryBenchmark.swift` 一起编译；路径含空格时仍作为独立编译参数。不要恢复为只匹配根目录的 `*.swift`。
 
 ## 添加或移动文件

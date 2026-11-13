@@ -73,8 +73,8 @@ import OpenSketchCore
                 return try? PathEditing.makeNode(name: "SVG Line", points: [CGPoint(x: x, y: y), CGPoint(x: x2, y: y2)], style: style)
             case "path":
                 guard let path = parsePath(attributes["d"] ?? "") else { return nil }
-                let bounds = pathBounds(path)
-                return DesignNode(name: "SVG Path", kind: .path, frame: bounds, style: style, path: path)
+                guard let geometry = try? PathEditing.normalized(path) else { return nil }
+                return DesignNode(name: "SVG Path", kind: .path, frame: geometry.frame, style: style, path: geometry.path)
             case "text":
                 return DesignNode(name: "SVG Text", kind: .text, frame: CGRect(x: x, y: y, width: 300, height: 60), style: style, fontSize: number(values["font-size"]) ?? 24)
             default: return nil
@@ -119,30 +119,8 @@ import OpenSketchCore
         }
 
         private func parsePath(_ value: String) -> VectorPath? {
-            let tokens = value.replacingOccurrences(of: ",", with: " ").split { $0 == " " || $0 == "\n" }.map(String.init)
-            var index = 0, commands: [PathCommand] = [], command = ""
-            func next() -> CGFloat? { guard index < tokens.count, let value = Double(tokens[index]) else { return nil }; index += 1; return CGFloat(value) }
-            while index < tokens.count {
-                if tokens[index].first?.isLetter == true { command = tokens[index]; index += 1 }
-                switch command.uppercased() {
-                case "M", "L":
-                    guard let x = next(), let y = next() else { return nil }
-                    commands.append(command.uppercased() == "M" ? .move(to: CGPoint(x: x, y: y)) : .line(to: CGPoint(x: x, y: y)))
-                case "C":
-                    guard let x1 = next(), let y1 = next(), let x2 = next(), let y2 = next(), let x = next(), let y = next() else { return nil }
-                    commands.append(.cubic(control1: CGPoint(x: x1, y: y1), control2: CGPoint(x: x2, y: y2), to: CGPoint(x: x, y: y)))
-                case "Z": commands.append(.close); command = ""
-                default: return nil
-                }
-            }
-            return commands.isEmpty ? nil : VectorPath(commands: commands)
-        }
-
-        private func pathBounds(_ path: VectorPath) -> CGRect {
-            let points = path.commands.flatMap { command -> [CGPoint] in
-                switch command { case .move(let p), .line(let p): [p]; case .cubic(let a, let b, let p): [a, b, p]; case .close: [] }
-            }
-            return points.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }.insetBy(dx: -1, dy: -1)
+            var parser = SVGPathParser(value)
+            return try? parser.parse()
         }
 
         private func number(_ value: String?) -> CGFloat? { value.flatMap { CGFloat(Double($0.filter { $0.isNumber || $0 == "." || $0 == "-" }) ?? 0) } }
