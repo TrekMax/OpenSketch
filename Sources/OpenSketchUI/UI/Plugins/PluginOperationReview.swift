@@ -89,7 +89,7 @@ import UniformTypeIdentifiers
 struct PluginOperationReviewView: View {
     @Bindable var model: PluginManagerModel
     var body: some View {
-          VStack(alignment: .leading, spacing: 22) {
+          VStack(alignment: .leading, spacing: PreferencesStyle.itemSpacing) {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(L10n.text("操作计划")).font(.system(size: 14, weight: .semibold))
@@ -117,7 +117,7 @@ struct PluginOperationReviewView: View {
                         Button(L10n.text("批准并执行")) { model.settlePlan(item.id, approved: true) }
                         Button(L10n.text("拒绝")) { model.settlePlan(item.id, approved: false) }
                     }
-                }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                }.padding(PreferencesStyle.cardInset).frame(maxWidth: .infinity, alignment: .leading)
                     .background(PreferencesStyle.secondarySurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
             }
             if !model.operationReview.outcomes.isEmpty {

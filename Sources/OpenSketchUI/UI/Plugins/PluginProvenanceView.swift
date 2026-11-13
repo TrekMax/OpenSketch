@@ -6,7 +6,7 @@ struct PluginProvenanceView: View {
     let isBuiltIn: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(L10n.text("来源与许可")).font(.system(size: 12, weight: .semibold))
             LabeledContent(L10n.text("来源"), value: L10n.text(isBuiltIn ? "内建插件" : "外部扩展插件"))
             field("作者", value: manifest.author)

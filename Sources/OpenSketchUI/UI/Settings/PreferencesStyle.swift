@@ -6,6 +6,10 @@ enum PreferencesStyle {
     static let accent = Color(red: 0.35, green: 0.32, blue: 1)
     static let background = Color(nsColor: .controlBackgroundColor)
     static let secondarySurface = Color(nsColor: .windowBackgroundColor)
+    static let pageInset: CGFloat = 20
+    static let sectionSpacing: CGFloat = 16
+    static let itemSpacing: CGFloat = 10
+    static let cardInset: CGFloat = 12
 }
 
 struct PreferencesNavigation: View {
@@ -17,16 +21,16 @@ struct PreferencesNavigation: View {
     ]
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Spacer(minLength: 0)
             ForEach(tabs, id: \.0) { tab in
                 Button { selection = tab.0 } label: {
-                    VStack(spacing: 6) {
-                        Image(systemName: tab.2).font(.system(size: 25, weight: .regular)).frame(height: 29)
+                    VStack(spacing: 4) {
+                        Image(systemName: tab.2).font(.system(size: 22, weight: .regular)).frame(height: 25)
                         Text(L10n.text(tab.1)).font(.system(size: 12, weight: selection == tab.0 ? .medium : .regular))
                     }
                     .foregroundStyle(selection == tab.0 ? PreferencesStyle.accent : Color.secondary)
-                    .frame(width: 86, height: 66)
+                    .frame(width: 82, height: 56)
                     .background(selection == tab.0 ? PreferencesStyle.background : .clear, in: RoundedRectangle(cornerRadius: 10))
                     .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selection == tab.0 ? Color.primary.opacity(0.09) : .clear))
                     .contentShape(Rectangle())
@@ -38,7 +42,7 @@ struct PreferencesNavigation: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 14)
+        .padding(.horizontal, 20).padding(.vertical, 8)
         .background(PreferencesStyle.secondarySurface)
     }
 }
@@ -48,9 +52,9 @@ struct PreferenceRow<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        HStack(alignment: .top, spacing: 18) {
+        HStack(alignment: .top, spacing: 14) {
             Text(L10n.text(title)).font(.system(size: 13))
-                .frame(width: 125, alignment: .trailing).padding(.top, 3)
+                .frame(width: 110, alignment: .trailing).padding(.top, 3)
             content.frame(maxWidth: .infinity, alignment: .leading)
         }
     }
@@ -62,10 +66,10 @@ struct PreferencesEmptyState: View {
     let detail: String
 
     var body: some View {
-        VStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 32, weight: .light)).foregroundStyle(.tertiary)
+        VStack(spacing: 6) {
+            Image(systemName: symbol).font(.system(size: 26, weight: .light)).foregroundStyle(.tertiary)
             Text(L10n.text(title)).font(.system(size: 14, weight: .medium))
             Text(L10n.text(detail)).font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }.frame(maxWidth: .infinity).padding(.vertical, 42)
+        }.frame(maxWidth: .infinity).padding(.vertical, 22)
     }
 }

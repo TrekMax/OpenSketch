@@ -15,7 +15,7 @@ struct PluginManagerView: View {
                     Spacer()
                     Button { model.lastError = nil } label: { Image(systemName: "xmark") }
                         .buttonStyle(.plain).accessibilityLabel(L10n.text("关闭"))
-                }.font(.callout).padding(14).background(Color.red.opacity(0.05))
+                }.font(.callout).padding(PreferencesStyle.cardInset).background(Color.red.opacity(0.05))
             }
             switch model.selectedTab {
             case 1: PluginTasksView(model: model)
@@ -27,7 +27,7 @@ struct PluginManagerView: View {
     }
 
     private var pluginList: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: PreferencesStyle.itemSpacing) {
             Text(L10n.text("管理内建功能与导入的扩展插件。"))
                 .font(.system(size: 13)).padding(.bottom, 2)
             GeometryReader { geometry in
@@ -75,7 +75,7 @@ struct PluginManagerView: View {
                 Spacer()
             }.controlSize(.regular)
         }
-        .padding(.horizontal, 28).padding(.top, 26).padding(.bottom, 22)
+         .padding(PreferencesStyle.pageInset)
     }
 
     private var selectedItem: PluginManagerModel.Item? { model.items.first { $0.id == selectedID } }
@@ -92,11 +92,11 @@ struct PluginManagerView: View {
             Text(L10n.text(title)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
             Spacer()
             Text(String(items.count)).font(.system(size: 11)).foregroundStyle(.tertiary)
-        }.padding(.horizontal, 16).frame(height: 30).background(PreferencesStyle.secondarySurface.opacity(0.65))
+        }.padding(.horizontal, 12).frame(height: 26).background(PreferencesStyle.secondarySurface.opacity(0.65))
         let visible = filtered(items)
         if visible.isEmpty {
             Text(L10n.text(search.isEmpty ? "暂无外部扩展插件" : "没有匹配的插件"))
-                .font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 25)
+                .font(.system(size: 12)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.vertical, 16)
                 .accessibilityIdentifier("plugin.external.empty")
         }
         ForEach(Array(visible.enumerated()), id: \.element.id) { index, item in
@@ -114,14 +114,14 @@ struct PluginManagerView: View {
                 .disabled(item.manifest.kind == .documentFormat && item.packageURL == nil)
                 .accessibilityIdentifier("plugin.enabled.\(item.id)")
             Button { selectedID = item.id } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     Image(systemName: item.symbol)
-                        .font(.system(size: 22, weight: .light)).foregroundStyle(PreferencesStyle.accent)
-                        .frame(width: 40, height: 40)
+                        .font(.system(size: 20, weight: .light)).foregroundStyle(PreferencesStyle.accent)
+                        .frame(width: 34, height: 34)
                         .background(PreferencesStyle.background, in: RoundedRectangle(cornerRadius: 10))
                         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.06)))
                         .shadow(color: .black.opacity(0.07), radius: 3, y: 2)
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 3) {
                         Text(item.manifest.name).font(.system(size: 13, weight: .semibold)).lineLimit(2).multilineTextAlignment(.leading)
                         Text(item.error ?? item.summary).font(.system(size: 12))
                             .foregroundStyle(selected ? Color.white.opacity(0.85) : Color.secondary)
@@ -132,7 +132,7 @@ struct PluginManagerView: View {
             }.buttonStyle(.plain).accessibilityLabel(item.manifest.name + ", " + item.summary + ", " + item.manifest.version)
         }
         .foregroundStyle(selected ? Color.white : Color.primary)
-        .padding(.horizontal, 16).padding(.vertical, 13)
+        .padding(.horizontal, 12).padding(.vertical, 9)
         .background(selected ? PreferencesStyle.accent : alternating ? PreferencesStyle.secondarySurface.opacity(0.65) : .clear)
         .accessibilityIdentifier("plugin.\(item.id)")
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -145,10 +145,10 @@ private struct PluginDetailPanel: View {
 
     var body: some View {
       ScrollView {
-        VStack(alignment: .leading, spacing: 18) {
-            Image(systemName: item.symbol).font(.system(size: 32, weight: .light))
+        VStack(alignment: .leading, spacing: PreferencesStyle.itemSpacing) {
+            Image(systemName: item.symbol).font(.system(size: 26, weight: .light))
                 .foregroundStyle(PreferencesStyle.accent)
-                .frame(width: 64, height: 64)
+                .frame(width: 48, height: 48)
                 .background(PreferencesStyle.secondarySurface, in: RoundedRectangle(cornerRadius: 12))
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(item.manifest.name).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
@@ -182,7 +182,7 @@ private struct PluginDetailPanel: View {
             Divider()
             PluginProvenanceView(manifest: item.manifest, isBuiltIn: item.packageURL == nil)
             Divider()
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 5) {
                 Text(L10n.text("能力")).foregroundStyle(.secondary)
                 ForEach(item.manifest.capabilities.sorted { $0.rawValue < $1.rawValue }, id: \.rawValue) { capability in
                     Label(capability.rawValue, systemImage: "checkmark.circle").font(.caption)
@@ -198,7 +198,7 @@ private struct PluginDetailPanel: View {
             if item.packageURL != nil {
                 Button(L10n.text("卸载插件"), role: .destructive) { model.uninstall(id: item.id) }
             }
-        }.font(.system(size: 12)).padding(22).frame(maxWidth: .infinity, alignment: .leading)
+        }.font(.system(size: 12)).padding(16).frame(maxWidth: .infinity, alignment: .leading)
       }.accessibilityIdentifier("plugin.details.\(item.id)")
     }
 }

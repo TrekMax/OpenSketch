@@ -6,7 +6,7 @@ struct PluginTasksView: View {
 
     var body: some View {
         ScrollView {
-          VStack(alignment: .leading, spacing: 16) {
+          VStack(alignment: .leading, spacing: PreferencesStyle.itemSpacing) {
             HStack {
                 Text(L10n.text("任务记录")).font(.system(size: 14, weight: .semibold))
                 Spacer()
@@ -28,9 +28,9 @@ struct PluginTasksView: View {
                     ProgressView(value: progress.fraction)
                     if let message = progress.message { Text(L10n.text(message)).foregroundStyle(.secondary) }
                     if let error = progress.error { Text(error).foregroundStyle(.red) }
-                }.padding(16).background(PreferencesStyle.secondarySurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+                }.padding(PreferencesStyle.cardInset).background(PreferencesStyle.secondarySurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
             }
-          }.padding(28)
+          }.padding(PreferencesStyle.pageInset)
         }
     }
 
@@ -51,7 +51,7 @@ struct PluginAuditView: View {
     @Bindable var model: PluginManagerModel
 
     var body: some View {
-          LazyVStack(alignment: .leading, spacing: 16) {
+          LazyVStack(alignment: .leading, spacing: PreferencesStyle.itemSpacing) {
             Text(L10n.text("操作记录")).font(.system(size: 14, weight: .semibold))
             Text(L10n.text("操作审计与当前文档记录")).font(.caption).foregroundStyle(.secondary)
             if model.auditEvents.isEmpty { PreferencesEmptyState(symbol: "list.bullet.rectangle", title: "暂无审计记录", detail: "插件操作的批准状态与执行结果会显示在这里。") }
@@ -72,7 +72,7 @@ struct PluginAuditView: View {
                     if let parameters = event.parameters {
                         Text(parameters.sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: " · ")).font(.caption).textSelection(.enabled)
                     }
-                }.padding(16).background(PreferencesStyle.secondarySurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+                }.padding(PreferencesStyle.cardInset).background(PreferencesStyle.secondarySurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
             }
            }.accessibilityIdentifier("mcp.operationHistory")
     }
@@ -83,13 +83,13 @@ struct PluginDevicesView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: PreferencesStyle.itemSpacing) {
                 Text(L10n.text("设备预览")).font(.system(size: 14, weight: .semibold))
                 Text(L10n.text("本地只读预览；同步当前页面快照。")).font(.caption).foregroundStyle(.secondary)
                 Toggle(L10n.text("自动同步编辑"), isOn: $model.automaticPreview).toggleStyle(.checkbox)
                 ForEach(model.devices, id: \.device.id) { status in
                     GroupBox {
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 8) {
                             HStack {
                                 Label(status.device.name, systemImage: "display")
                                 Spacer()
@@ -117,10 +117,10 @@ struct PluginDevicesView: View {
                                     .background(Color.white).border(Color.secondary)
                                     .accessibilityLabel(L10n.text("当前页面预览"))
                             }
-                        }.padding(8)
+                        }.padding(4)
                     }
                 }
-            }.padding(28)
+            }.padding(PreferencesStyle.pageInset)
         }
     }
 }

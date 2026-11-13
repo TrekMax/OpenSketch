@@ -8,10 +8,10 @@ struct AppearanceChoiceView: View {
         HStack(alignment: .top, spacing: 20) {
             Text(L10n.text("外观")).font(.system(size: 14, weight: .medium)).padding(.top, 4)
             Spacer(minLength: 12)
-            HStack(spacing: 18) {
+            HStack(spacing: 12) {
                 ForEach(choices, id: \.0) { mode, title in
                     Button { appearance.mode = mode } label: {
-                        VStack(spacing: 9) {
+                        VStack(spacing: 6) {
                             AppearanceThumbnail(mode: mode)
                                 .frame(width: 108, height: 72)
                                 .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -32,7 +32,7 @@ struct AppearanceChoiceView: View {
                 }
             }
         }
-        .padding(18)
+        .padding(PreferencesStyle.cardInset)
         .background(PreferencesStyle.secondarySurface.opacity(0.65), in: RoundedRectangle(cornerRadius: 14))
         .accessibilityIdentifier("settings.appearance")
     }

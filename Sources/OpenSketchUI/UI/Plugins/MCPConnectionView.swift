@@ -15,7 +15,7 @@ struct MCPConnectionView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 6) {
             Toggle(L10n.text("允许 AI 工具与打开的文档交互"), isOn: $model.mcpEnabled)
                 .toggleStyle(.checkbox)
                 .accessibilityLabel(L10n.text("允许 AI 工具与打开的文档交互"))

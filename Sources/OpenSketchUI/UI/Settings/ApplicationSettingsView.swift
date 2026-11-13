@@ -30,10 +30,10 @@ private struct GeneralSettingsForm: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 26) {
+            VStack(spacing: PreferencesStyle.sectionSpacing) {
                 AppearanceChoiceView(appearance: appearance)
                 PreferenceRow(title: "语言") {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Picker(L10n.text("语言"), selection: Binding(get: { language.selection }, set: { language.select($0) })) {
                             Text(L10n.text("跟随系统")).tag(AppLanguage.system)
                             Text(verbatim: "English").tag(AppLanguage.english)
@@ -43,7 +43,7 @@ private struct GeneralSettingsForm: View {
                     }
                 }
             }
-            .frame(maxWidth: 680).padding(.horizontal, 36).padding(.vertical, 36)
+            .frame(maxWidth: 680).padding(PreferencesStyle.pageInset)
             .frame(maxWidth: .infinity)
         }
     }

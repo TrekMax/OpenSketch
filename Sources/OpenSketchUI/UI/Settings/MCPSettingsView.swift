@@ -5,16 +5,16 @@ struct MCPSettingsView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
+            VStack(alignment: .leading, spacing: PreferencesStyle.sectionSpacing) {
                 PreferenceRow(title: "MCP 服务器") {
                     MCPConnectionView(model: model)
                 }
-                Divider().padding(.vertical, 4)
+                Divider()
                 PluginOperationReviewView(model: model)
-                Divider().padding(.vertical, 4)
+                Divider()
                 PluginAuditView(model: model)
             }
-            .frame(maxWidth: 680).padding(.horizontal, 36).padding(.vertical, 36)
+            .frame(maxWidth: 680).padding(PreferencesStyle.pageInset)
             .frame(maxWidth: .infinity)
         }.accessibilityIdentifier("settings.mcp.content")
     }
