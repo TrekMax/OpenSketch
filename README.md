@@ -43,7 +43,7 @@ open build/OpenSketch.app
 
 ## 开发路线
 
-当前已进入 **M3 本地 Beta 首版验收**。具体入口、MCP 接入、自动化证据和明确边界见 [M3 交付记录](docs/development/2026-11-12-m3-beta.md)。M4 继续迁移、可靠性、性能和发布能力。
+当前 M3 已进入本地 Beta 首版验收，下一阶段 **M4 专项建设 SVG 完整支持**；原迁移、可靠性、性能和发布阶段顺延为 **M5**。具体入口、MCP 接入、自动化证据和明确边界见 [M3 交付记录](docs/development/2026-11-12-m3-beta.md)，SVG 进度见 [SVG 支持记录](docs/development/svg-support.md)。
 
 插件平台从 M2 开始设计并分阶段交付：
 

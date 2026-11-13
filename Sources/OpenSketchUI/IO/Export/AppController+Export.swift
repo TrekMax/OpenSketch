@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 extension AppController {
     @objc func exportPNG(_ sender: Any?) { export(pdf: false) }
     @objc func exportPDF(_ sender: Any?) { export(pdf: true) }
+    @objc func exportSVG(_ sender: Any?) { export(documentID: workspace.currentID, format: .svg) }
 
     /// Retains the file-menu entry point while sharing all panel export semantics.
     func export(pdf: Bool, chooseDestination: (() -> URL?)? = nil) {

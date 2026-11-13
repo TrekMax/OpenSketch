@@ -41,6 +41,17 @@ extension AppController {
         openURLs(panel.urls)
     }
 
+    @objc func importSVG(_ sender: Any?) {
+        finishDocumentInput()
+        let panel = NSOpenPanel()
+        panel.title = L10n.text("导入 SVG…")
+        panel.allowedContentTypes = [.svg]
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = true
+        guard panel.runModal() == .OK else { return }
+        openURLs(panel.urls)
+    }
+
     @discardableResult func openURL(_ url: URL) -> Bool {
         do {
             finishDocumentInput()

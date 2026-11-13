@@ -1,4 +1,6 @@
 // Application-owned interface text. User document strings are never keys.
+"导入 SVG…" = "Import SVG…";
+"导出 SVG…" = "Export SVG…";
 "浅色" = "Light";
 "深色" = "Dark";
 "自动" = "Auto";
