@@ -31,6 +31,14 @@ M4 第六轮加入该样例的滤镜链：等轴 feGaussianBlur、feOffset、feF
 
 滤镜首版边界：只支持 userSpaceOnUse 原语坐标、等轴模糊、默认原语子区域和 none 边缘模式，filterUnits 可为 userSpaceOnUse/objectBoundingBox；不支持原语子区域、自定义混合/算术合成、滤镜继承和非等轴模糊。未支持链整体回退并报告，不执行半条滤镜链。非均匀缩放模糊或剪切等无法保持语义的变换拒绝导入。中间图像上限 4096 边长/1600 万像素/4×，更大倍率会降低滤镜栅格分辨率；滤镜区域保守用于导出边界。可设置 `OPENSKETCH_WRITE_SVG_PREVIEW=1` 运行资源测试，生成 `build/svg-preview/golden-plane-import.png` 与往返 SVG。
 
-已知实现缺口：嵌套 svg/symbol 视口、字体相对单位（em/ex 等）、完整命名色/HSL、描边随变换缩放、完整文字变换仍需完善；文本斜切/反射目前明确失败。根尺寸百分比采用宿主默认 1440×900 视口，font-size 百分比暂按默认 24pt 解析。径向渐变、repeat/reflect、clipPath/mask、图片、CSS 样式表、其余滤镜及动画仍未完整支持。渐变描边和滤镜效果的专用检查器控件仍待完善。报告尚非完整 SVG 特性诊断。
+M4 第七轮加入 clipPath：支持 userSpaceOnUse/objectBoundingBox、rect（含椭圆圆角）/circle/ellipse/path/polygon/polyline、局部 use 和 transform；子元素区域取并集，引用的嵌套裁剪取交集，支持 clip-rule=evenodd 孔洞。根/组/图形裁剪保存为本地规范化路径，随几何变换；接入画布、命中、选区/页面边界和原生/SVG 往返。空裁剪隐藏全部内容，滤镜先执行再裁剪；缺失/循环/未支持引用明确报告。浏览器内部采样点 alpha 对比通过。
+
+裁剪边界：裁剪内文字、g、symbol、CSS 选择器及外部引用尚未支持；布尔几何规范化可能近似曲线，未承诺保存原始 clipPath 定义结构。页面/选择框使用裁剪包围盒保守估计，选区导出使用实际路径相交；没有裁剪专用可视化编辑面板。mask 尚未实现。
+
+M4 后续批次新增：亮度/alpha 蒙版（可保存的矢量内容，用户/包围盒单位）、径向渐变与焦点/椭圆映射、repeat/reflect、基础 CSS（类型/类/ID/组合选择器、列表、优先级、源码顺序、inline 与 !important）、虚线与偏移、独立 evenodd 填充、父字体百分比/em、HSL/HSLA、嵌套 svg/symbol 视口及嵌入 PNG/JPEG。新增特性均有失败测试后实现，蒙版亮度通过 WebKit 像素比较；保存/SVG 往返按各专项验证。
+
+首版边界：CSS 后代/子代/伪类/@规则/变量未支持并对未识别选择器报告；渐变延展目前限制 512 个周期；蒙版离屏上限 4096 边长/1600 万像素/4×，蒙版旋转/斜切、像素级透明命中和复杂蒙版继承仍待完善。图片仅支持受限大小的 base64 PNG/JPEG，不加载外部资源，不支持图片反射/斜切。嵌套视口常用 x/y/width/height/viewBox/meet/clip 已接通，复杂视口变换与效果组合仍待专项完善。
+
+仍待完成：完整文本/tspan 定位与样式、textPath、完整字体度量与 ex/rem 等单位、完整命名色、描边随仿射变换及 non-scaling-stroke、完整 CSS、其余滤镜/动画、导出诊断、更多真实样例及大文档性能。各类 SVG 效果专用检查器控件也未完整接入。M4 尚未达到“完整支持”的退出条件。
 
 因此，当前导出能力明显高于导入，不能将“可以打开 SVG”视为通用兼容性；后续优先补齐解析器与降级诊断。

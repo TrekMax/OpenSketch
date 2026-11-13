@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import OpenSketchCore
 
 /// Deliberately limited SVG importer for the first interoperability milestone.
@@ -11,16 +12,32 @@ import OpenSketchCore
     static func importDocument(data: Data, name: String) throws -> SVGImportResult {
         let resources = try SVGResources.read(data)
         let parser = Parser(resources: resources)
+        parser.diagnostics = parser.css.diagnostics
         let xml = XMLParser(data: data)
         xml.delegate = parser
         guard xml.parse(), parser.failure == nil, !parser.nodes.isEmpty else { throw EditorError.invalid("SVG 文件无法解析或没有受支持的图形。") }
         let size = CGSize(width: parser.width ?? 1440, height: parser.height ?? 900)
         var nodes = parser.nodes
+        if let raw = parser.rootMask, raw != "none" {
+            var root = DesignNode(name: "SVG Mask", kind: .group, frame: CGRect(origin: .zero, size: size), children: nodes)
+            parser.applyMask(to: &root, attributes: ["mask": raw], element: "svg", line: resources.root?.line ?? 1)
+            nodes = [root]
+        }
         if let raw = parser.rootFilter, raw != "none" {
+            // Root effects share one source: filter, then mask, then clip.
+            let existingMask = nodes.count == 1 ? nodes[0].mask : nil
+            if existingMask != nil { nodes = nodes[0].children }
             var root = DesignNode(name: "SVG", kind: .group, frame: CGRect(origin: .zero, size: size), children: nodes)
+            root.mask = existingMask
             root.filter = try? resources.filter(raw, node: root, viewport: parser.viewBox?.size ?? size)
-            if root.filter != nil { nodes = [root] }
+            if root.filter != nil || existingMask != nil { nodes = [root] }
             else { parser.diagnostics.append(SVGImportDiagnostic(code: .unsupportedAttribute, element: "svg", sourceID: resources.root?.attributes["id"], feature: "filter", line: resources.root?.line ?? 1)) }
+        }
+        if let raw = parser.rootClip, raw != "none" {
+            var root = DesignNode(name: "SVG Clip", kind: .group, frame: CGRect(origin: .zero, size: size), children: nodes)
+            root.clip = try? resources.clip(raw, node: root, viewport: parser.viewBox?.size ?? size)
+            if root.clip != nil { nodes = [root] }
+            else { parser.diagnostics.append(SVGImportDiagnostic(code: .unsupportedAttribute, element: "svg", sourceID: resources.root?.attributes["id"], feature: "clip-path", line: resources.root?.line ?? 1)) }
         }
         if let viewBox = parser.viewBox {
             let transform = try SVGCoordinates.viewport(viewBox, size: size, aspect: parser.aspect)
@@ -41,8 +58,10 @@ import OpenSketchCore
 
     private final class Parser: NSObject, XMLParserDelegate {
         let resources: SVGResources
-        init(resources: SVGResources) { self.resources = resources }
+        let css: SVGCSS
+        init(resources: SVGResources) { self.resources = resources; self.css = SVGCSS(root: resources.root) }
         private var references = Set<String>()
+        private var maskReferences = Set<String>()
         private var expandedCount = 0
         var nodes: [DesignNode] = []
         var width: CGFloat?
@@ -52,6 +71,8 @@ import OpenSketchCore
         var rootTransform = CGAffineTransform.identity
         var rootOpacity = 1.0
         var rootFilter: String?
+        var rootClip: String?
+        var rootMask: String?
         var failure: Error?
         var diagnostics: [SVGImportDiagnostic] = []
         private var skippedDepth = 0
@@ -66,12 +87,15 @@ import OpenSketchCore
         private var groupTransforms: [CGAffineTransform] = []
         private var groupOpacities: [Double] = []
         private var groupAttributes: [[String: String]] = []
+        private var viewportStack: [(CGFloat?, CGFloat?, CGRect?, CGAffineTransform, CGRect, Bool)] = []
+        private var svgLevels: [Bool] = []
         private var styleContexts: [[String: String]] = [[:]]
 
         func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName qName: String?, attributes: [String : String] = [:]) {
           do {
             if skippedDepth > 0 { skippedDepth += 1; return }
-            let definitions: Set<String> = ["defs", "symbol", "clipPath", "mask", "linearGradient", "radialGradient", "pattern", "marker", "filter", "metadata", "title", "desc"]
+            let attributes = css.applying(name: name, attributes: attributes)
+            let definitions: Set<String> = ["defs", "symbol", "clipPath", "mask", "linearGradient", "radialGradient", "pattern", "marker", "filter", "metadata", "title", "desc", "style"]
             if definitions.contains(name) { skippedDepth = 1; return }
             if pendingText != nil {
                 if name == "tspan" {
@@ -82,10 +106,35 @@ import OpenSketchCore
                 }
                 return
             }
+            if name == "image" {
+                do {
+                    let href = attributes["href"] ?? attributes["xlink:href"] ?? ""
+                    guard let comma = href.firstIndex(of: ","), href[..<comma].hasSuffix(";base64"),
+                          ["data:image/png;base64", "data:image/jpeg;base64"].contains(String(href[..<comma])),
+                          let data = Data(base64Encoded: String(href[href.index(after: comma)...])), data.count <= 8 * 1024 * 1024,
+                          let source = CGImageSourceCreateWithData(data as CFData, nil),
+                          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                          let pixelWidth = properties[kCGImagePropertyPixelWidth] as? Double,
+                          let pixelHeight = properties[kCGImagePropertyPixelHeight] as? Double,
+                          pixelWidth > 0, pixelHeight > 0, pixelWidth * pixelHeight <= 16_000_000 else { throw SVGParseError.invalidDocument }
+                    let size = viewBox?.size ?? CGSize(width: width ?? 1440, height: height ?? 900)
+                    let x = try SVGValues.length(attributes["x"] ?? "0", reference: size.width), y = try SVGValues.length(attributes["y"] ?? "0", reference: size.height)
+                    let w = try SVGValues.length(attributes["width"] ?? String(pixelWidth), reference: size.width), h = try SVGValues.length(attributes["height"] ?? String(pixelHeight), reference: size.height)
+                    let aspect = attributes["preserveAspectRatio"] ?? "xMidYMid meet"
+                    _ = try SVGCoordinates.viewport(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight), size: CGSize(width: w, height: h), aspect: aspect)
+                    var node = DesignNode(name: attributes["id"] ?? "SVG Image", kind: .rectangle, frame: CGRect(x: x, y: y, width: w, height: h), style: NodeStyle(opacity: try SVGValues.opacity(attributes["opacity"])))
+                    node.image = EmbeddedImage(data: data, mimeType: href.hasPrefix("data:image/png") ? "image/png" : "image/jpeg", pixelSize: CGSize(width: pixelWidth, height: pixelHeight), preserveAspectRatio: aspect)
+                    applyFilter(to: &node, attributes: attributes, element: name, line: parser.lineNumber)
+                    applyClip(to: &node, attributes: attributes, element: name, line: parser.lineNumber)
+                    applyMask(to: &node, attributes: attributes, element: name, line: parser.lineNumber)
+                    append(try SVGCoordinates.applying(SVGCoordinates.transform(attributes["transform"]), to: node))
+                } catch { warn(.unsupportedElement, element: name, sourceID: attributes["id"], feature: "embedded PNG/JPEG image", line: parser.lineNumber) }
+                skippedDepth = 1; return
+            }
             if name == "use" {
                 let href = attributes["href"] ?? attributes["xlink:href"] ?? ""
                 if href.hasPrefix("#"), let target = resources.ids[String(href.dropFirst())],
-                   ["path", "rect", "circle", "ellipse", "line", "g", "use"].contains(target.name),
+                    ["path", "rect", "circle", "ellipse", "line", "g", "use", "symbol", "svg"].contains(target.name),
                    references.count < 32, references.insert(href).inserted {
                     defer { references.remove(href) }
                     var wrapper = attributes
@@ -93,7 +142,15 @@ import OpenSketchCore
                     let y = try SVGValues.length(attributes["y"] ?? "0", reference: Double(viewBox?.height ?? height ?? 900))
                     wrapper["transform"] = (attributes["transform"] ?? "") + " translate(\(x) \(y))"
                     self.parser(parser, didStartElement: "g", namespaceURI: nil, qualifiedName: nil, attributes: wrapper)
-                    try replay(target, parser: parser)
+                    if target.name == "symbol" || target.name == "svg" {
+                        var viewport = target.attributes
+                        viewport["x"] = "0"; viewport["y"] = "0"
+                        if let w = attributes["width"] { viewport["width"] = w }
+                        if let h = attributes["height"] { viewport["height"] = h }
+                        self.parser(parser, didStartElement: "svg", namespaceURI: nil, qualifiedName: nil, attributes: viewport)
+                        for child in target.children { try replay(child, parser: parser) }
+                        self.parser(parser, didEndElement: "svg", namespaceURI: nil, qualifiedName: nil)
+                    } else { try replay(target, parser: parser) }
                     self.parser(parser, didEndElement: "g", namespaceURI: nil, qualifiedName: nil)
                 } else {
                     warn(.unsupportedElement, element: name, sourceID: attributes["id"], feature: "href: \(href)", line: parser.lineNumber)
@@ -106,14 +163,35 @@ import OpenSketchCore
             }
             if name == "svg" {
                 if hasRoot {
-                    warn(.unsupportedElement, element: name, sourceID: attributes["id"], feature: "nested svg", line: parser.lineNumber)
-                    skippedDepth = 1; return
+                    let parentSize = viewBox?.size ?? CGSize(width: width ?? 1440, height: height ?? 900)
+                    let x = try SVGValues.length(attributes["x"] ?? "0", reference: parentSize.width)
+                    let y = try SVGValues.length(attributes["y"] ?? "0", reference: parentSize.height)
+                    let w = try SVGValues.length(attributes["width"] ?? "100%", reference: parentSize.width)
+                    let h = try SVGValues.length(attributes["height"] ?? "100%", reference: parentSize.height)
+                    guard w > 0, h > 0 else { skippedDepth = 1; return }
+                    var box: CGRect?
+                    if let raw = attributes["viewBox"] {
+                        let numbers = try SVGCoordinates.numbers(raw)
+                        guard numbers.count == 4, numbers[2] > 0, numbers[3] > 0 else { throw SVGParseError.invalidDocument }
+                        box = CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+                    }
+                    let mapping = try box.map { try SVGCoordinates.viewport($0, size: CGSize(width: w, height: h), aspect: attributes["preserveAspectRatio"]) } ?? .identity
+                    viewportStack.append((width, height, viewBox, mapping, CGRect(x: x, y: y, width: w, height: h), attributes["overflow"] != "visible"))
+                    svgLevels.append(true)
+                    width = w; height = h; viewBox = box
+                    groups.append([]); groupTransforms.append(try SVGCoordinates.transform(attributes["transform"]))
+                    groupOpacities.append(try SVGValues.opacity(attributes["opacity"])); groupAttributes.append(attributes)
+                    styleContexts.append(inheritedStyle(attributes, parent: styleContexts.last ?? [:]))
+                    return
                 }
                 hasRoot = true
+                svgLevels.append(false)
                 styleContexts[0] = inheritedStyle(attributes, parent: [:])
                 rootTransform = try SVGCoordinates.transform(attributes["transform"])
                 rootOpacity = try SVGValues.opacity(merged(attributes)["opacity"])
                 rootFilter = merged(attributes)["filter"]
+                rootClip = merged(attributes)["clip-path"]
+                rootMask = merged(attributes)["mask"]
                 if let raw = attributes["viewBox"] {
                     let values = try SVGCoordinates.numbers(raw)
                     guard values.count == 4, values[2] > 0, values[3] > 0 else { throw SVGParseError.invalidDocument }
@@ -156,6 +234,8 @@ import OpenSketchCore
                 }
             }
             applyFilter(to: &node, attributes: attributes, element: name, line: parser.lineNumber)
+            applyClip(to: &node, attributes: attributes, element: name, line: parser.lineNumber)
+            applyMask(to: &node, attributes: attributes, element: name, line: parser.lineNumber)
             node = try SVGCoordinates.applying(SVGCoordinates.transform(attributes["transform"]), to: node)
             if name == "text" { pendingText = PendingText(node: node, sourceID: attributes["id"]) }
             else { append(node) }
@@ -170,6 +250,19 @@ import OpenSketchCore
         }
         func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName qName: String?) {
             if skippedDepth > 0 { skippedDepth -= 1; return }
+            if name == "svg", let nested = svgLevels.popLast(), nested, let viewport = viewportStack.popLast(), let children = groups.popLast() {
+                let transform = groupTransforms.popLast() ?? .identity
+                let opacity = groupOpacities.popLast() ?? 1
+                _ = groupAttributes.popLast(); _ = styleContexts.popLast()
+                width = viewport.0; height = viewport.1; viewBox = viewport.2
+                do {
+                    let mapped = try children.map { try SVGCoordinates.applying(viewport.3, to: $0) }
+                    var frame = DesignNode(name: "SVG Viewport", kind: .frame, frame: viewport.4, clipsContent: viewport.5, style: NodeStyle(opacity: opacity), children: mapped)
+                    frame = try SVGCoordinates.applying(transform, to: frame)
+                    append(frame)
+                } catch { failure = error; parser.abortParsing() }
+                return
+            }
             if name == "text", var pending = pendingText {
                 pending.node.text = pending.content
                 append(pending.node); pendingText = nil; return
@@ -182,6 +275,8 @@ import OpenSketchCore
                 guard !children.isEmpty else { return }
                 var group = DesignNode(name: "SVG Group", kind: .group, frame: CGRect(x: 0, y: 0, width: width ?? 1440, height: height ?? 900), style: NodeStyle(opacity: opacity), children: children)
                 applyFilter(to: &group, attributes: attributes, element: "g", line: parser.lineNumber)
+                applyClip(to: &group, attributes: attributes, element: "g", line: parser.lineNumber)
+                applyMask(to: &group, attributes: attributes, element: "g", line: parser.lineNumber)
                 do { group = try SVGCoordinates.applying(transform, to: group) }
                 catch { failure = error; parser.abortParsing(); return }
                 append(group)
@@ -197,6 +292,55 @@ import OpenSketchCore
             guard let value = merged(attributes)["filter"], value != "none" else { return }
             node.filter = try? resources.filter(value, node: node, viewport: CGSize(width: viewBox?.width ?? width ?? 1440, height: viewBox?.height ?? height ?? 900))
             if node.filter == nil { warn(.unsupportedAttribute, element: element, sourceID: attributes["id"], feature: "filter", line: line) }
+        }
+
+        private func applyClip(to node: inout DesignNode, attributes: [String: String], element: String, line: Int) {
+            guard let value = merged(attributes)["clip-path"], value != "none" else { return }
+            node.clip = try? resources.clip(value, node: node, viewport: CGSize(width: viewBox?.width ?? width ?? 1440, height: viewBox?.height ?? height ?? 900))
+            if node.clip == nil { warn(.unsupportedAttribute, element: element, sourceID: attributes["id"], feature: "clip-path", line: line) }
+        }
+
+        func applyMask(to node: inout DesignNode, attributes: [String: String], element: String, line: Int) {
+            guard let raw = merged(attributes)["mask"], raw != "none" else { return }
+            do {
+                guard let id = SVGResources.reference(raw), !maskReferences.contains(id), maskReferences.count < 16,
+                      let definition = resources.ids[id], definition.name == "mask" else { throw SVGParseError.invalidDocument }
+                let a = merged(definition.attributes)
+                let units = a["maskUnits"] ?? "objectBoundingBox", contentUnits = a["maskContentUnits"] ?? "userSpaceOnUse"
+                guard ["objectBoundingBox", "userSpaceOnUse"].contains(units), ["objectBoundingBox", "userSpaceOnUse"].contains(contentUnits),
+                      ["alpha", "luminance"].contains(a["mask-type"] ?? "luminance") else { throw SVGParseError.invalidDocument }
+                func bounds(_ n: DesignNode) -> CGRect {
+                    if n.kind == .group { return n.children.reduce(CGRect.null) { $0.union(bounds($1).applying(SceneGeometry.localTransform(for: $1))) } }
+                    return n.kind == .path ? SceneGeometry.cgPath(for: n.path).boundingBoxOfPath : CGRect(origin: .zero, size: n.frame.size)
+                }
+                let box = bounds(node), viewport = viewBox?.size ?? CGSize(width: width ?? 1440, height: height ?? 900)
+                func value(_ key: String, fallback: String, horizontal: Bool, position: Bool) throws -> Double {
+                    let user = units == "userSpaceOnUse"
+                    let ref = user ? (horizontal ? viewport.width : viewport.height) : (horizontal ? box.width : box.height)
+                    let text = a[key] ?? fallback
+                    var result = try SVGValues.length(text, reference: ref)
+                    if !user && !text.hasSuffix("%") { result *= ref }
+                    if position { result += user ? -(horizontal ? node.frame.minX : node.frame.minY) : (horizontal ? box.minX : box.minY) }
+                    return result
+                }
+                let region = try CGRect(x: value("x", fallback: "-10%", horizontal: true, position: true), y: value("y", fallback: "-10%", horizontal: false, position: true),
+                                        width: value("width", fallback: "120%", horizontal: true, position: false), height: value("height", fallback: "120%", horizontal: false, position: false))
+                guard region.width > 0, region.height > 0, region.width <= 16384, region.height <= 16384, region.width * region.height <= 16_000_000 else { throw SVGParseError.limitExceeded }
+                let sub = Parser(resources: resources)
+                sub.maskReferences = maskReferences.union([id]); sub.width = contentUnits == "objectBoundingBox" ? 1 : viewport.width
+                sub.height = contentUnits == "objectBoundingBox" ? 1 : viewport.height
+                let dummy = XMLParser(data: Data())
+                var wrapper = a
+                for key in ["mask", "mask-type", "x", "y", "width", "height", "maskUnits", "maskContentUnits"] { wrapper[key] = nil }
+                sub.parser(dummy, didStartElement: "g", namespaceURI: nil, qualifiedName: nil, attributes: wrapper)
+                for child in definition.children { try sub.replay(child, parser: dummy) }
+                sub.parser(dummy, didEndElement: "g", namespaceURI: nil, qualifiedName: nil)
+                guard sub.failure == nil, sub.diagnostics.isEmpty else { throw SVGParseError.invalidDocument }
+                let transform = contentUnits == "objectBoundingBox"
+                    ? CGAffineTransform(a: box.width, b: 0, c: 0, d: box.height, tx: box.minX, ty: box.minY)
+                    : CGAffineTransform(translationX: -node.frame.minX, y: -node.frame.minY)
+                node.mask = .content(region: region, nodes: try sub.nodes.map { try SVGCoordinates.applying(transform, to: $0) }, alphaOnly: a["mask-type"] == "alpha")
+            } catch { warn(.unsupportedAttribute, element: element, sourceID: attributes["id"], feature: "mask", line: line) }
         }
 
         private func replay(_ element: SVGResources.Element, parser: XMLParser) throws {
@@ -219,7 +363,7 @@ import OpenSketchCore
 
         private func diagnose(_ name: String, attributes: [String: String], parser: XMLParser) {
             let values = merged(attributes)
-            for feature in ["clip-path", "mask", "stroke-dasharray", "fill-rule", "text-anchor", "font-family", "rx", "ry", "class"] where values[feature] != nil {
+            for feature in ["text-anchor", "font-family", "rx", "ry"] where values[feature] != nil {
                 // rx/ry are implemented for ellipses, but not rounded rectangles.
                 if ["ellipse", "rect"].contains(name) && ["rx", "ry"].contains(feature) { continue }
                 warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: feature, line: parser.lineNumber)
@@ -240,13 +384,20 @@ import OpenSketchCore
         private func inheritedStyle(_ attributes: [String: String], parent: [String: String]) -> [String: String] {
             var result = parent
             let values = merged(attributes)
-            for key in ["fill", "stroke", "stroke-width", "font-size", "color", "fill-opacity", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit"] {
+            for key in ["fill", "stroke", "stroke-width", "color", "fill-opacity", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "fill-rule"] {
                 if let value = values[key], value != "inherit" { result[key] = value }
+            }
+            if let raw = values["font-size"], raw != "inherit" {
+                let parentSize = Double(parent["font-size"] ?? "") ?? 24
+                if let size = try? SVGValues.length(raw, reference: parentSize, fontSize: parentSize) { result["font-size"] = String(size) }
+                else { result["font-size"] = raw }
             }
             return result
         }
 
         private func makeNode(name: String, attributes: [String: String], inherited: [String: String]) throws -> DesignNode? {
+            let values = inheritedStyle(attributes, parent: inherited)
+            let fontSize = try SVGValues.length(values["font-size"] ?? "24", reference: Double(inherited["font-size"] ?? "") ?? 24, fontSize: Double(inherited["font-size"] ?? "") ?? 24)
             let userWidth = viewBox?.width ?? width ?? 1440, userHeight = viewBox?.height ?? height ?? 900
             let diagonal = hypot(userWidth, userHeight) / sqrt(2)
             func length(_ key: String, in values: [String: String], default fallback: Double = 0) throws -> Double {
@@ -258,10 +409,9 @@ import OpenSketchCore
                 case "font-size": reference = 24
                 default: reference = diagonal
                 }
-                return try SVGValues.length(raw, reference: reference)
+                return try SVGValues.length(raw, reference: reference, fontSize: fontSize)
             }
             let x = try length("x", in: attributes), y = try length("y", in: attributes)
-            let values = inheritedStyle(attributes, parent: inherited)
             func paint(_ key: String, default fallback: String) throws -> RGBAColor? {
                 let raw = values[key] ?? fallback
                 if raw == "none" { return nil }
@@ -275,6 +425,16 @@ import OpenSketchCore
                                       opacity: SVGValues.opacity(merged(attributes)["opacity"]))
             style.strokeLineCap = StrokeLineCap(rawValue: values["stroke-linecap"] ?? "") ?? .butt
             style.strokeLineJoin = StrokeLineJoin(rawValue: values["stroke-linejoin"] ?? "") ?? .miter
+            if let rule = values["fill-rule"] {
+                guard ["evenodd", "nonzero"].contains(rule) else { throw SVGParseError.invalidDocument }
+                style.evenOddFill = rule == "evenodd"
+            }
+            if let raw = values["stroke-dasharray"], raw != "none" {
+                let dashes = try SVGCoordinates.numbers(raw)
+                guard !dashes.isEmpty, dashes.count <= 128, dashes.allSatisfy({ $0 >= 0 }) else { throw SVGParseError.invalidNumber }
+                style.dashArray = dashes.reduce(0, +) == 0 ? nil : dashes.count.isMultiple(of: 2) ? dashes : dashes + dashes
+            }
+            if let raw = values["stroke-dashoffset"] { style.dashOffset = try SVGValues.length(raw, reference: diagonal) }
             if let miter = values["stroke-miterlimit"] {
                 var scanner = SVGNumberScanner(miter)
                 style.miterLimit = try scanner.number()

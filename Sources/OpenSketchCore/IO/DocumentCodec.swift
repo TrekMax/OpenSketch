@@ -124,6 +124,14 @@ public enum DocumentCodec {
         func gradient(_ gradient: LinearGradient?) throws {
             guard let gradient else { return }
             try point(gradient.start); try point(gradient.end)
+            if let radial = gradient.radial {
+                try point(radial.center); try point(radial.focus)
+                try number(radial.radius, in: 0...1e7, field: "gradientRadius")
+                try number(radial.focusRadius, in: 0...radial.radius, field: "gradientFocusRadius")
+                guard radial.transform.count == 6 else { throw DocumentCodecError.invalidContent("gradientTransform") }
+                for value in radial.transform { try number(value, in: -1e9...1e9, field: "gradientTransform") }
+                guard abs(radial.transform[0] * radial.transform[3] - radial.transform[1] * radial.transform[2]) > 1e-12 else { throw DocumentCodecError.invalidContent("gradientTransform") }
+            }
             guard !gradient.stops.isEmpty, gradient.stops.count <= 64 else {
                 throw DocumentCodecError.invalidContent("gradientStops")
             }
@@ -165,6 +173,14 @@ public enum DocumentCodec {
                 guard nodeCount <= maximumNodeCount else { throw DocumentCodecError.limitExceeded("nodeCount") }
                 try unique(node.id)
                 try string(node.name); try string(node.text); try string(node.fontName)
+                if let image = node.image {
+                    guard image.data.count <= 8 * 1024 * 1024, ["image/png", "image/jpeg"].contains(image.mimeType),
+                          image.pixelSize.width > 0, image.pixelSize.height > 0,
+                          image.pixelSize.width * image.pixelSize.height <= 16_000_000 else { throw DocumentCodecError.invalidContent("image") }
+                    try number(image.pixelSize.width, in: 1...16384, field: "imageSize")
+                    try number(image.pixelSize.height, in: 1...16384, field: "imageSize")
+                    try string(image.preserveAspectRatio)
+                }
                 try point(node.frame.origin)
                 try number(node.frame.size.width, in: 0...1e7, field: "nodeSize")
                 try number(node.frame.size.height, in: 0...1e7, field: "nodeSize")
@@ -177,6 +193,11 @@ public enum DocumentCodec {
                 try number(node.style.cornerRadius, in: 0...1e7, field: "cornerRadius")
                 try number(node.style.miterLimit, in: 1...1e5, field: "miterLimit")
                 try number(node.style.opacity, in: 0...1, field: "opacity")
+                if let dashes = node.style.dashArray {
+                    guard dashes.count <= 256 else { throw DocumentCodecError.limitExceeded("strokeDashes") }
+                    for value in dashes { try number(value, in: 0...1e7, field: "strokeDash") }
+                }
+                if let offset = node.style.dashOffset { try number(offset, in: -1e9...1e9, field: "strokeDashOffset") }
                 try node.filter?.validate()
                 if let layout = node.stackLayout {
                     guard node.kind == .frame || node.kind == .group else { throw DocumentCodecError.invalidContent("stackContainer") }
@@ -185,6 +206,14 @@ public enum DocumentCodec {
                     }
                 }
                 try path(node.path)
+                if let clip = node.clip { try path(clip.path) }
+                if let mask = node.mask {
+                    try point(mask.region.origin)
+                    try number(mask.region.width, in: 0.1...16384, field: "maskSize")
+                    try number(mask.region.height, in: 0.1...16384, field: "maskSize")
+                    guard mask.region.width * mask.region.height <= 16_000_000 else { throw DocumentCodecError.limitExceeded("maskPixels") }
+                    try validateNodes(mask.nodes, depth: depth + 1)
+                }
                 guard node.children.isEmpty || node.kind == .frame || node.kind == .group else {
                     throw DocumentCodecError.invalidContent("leafChildren")
                 }
@@ -208,6 +237,11 @@ public enum DocumentCodec {
             try number(shared.style.strokeWidth, in: 0...1e5, field: "strokeWidth")
             try number(shared.style.cornerRadius, in: 0...1e7, field: "cornerRadius")
             try number(shared.style.miterLimit, in: 1...1e5, field: "miterLimit")
+            if let dashes = shared.style.dashArray {
+                guard dashes.count <= 256 else { throw DocumentCodecError.limitExceeded("strokeDashes") }
+                for value in dashes { try number(value, in: 0...1e7, field: "strokeDash") }
+            }
+            if let offset = shared.style.dashOffset { try number(offset, in: -1e9...1e9, field: "strokeDashOffset") }
         }
         for page in document.pages {
             try unique(page.id)

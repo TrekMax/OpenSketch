@@ -57,16 +57,18 @@ struct ExportOptions: Equatable {
             nodes.compactMap { node in
                 guard node.isVisible, node.style.opacity > 0 else { return nil }
                 var world = SceneGeometry.localTransform(for: node).concatenating(parent)
+                var activeClips = clips
+                if let clip = node.clip, let path = SceneGeometry.cgPath(for: clip.path).copy(using: &world) { activeClips.append(path) }
                 let included = selected || selection.contains(node.id)
                 if included {
                     for path in paintedPaths(node) {
                         guard var visiblePath = path.copy(using: &world) else { continue }
-                        for clip in clips { visiblePath = visiblePath.intersection(clip) }
+                        for clip in activeClips { visiblePath = visiblePath.intersection(clip) }
                         let visibleBounds = visiblePath.boundingBoxOfPath
                         if !visibleBounds.isNull && !visibleBounds.isEmpty { bounds = bounds.union(visibleBounds) }
                     }
                 }
-                var childClips = clips
+                var childClips = activeClips
                 if node.kind == .frame && node.clipsContent {
                     childClips.append(CGPath(rect: CGRect(origin: .zero, size: node.frame.size), transform: &world))
                 }
@@ -96,6 +98,7 @@ struct ExportOptions: Equatable {
 
     /// Bounds follow painted geometry; unpainted group frames are structural only.
     private static func paintedPaths(_ node: DesignNode) -> [CGPath] {
+        if let mask = node.mask { return [CGPath(rect: mask.region, transform: nil)] }
         if let filter = node.filter { return [CGPath(rect: filter.region, transform: nil)] }
         let rect = CGRect(origin: .zero, size: node.frame.size)
         let radius = min(node.style.cornerRadius, min(rect.width, rect.height) / 2)
@@ -107,9 +110,10 @@ struct ExportOptions: Equatable {
         default: CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         }
         var paths: [CGPath] = []
-        if ((node.style.fill?.alpha ?? 0) > 0 || node.style.linearGradient != nil), node.kind != .text || !node.text.isEmpty { paths.append(path) }
+        if node.image != nil { paths.append(path) }
+        if ((node.style.fill?.alpha ?? 0) > 0 || node.style.linearGradient != nil), node.kind != .text || !node.text.isEmpty { paths.append(node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path) }
         if node.kind != .text, (node.style.stroke?.alpha ?? 0) > 0 || node.style.strokeGradient != nil, node.style.strokeWidth > 0 {
-            paths.append(path.copy(strokingWithWidth: node.style.strokeWidth, lineCap: .butt, lineJoin: .miter, miterLimit: 10))
+            paths.append(SceneGeometry.strokeOutline(path, style: node.style))
         }
         return paths
     }

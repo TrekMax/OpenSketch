@@ -69,6 +69,8 @@ public struct GradientStop: Codable, Equatable, Sendable {
 }
 
 public struct LinearGradient: Codable, Equatable, Sendable {
+    public var radial: RadialGradientGeometry?
+    public var spread: GradientSpread?
     public var usesUserSpace: Bool?
     public var start: CGPoint
     public var end: CGPoint
@@ -80,6 +82,18 @@ public struct LinearGradient: Codable, Equatable, Sendable {
         self.start = start
         self.end = end
         self.stops = stops
+    }
+}
+
+public enum GradientSpread: String, Codable, Sendable { case pad, repeatPattern = "repeat", reflect }
+public struct RadialGradientGeometry: Codable, Equatable, Sendable {
+    public var center: CGPoint
+    public var focus: CGPoint
+    public var radius: Double
+    public var focusRadius: Double
+    public var transform: [Double]
+    public init(center: CGPoint, focus: CGPoint, radius: Double, focusRadius: Double = 0, transform: [Double]) {
+        self.center = center; self.focus = focus; self.radius = radius; self.focusRadius = focusRadius; self.transform = transform
     }
 }
 
@@ -97,6 +111,9 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     public var strokeLineCap: StrokeLineCap
     public var strokeLineJoin: StrokeLineJoin
     public var miterLimit: Double
+    public var dashArray: [Double]?
+    public var dashOffset: Double?
+    public var evenOddFill: Bool?
     public init(fill: RGBAColor? = nil, stroke: RGBAColor? = nil, strokeWidth: Double = 1,
                 opacity: Double = 1, cornerRadius: Double = 0) {
         self.fill = fill; self.linearGradient = nil; self.stroke = stroke; self.strokeWidth = strokeWidth
@@ -115,7 +132,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case fill, linearGradient, strokeGradient, stroke, strokeWidth, opacity, cornerRadius
-        case strokeLineCap, strokeLineJoin, miterLimit
+        case strokeLineCap, strokeLineJoin, miterLimit, dashArray, dashOffset, evenOddFill
     }
 
     public init(from decoder: Decoder) throws {
@@ -130,6 +147,9 @@ public struct NodeStyle: Codable, Equatable, Sendable {
         strokeLineCap = try container.decodeIfPresent(StrokeLineCap.self, forKey: .strokeLineCap) ?? .butt
         strokeLineJoin = try container.decodeIfPresent(StrokeLineJoin.self, forKey: .strokeLineJoin) ?? .miter
         miterLimit = try container.decodeIfPresent(Double.self, forKey: .miterLimit) ?? 10
+        dashArray = try container.decodeIfPresent([Double].self, forKey: .dashArray)
+        dashOffset = try container.decodeIfPresent(Double.self, forKey: .dashOffset)
+        evenOddFill = try container.decodeIfPresent(Bool.self, forKey: .evenOddFill)
     }
 }
 
@@ -177,6 +197,9 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var children: [DesignNode]
     public var booleanSource: BooleanSource?
     public var filter: NodeFilter?
+    public var clip: NodeClip?
+    public var mask: NodeMask?
+    public var image: EmbeddedImage?
     public var componentDefinitionID: UUID?
     public var componentSourceID: UUID?
     public var prototypeLink: PrototypeLink?
@@ -202,7 +225,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, frame, rotation, isVisible, isLocked, clipsContent, style, text, fontName
         case fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID
-        case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice, filter
+        case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice, filter, clip, mask, image
     }
 
     public init(from decoder: Decoder) throws {
@@ -222,6 +245,9 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         children = try c.decodeIfPresent([DesignNode].self, forKey: .children) ?? []
         booleanSource = try c.decodeIfPresent(BooleanSource.self, forKey: .booleanSource)
         filter = try c.decodeIfPresent(NodeFilter.self, forKey: .filter)
+        clip = try c.decodeIfPresent(NodeClip.self, forKey: .clip)
+        mask = try c.decodeIfPresent(NodeMask.self, forKey: .mask)
+        image = try c.decodeIfPresent(EmbeddedImage.self, forKey: .image)
         componentDefinitionID = try c.decodeIfPresent(UUID.self, forKey: .componentDefinitionID)
         componentSourceID = try c.decodeIfPresent(UUID.self, forKey: .componentSourceID)
         prototypeLink = try c.decodeIfPresent(PrototypeLink.self, forKey: .prototypeLink)
@@ -241,6 +267,9 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         try c.encode(fontSize, forKey: .fontSize); try c.encode(textAlignment, forKey: .textAlignment)
         try c.encode(path, forKey: .path); try c.encodeIfPresent(booleanSource, forKey: .booleanSource)
         try c.encodeIfPresent(filter, forKey: .filter)
+        try c.encodeIfPresent(clip, forKey: .clip)
+        try c.encodeIfPresent(mask, forKey: .mask)
+        try c.encodeIfPresent(image, forKey: .image)
         try c.encodeIfPresent(componentDefinitionID, forKey: .componentDefinitionID)
         try c.encodeIfPresent(componentSourceID, forKey: .componentSourceID)
         try c.encodeIfPresent(sharedStyleID, forKey: .sharedStyleID)

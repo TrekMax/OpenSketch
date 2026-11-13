@@ -110,6 +110,7 @@ extension DesignNode {
         var copy = self
         copy.id = UUID()
         copy.children = children.map { $0.cloned() }
+        if let mask { copy.mask = .content(region: mask.region, nodes: mask.nodes.map { $0.cloned() }, alphaOnly: mask.alphaOnly) }
         return copy
     }
 }

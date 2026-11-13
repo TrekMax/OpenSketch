@@ -79,6 +79,8 @@ enum SVGCoordinates {
         if node.kind == .group {
             node.children = try node.children.map { try applying(transform, to: $0) }
             try transformFilter(&node, transform: transform)
+            transformClip(&node, transform: transform)
+            try transformMask(&node, transform: transform)
             return node
         }
         var world = SceneGeometry.localTransform(for: node).concatenating(transform)
@@ -91,9 +93,11 @@ enum SVGCoordinates {
             node.rotation = atan2(world.b, world.a) * 180 / .pi
             try transformGradients(&node, from: original, world: world)
             try transformFilter(&node, transform: world.concatenating(SceneGeometry.localTransform(for: node).inverted()))
+            transformClip(&node, transform: world.concatenating(SceneGeometry.localTransform(for: node).inverted()))
+            try transformMask(&node, transform: world.concatenating(SceneGeometry.localTransform(for: node).inverted()))
             return node
         }
-        guard node.kind != .text else { throw SVGParseError.invalidTransform }
+        guard node.kind != .text, node.image == nil else { throw SVGParseError.invalidTransform }
         let rect = CGRect(origin: .zero, size: node.frame.size)
         let path: CGPath
         switch node.kind {
@@ -117,7 +121,21 @@ enum SVGCoordinates {
         node.kind = .path; node.frame = geometry.frame; node.path = geometry.path; node.rotation = 0
         try transformGradients(&node, from: original, world: world)
         try transformFilter(&node, transform: world.concatenating(SceneGeometry.localTransform(for: node).inverted()))
+        transformClip(&node, transform: world.concatenating(SceneGeometry.localTransform(for: node).inverted()))
+        try transformMask(&node, transform: world.concatenating(SceneGeometry.localTransform(for: node).inverted()))
         return node
+    }
+
+    private static func transformMask(_ node: inout DesignNode, transform: CGAffineTransform) throws {
+        guard let mask = node.mask else { return }
+        guard abs(transform.b) < 1e-9, abs(transform.c) < 1e-9 else { throw SVGParseError.invalidTransform }
+        node.mask = .content(region: mask.region.applying(transform), nodes: try mask.nodes.map { try applying(transform, to: $0) }, alphaOnly: mask.alphaOnly)
+    }
+
+    private static func transformClip(_ node: inout DesignNode, transform: CGAffineTransform) {
+        guard let clip = node.clip else { return }
+        var transform = transform
+        if let path = SceneGeometry.cgPath(for: clip.path).copy(using: &transform) { node.clip = NodeClip(path: NodeClip.vectorPath(path)) }
     }
 
     private static func transformFilter(_ node: inout DesignNode, transform: CGAffineTransform) throws {
@@ -138,6 +156,12 @@ enum SVGCoordinates {
         let local = world.concatenating(SceneGeometry.localTransform(for: node).inverted())
         for key in [\NodeStyle.linearGradient, \NodeStyle.strokeGradient] {
             guard var gradient = original.style[keyPath: key] else { continue }
+            if var radial = gradient.radial {
+                let v = radial.transform
+                let mapped = CGAffineTransform(a: v[0], b: v[1], c: v[2], d: v[3], tx: v[4], ty: v[5]).concatenating(local)
+                radial.transform = [mapped.a, mapped.b, mapped.c, mapped.d, mapped.tx, mapped.ty]
+                gradient.radial = radial; node.style[keyPath: key] = gradient; continue
+            }
             let start = gradient.usesUserSpace == true ? gradient.start : CGPoint(x: gradient.start.x * original.frame.width, y: gradient.start.y * original.frame.height)
             let end = gradient.usesUserSpace == true ? gradient.end : CGPoint(x: gradient.end.x * original.frame.width, y: gradient.end.y * original.frame.height)
             (gradient.start, gradient.end) = try SVGResources.transformedAxis(start: start, end: end, transform: local)

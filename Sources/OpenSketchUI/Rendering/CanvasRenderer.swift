@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import OpenSketchCore
 
 @MainActor enum CanvasRenderer {
@@ -9,6 +10,7 @@ import OpenSketchCore
         var visibleBounds: CGRect { clips.reduce(localBounds.applying(transform)) { $0.intersection($1.boundingBoxOfPath) } }
     }
     static func localBounds(_ node: DesignNode) -> CGRect {
+        if let mask = node.mask { return mask.region }
         if let filter = node.filter { return filter.region }
         let path = node.kind == .path ? SceneGeometry.cgPath(for: node.path) : CGPath(rect: CGRect(origin: .zero, size: node.frame.size), transform: nil)
         var bounds = path.boundingBoxOfPath
@@ -19,8 +21,9 @@ import OpenSketchCore
         func visit(_ nodes: [DesignNode], parent: CGAffineTransform, clips: [CGPath]) -> SelectionGeometry? {
             for node in nodes where node.isVisible {
                 var world = SceneGeometry.localTransform(for: node).concatenating(parent)
-                if node.id == id { return SelectionGeometry(transform: world, localBounds: localBounds(node), clips: clips) }
                 var nextClips = clips
+                if let clip = node.clip, let path = SceneGeometry.cgPath(for: clip.path).copy(using: &world) { nextClips.append(path) }
+                if node.id == id { return SelectionGeometry(transform: world, localBounds: localBounds(node), clips: nextClips) }
                 if node.kind == .frame && node.clipsContent { nextClips.append(CGPath(rect: CGRect(origin: .zero, size: node.frame.size), transform: &world)) }
                 if let found = visit(node.children, parent: world, clips: nextClips) { return found }
             }
@@ -33,7 +36,12 @@ import OpenSketchCore
         guard node.isVisible else { return }
         c.saveGState(); defer { c.restoreGState() }
         c.concatenate(SceneGeometry.localTransform(for: node)); c.setAlpha(node.style.opacity)
+        if let clip = node.clip {
+            if clip.path.commands.isEmpty { return }
+            c.addPath(SceneGeometry.cgPath(for: clip.path)); c.clip()
+        }
         c.beginTransparencyLayer(auxiliaryInfo: nil); defer { c.endTransparencyLayer() }
+        if let mask = node.mask, MaskRenderer.draw(node, mask: mask, in: c) { return }
         if let filter = node.filter, FilterRenderer.draw(node, filter: filter, in: c) { return }
         let rect = CGRect(origin: .zero, size: node.frame.size)
         let radius = min(node.style.cornerRadius, min(rect.width, rect.height) / 2)
@@ -42,17 +50,25 @@ import OpenSketchCore
         case .path: SceneGeometry.cgPath(for: node.path)
         default: CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         }
-        if node.kind == .text { TextLayout.draw(node) }
+        if let image = node.image,
+           let source = CGImageSourceCreateWithData(image.data as CFData, nil), let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil),
+           let mapping = try? SVGCoordinates.viewport(CGRect(origin: .zero, size: image.pixelSize), size: rect.size, aspect: image.preserveAspectRatio) {
+            c.saveGState(); c.clip(to: rect); c.concatenate(mapping)
+            c.translateBy(x: 0, y: image.pixelSize.height); c.scaleBy(x: 1, y: -1)
+            c.draw(cgImage, in: CGRect(origin: .zero, size: image.pixelSize)); c.restoreGState()
+        } else if node.kind == .text { TextLayout.draw(node) }
         else {
             if let gradient = node.style.linearGradient, gradient.stops.count >= 2 {
-                drawGradient(gradient, clippedTo: path, rect: rect, in: c)
+                drawGradient(gradient, clippedTo: node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path, rect: rect, in: c)
             } else if let fill = node.style.fill {
-                c.setFillColor(fill.nsColor.cgColor); c.addPath(path); c.fillPath()
+                c.setFillColor(fill.nsColor.cgColor); c.addPath(path); c.fillPath(using: node.style.evenOddFill == true ? .evenOdd : .winding)
             }
             if let gradient = node.style.strokeGradient, node.style.strokeWidth > 0 {
-                let outline = path.copy(strokingWithWidth: node.style.strokeWidth, lineCap: node.style.strokeLineCap.cg, lineJoin: node.style.strokeLineJoin.cg, miterLimit: CGFloat(node.style.miterLimit))
+                let outline = SceneGeometry.strokeOutline(path, style: node.style)
                 drawGradient(gradient, clippedTo: outline, rect: rect, in: c)
-            } else if let stroke = node.style.stroke, node.style.strokeWidth > 0 { c.setStrokeColor(stroke.nsColor.cgColor); c.setLineWidth(node.style.strokeWidth); c.setLineCap(node.style.strokeLineCap.cg); c.setLineJoin(node.style.strokeLineJoin.cg); c.setMiterLimit(CGFloat(node.style.miterLimit)); c.addPath(path); c.strokePath() }
+            } else if let stroke = node.style.stroke, node.style.strokeWidth > 0 {
+                c.setFillColor(stroke.nsColor.cgColor); c.addPath(SceneGeometry.strokeOutline(path, style: node.style)); c.fillPath()
+            }
         }
         if node.kind == .frame && node.clipsContent { c.clip(to: rect) }
         for child in node.children { draw(child, in: c) }
@@ -68,17 +84,68 @@ import OpenSketchCore
         let end = gradient.usesUserSpace == true ? gradient.end : CGPoint(x: gradient.end.x * rect.width, y: gradient.end.y * rect.height)
         c.saveGState(); defer { c.restoreGState() }
         c.addPath(path); c.clip()
+        if let radial = gradient.radial {
+            let m = radial.transform
+            let transform = CGAffineTransform(a: m[0], b: m[1], c: m[2], d: m[3], tx: m[4], ty: m[5])
+            c.concatenate(transform)
+            if radial.radius == 0, let last = gradient.stops.last {
+                c.setFillColor(last.color.nsColor.cgColor); c.fill(path.boundingBoxOfPath.applying(transform.inverted())); return
+            }
+            if gradient.spread == nil || gradient.spread == .pad {
+                c.drawRadialGradient(cgGradient, startCenter: radial.focus, startRadius: radial.focusRadius,
+                                     endCenter: radial.center, endRadius: radial.radius, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+            } else {
+                let bounds = path.boundingBoxOfPath.applying(transform.inverted())
+                let distance = max(hypot(bounds.minX - radial.center.x, bounds.minY - radial.center.y), hypot(bounds.maxX - radial.center.x, bounds.maxY - radial.center.y))
+                let step = radial.radius - radial.focusRadius
+                let drift = hypot(radial.center.x - radial.focus.x, radial.center.y - radial.focus.y)
+                let cycles = min(512, max(1, Int(ceil(distance / max(0.01, step - drift))) + 2))
+                for i in 0..<cycles {
+                    func center(_ t: Double) -> CGPoint { CGPoint(x: radial.focus.x + (radial.center.x - radial.focus.x) * t, y: radial.focus.y + (radial.center.y - radial.focus.y) * t) }
+                    let g = gradient.spread == .reflect && !i.isMultiple(of: 2) ? reversedGradient(gradient, space: space) ?? cgGradient : cgGradient
+                    c.drawRadialGradient(g, startCenter: center(Double(i)), startRadius: radial.focusRadius + step * Double(i),
+                                         endCenter: center(Double(i + 1)), endRadius: radial.focusRadius + step * Double(i + 1), options: [])
+                }
+            }
+            return
+        }
+        if gradient.spread == .repeatPattern || gradient.spread == .reflect, start != end {
+            let dx = end.x - start.x, dy = end.y - start.y, length = dx * dx + dy * dy
+            let b = path.boundingBoxOfPath
+            let positions = [CGPoint(x: b.minX, y: b.minY), CGPoint(x: b.maxX, y: b.minY), CGPoint(x: b.minX, y: b.maxY), CGPoint(x: b.maxX, y: b.maxY)].map { (($0.x - start.x) * dx + ($0.y - start.y) * dy) / length }
+            let first = max(-512, Int(floor(positions.min() ?? 0))), last = min(512, Int(ceil(positions.max() ?? 1)))
+            if first < last {
+                for i in first..<last {
+                    let a = CGPoint(x: start.x + Double(i) * dx, y: start.y + Double(i) * dy)
+                    let b = CGPoint(x: a.x + dx, y: a.y + dy)
+                    let g = gradient.spread == .reflect && !i.isMultiple(of: 2) ? reversedGradient(gradient, space: space) ?? cgGradient : cgGradient
+                    c.drawLinearGradient(g, start: a, end: b, options: [])
+                }
+            }
+            return
+        }
         if start == end, let last = gradient.stops.last { c.setFillColor(last.color.nsColor.cgColor); c.fill(path.boundingBoxOfPath) }
         else { c.drawLinearGradient(cgGradient, start: start, end: end, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]) }
+    }
+    private static func reversedGradient(_ gradient: OpenSketchCore.LinearGradient, space: CGColorSpace) -> CGGradient? {
+        let stops = gradient.stops.reversed()
+        let colors = stops.compactMap { CGColor(colorSpace: space, components: [$0.color.red, $0.color.green, $0.color.blue, $0.color.alpha]) } as CFArray
+        return CGGradient(colorsSpace: space, colors: colors, locations: stops.map { CGFloat(1 - $0.position) })
     }
     static func bounds(page: DesignPage) -> CGRect {
         var result = CGRect.null
         func visit(_ nodes: [DesignNode], parent: CGAffineTransform, clip: CGRect?) {
             for n in nodes where n.isVisible {
-                let world = SceneGeometry.localTransform(for: n).concatenating(parent)
+                var world = SceneGeometry.localTransform(for: n).concatenating(parent)
+                var inheritedClip = clip
+                if let nodeClip = n.clip, let path = SceneGeometry.cgPath(for: nodeClip.path).copy(using: &world) {
+                    let bounds = path.boundingBoxOfPath
+                    if bounds.isNull || bounds.isEmpty { continue }
+                    inheritedClip = bounds.intersection(clip ?? .infinite)
+                }
                 var b = localBounds(n).applying(world)
-                if let clip { b = b.intersection(clip) }; result = result.union(b)
-                let childClip = n.kind == .frame && n.clipsContent ? CGRect(origin: .zero, size: n.frame.size).applying(world).intersection(clip ?? .infinite) : clip
+                if let inheritedClip { b = b.intersection(inheritedClip) }; result = result.union(b)
+                let childClip = n.kind == .frame && n.clipsContent ? CGRect(origin: .zero, size: n.frame.size).applying(world).intersection(inheritedClip ?? .infinite) : inheritedClip
                 visit(n.children, parent: world, clip: childClip)
             }
         }

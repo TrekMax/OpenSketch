@@ -22,7 +22,7 @@ import OpenSketchCore
         bitmap.translateBy(x: 0, y: CGFloat(height)); bitmap.scaleBy(x: scale, y: -scale)
         bitmap.translateBy(x: -region.minX, y: -region.minY)
         var sourceNode = node
-        sourceNode.frame.origin = .zero; sourceNode.rotation = 0; sourceNode.filter = nil; sourceNode.style.opacity = 1
+        sourceNode.frame.origin = .zero; sourceNode.rotation = 0; sourceNode.filter = nil; sourceNode.clip = nil; sourceNode.style.opacity = 1
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: true)
         CanvasRenderer.draw(sourceNode, in: bitmap)

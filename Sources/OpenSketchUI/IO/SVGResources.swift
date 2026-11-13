@@ -48,13 +48,13 @@ final class SVGResources: NSObject, XMLParserDelegate {
     }
 
     func gradient(_ paint: String, node: DesignNode, viewport: CGSize, opacity: Double) throws -> LinearGradient? {
-        guard let id = Self.reference(paint), let element = ids[id], element.name == "linearGradient" else { return nil }
+        guard let id = Self.reference(paint), let element = ids[id], ["linearGradient", "radialGradient"].contains(element.name) else { return nil }
         var visited = Set<String>()
         func resolve(_ e: Element) throws -> ([String: String], [Element]) {
             guard visited.count < 32, visited.insert(e.attributes["id"] ?? "").inserted else { throw SVGParseError.invalidDocument }
             var attributes: [String: String] = [:], stops: [Element] = []
             if let href = e.attributes["href"] ?? e.attributes["xlink:href"] {
-                guard href.hasPrefix("#"), let parent = ids[String(href.dropFirst())], parent.name == "linearGradient" else { throw SVGParseError.invalidDocument }
+                guard href.hasPrefix("#"), let parent = ids[String(href.dropFirst())], ["linearGradient", "radialGradient"].contains(parent.name) else { throw SVGParseError.invalidDocument }
                 (attributes, stops) = try resolve(parent)
             }
             attributes.merge(e.attributes) { _, new in new }
@@ -62,7 +62,7 @@ final class SVGResources: NSObject, XMLParserDelegate {
             return (attributes, own.isEmpty ? stops : own)
         }
         let (attributes, elements) = try resolve(element)
-        guard attributes["spreadMethod"] == nil || attributes["spreadMethod"] == "pad", !elements.isEmpty,
+        guard let spread = GradientSpread(rawValue: attributes["spreadMethod"] ?? "pad"), !elements.isEmpty,
               elements.count <= 64 else { return nil }
         let units = attributes["gradientUnits"] ?? "objectBoundingBox"
         guard ["userSpaceOnUse", "objectBoundingBox"].contains(units) else { return nil }
@@ -97,6 +97,21 @@ final class SVGResources: NSObject, XMLParserDelegate {
         }
         var gradient = LinearGradient(start: points.0, end: points.1, stops: stops.count == 1 ? [stops[0], GradientStop(position: 1, color: stops[0].color)] : stops)
         gradient.usesUserSpace = true
+        gradient.spread = spread
+        if element.name == "radialGradient" {
+            let center = try CGPoint(x: coordinate("cx", fallback: "50%", reference: viewport.width), y: coordinate("cy", fallback: "50%", reference: viewport.height))
+            var focus = try CGPoint(x: coordinate("fx", fallback: attributes["cx"] ?? "50%", reference: viewport.width), y: coordinate("fy", fallback: attributes["cy"] ?? "50%", reference: viewport.height))
+            let radius = try coordinate("r", fallback: "50%", reference: hypot(viewport.width, viewport.height) / sqrt(2))
+            let fr = try coordinate("fr", fallback: "0", reference: hypot(viewport.width, viewport.height) / sqrt(2))
+            guard radius >= 0, fr >= 0, fr <= radius else { return nil }
+            let distance = hypot(focus.x - center.x, focus.y - center.y)
+            if distance > radius - fr && distance > 0 {
+                let factor = max(0, radius - fr) * 0.999999 / distance
+                focus = CGPoint(x: center.x + (focus.x - center.x) * factor, y: center.y + (focus.y - center.y) * factor)
+            }
+            gradient.radial = RadialGradientGeometry(center: center, focus: focus, radius: radius, focusRadius: fr,
+                transform: [transform.a, transform.b, transform.c, transform.d, transform.tx, transform.ty])
+        }
         return gradient
     }
 

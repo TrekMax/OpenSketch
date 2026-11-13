@@ -57,6 +57,7 @@ public extension DesignDocument {
         result.id = UUID()
         result.componentSourceID = template.id
         result.children = template.children.map(instantiate)
+        result.mask = template.mask?.cloned()
         return result
     }
 
@@ -74,6 +75,7 @@ public extension DesignDocument {
             copy.componentSourceID = nil
             copy.componentDefinitionID = nil
             copy.children = node.children.map(template)
+            copy.mask = node.mask?.cloned()
             return copy
         }
         let updated = template(source)
@@ -91,6 +93,11 @@ public extension DesignDocument {
             inherit(\.textAlignment); inherit(\.path); inherit(\.stackLayout); inherit(\.constraints)
             inherit(\.clipsContent); inherit(\.isVisible); inherit(\.prototypeLink)
             inherit(\.filter)
+            inherit(\.clip)
+            inherit(\.image)
+            if (instance.mask == nil && old.mask == nil) || (instance.mask.flatMap { mask in old.mask.map { mask.hasSameContent(as: $0) } } == true) {
+                result.mask = new.mask?.cloned()
+            }
             if !root { inherit(\.frame); inherit(\.rotation); inherit(\.name) }
             else if instance.frame.size == old.frame.size { result.frame.size = new.frame.size }
             result.componentSourceID = new.id

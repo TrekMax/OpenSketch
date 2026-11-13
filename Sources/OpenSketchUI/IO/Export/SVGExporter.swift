@@ -12,6 +12,7 @@ import OpenSketchCore
             output += "<defs>\(gradients)</defs>\n"
         }
         output += "<defs>\(filterDefinitions(page.nodes))</defs>\n"
+        output += maskDefinitions(page.nodes)
         output += nodes(page.nodes, parent: .identity)
         output += "</svg>\n"
         return Data(output.utf8)
@@ -28,12 +29,19 @@ import OpenSketchCore
             let clip = node.clipsContent ? "<defs><clipPath id=\"\(clipID)\"><rect width=\"\(number(node.frame.width))\" height=\"\(number(node.frame.height))\"/></clipPath></defs>" : ""
             let content = node.clipsContent ? "<g clip-path=\"url(#\(clipID))\">\(children)</g>" : children
             let filter = node.filter == nil ? "" : " filter=\"url(#filter-\(node.id.uuidString))\""
-            return "<g data-node-id=\"\(node.id.uuidString)\" transform=\"\(matrix)\" opacity=\"\(number(node.style.opacity))\" style=\"\(style)\"\(filter)>\(clip)\(shape ?? "")\(content)</g>\n"
+            let nodeClipID = "node-clip-\(node.id.uuidString)"
+            let nodeClipDefinition = node.clip.map { "<defs><clipPath id=\"\(nodeClipID)\" clipPathUnits=\"userSpaceOnUse\"><path d=\"\(path($0.path))\"/></clipPath></defs>" } ?? ""
+            let nodeClip = node.clip == nil ? "" : " clip-path=\"url(#\(nodeClipID))\""
+            let mask = node.mask == nil ? "" : " mask=\"url(#mask-\(node.id.uuidString))\""
+            return "<g data-node-id=\"\(node.id.uuidString)\" transform=\"\(matrix)\" opacity=\"\(number(node.style.opacity))\" style=\"\(style)\"\(filter)\(nodeClip)\(mask)>\(nodeClipDefinition)\(clip)\(shape ?? "")\(content)</g>\n"
         }.joined()
     }
 
     private static func shape(for node: DesignNode) -> String? {
         let rect = CGRect(origin: .zero, size: node.frame.size)
+        if let image = node.image {
+            return "<image width=\"\(number(rect.width))\" height=\"\(number(rect.height))\" preserveAspectRatio=\"\(escape(image.preserveAspectRatio))\" href=\"data:\(image.mimeType);base64,\(image.data.base64EncodedString())\"/>"
+        }
         switch node.kind {
         case .rectangle, .frame, .group:
             return node.kind == .group ? nil : "<rect x=\"0\" y=\"0\" width=\"\(number(rect.width))\" height=\"\(number(rect.height))\" rx=\"\(number(min(node.style.cornerRadius, min(rect.width, rect.height) / 2)))\"/>"
@@ -48,6 +56,7 @@ import OpenSketchCore
 
     private static func style(for node: DesignNode) -> String {
         var values = [String]()
+        if node.style.evenOddFill == true { values.append("fill-rule:evenodd") }
         if node.style.linearGradient != nil { values.append("fill:url(#gradient-\(node.id.uuidString))") }
         else if let fill = node.style.fill { values.append("fill:\(color(fill))"); values.append("fill-opacity:\(number(fill.alpha))") }
         else { values.append("fill:none") }
@@ -60,6 +69,9 @@ import OpenSketchCore
             values.append("stroke-width:\(number(node.style.strokeWidth))")
             values.append("stroke-linecap:\(node.style.strokeLineCap.rawValue)")
             values.append("stroke-linejoin:\(node.style.strokeLineJoin.rawValue)")
+            values.append("stroke-miterlimit:\(number(node.style.miterLimit))")
+            if let dashes = node.style.dashArray { values.append("stroke-dasharray:\(dashes.map { number($0) }.joined(separator: " "))") }
+            if let offset = node.style.dashOffset { values.append("stroke-dashoffset:\(number(offset))") }
         } else { values.append("stroke:none") }
         return values.joined(separator: ";")
     }
@@ -71,7 +83,11 @@ import OpenSketchCore
             let stops = gradient.stops.map { "<stop offset=\"\(number($0.position * 100))%\" stop-color=\"\(color($0.color))\" stop-opacity=\"\(number($0.color.alpha))\"/>" }.joined()
             @MainActor func coordinate(_ value: CGFloat) -> String { gradient.usesUserSpace == true ? number(value) : number(value * 100) + "%" }
             let units = gradient.usesUserSpace == true ? "userSpaceOnUse" : "objectBoundingBox"
-            return "<linearGradient id=\"\(prefix)\(node.id.uuidString)\" gradientUnits=\"\(units)\" x1=\"\(coordinate(gradient.start.x))\" y1=\"\(coordinate(gradient.start.y))\" x2=\"\(coordinate(gradient.end.x))\" y2=\"\(coordinate(gradient.end.y))\">\(stops)</linearGradient>"
+            let spread = gradient.spread?.rawValue ?? "pad"
+            if let r = gradient.radial {
+                return "<radialGradient id=\"\(prefix)\(node.id.uuidString)\" gradientUnits=\"userSpaceOnUse\" cx=\"\(number(r.center.x))\" cy=\"\(number(r.center.y))\" fx=\"\(number(r.focus.x))\" fy=\"\(number(r.focus.y))\" r=\"\(number(r.radius))\" fr=\"\(number(r.focusRadius))\" gradientTransform=\"matrix(\(r.transform.map { number($0) }.joined(separator: " ")))\" spreadMethod=\"\(spread)\">\(stops)</radialGradient>"
+            }
+            return "<linearGradient id=\"\(prefix)\(node.id.uuidString)\" gradientUnits=\"\(units)\" spreadMethod=\"\(spread)\" x1=\"\(coordinate(gradient.start.x))\" y1=\"\(coordinate(gradient.start.y))\" x2=\"\(coordinate(gradient.end.x))\" y2=\"\(coordinate(gradient.end.y))\">\(stops)</linearGradient>"
           }
         }
         return all.isEmpty ? nil : all.joined()
@@ -104,6 +120,14 @@ import OpenSketchCore
                 }
             }.joined()
             return "<filter id=\"filter-\(node.id.uuidString)\" filterUnits=\"userSpaceOnUse\" x=\"\(number(region.minX))\" y=\"\(number(region.minY))\" width=\"\(number(region.width))\" height=\"\(number(region.height))\" color-interpolation-filters=\"\(filter.linearRGB ? "linearRGB" : "sRGB")\">\(primitives)</filter>"
+        }.joined()
+    }
+
+    private static func maskDefinitions(_ items: [DesignNode]) -> String {
+        SceneGeometry.traversal(in: DesignPage(nodes: items)).compactMap { node -> String? in
+            guard let mask = node.mask else { return nil }
+            let r = mask.region
+            return "<defs>\(gradientDefinitions(mask.nodes) ?? "")\(filterDefinitions(mask.nodes))</defs>\(maskDefinitions(mask.nodes))<defs><mask id=\"mask-\(node.id.uuidString)\" maskUnits=\"userSpaceOnUse\" maskContentUnits=\"userSpaceOnUse\" x=\"\(number(r.minX))\" y=\"\(number(r.minY))\" width=\"\(number(r.width))\" height=\"\(number(r.height))\" style=\"mask-type:\(mask.alphaOnly ? "alpha" : "luminance")\">\(nodes(mask.nodes, parent: .identity))</mask></defs>"
         }.joined()
     }
 

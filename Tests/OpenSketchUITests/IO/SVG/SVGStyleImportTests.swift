@@ -26,7 +26,7 @@ import OpenSketchCore
         #expect(abs(page.nodes[0].style.strokeWidth - hypot(200, 100) / sqrt(2) * 0.1) < 0.0001)
     }
 
-    @Test(arguments: ["10oops", "1e", "NaN", "Infinity", "--2", "2 3", "10em", "1e999"])
+    @Test(arguments: ["10oops", "1e", "NaN", "Infinity", "--2", "2 3", "10ex", "1e999"])
     func malformedOrUnsupportedLengthsCannotBecomePlausibleCoordinates(value: String) {
         #expect(throws: (any Error).self) {
             try load("<svg><rect x=\"\(value)\" width=\"10\" height=\"10\"/></svg>")

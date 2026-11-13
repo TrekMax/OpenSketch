@@ -31,6 +31,7 @@ public enum SceneGeometry {
         func hit(in nodes: [DesignNode], parentPoint: CGPoint) -> UUID? {
             for node in nodes.reversed() where node.isVisible && !node.isLocked {
                 let local = parentPoint.applying(localTransform(for: node).inverted())
+                if let clip = node.clip, !cgPath(for: clip.path).contains(local) { continue }
                 let bounds = CGRect(origin: .zero, size: node.frame.size)
                 if node.kind == .frame && node.clipsContent && !bounds.contains(local) { continue }
                 if let child = hit(in: node.children, parentPoint: local) { return child }
@@ -48,10 +49,9 @@ public enum SceneGeometry {
                                       transform: nil).contains(local)
                 case .path:
                     let path = cgPath(for: node.path)
-                    let fillHit = (node.style.fill != nil || node.style.linearGradient != nil) && path.contains(local)
+                    let fillHit = (node.style.fill != nil || node.style.linearGradient != nil) && path.contains(local, using: node.style.evenOddFill == true ? .evenOdd : .winding)
                     let strokeHit = (node.style.stroke != nil || node.style.strokeGradient != nil) && node.style.strokeWidth > 0 &&
-                        path.copy(strokingWithWidth: node.style.strokeWidth, lineCap: .butt,
-                                  lineJoin: .miter, miterLimit: 10).contains(local)
+                        strokeOutline(path, style: node.style).contains(local)
                     contains = fillHit || strokeHit
                 default: contains = true
                 }
@@ -85,5 +85,12 @@ public enum SceneGeometry {
             }
         }
         return result
+    }
+
+    public static func strokeOutline(_ path: CGPath, style: NodeStyle) -> CGPath {
+        let dashed = style.dashArray.map { path.copy(dashingWithPhase: style.dashOffset ?? 0, lengths: $0.map { CGFloat($0) }) } ?? path
+        let cap: CGLineCap = switch style.strokeLineCap { case .butt: .butt; case .round: .round; case .square: .square }
+        let join: CGLineJoin = switch style.strokeLineJoin { case .miter: .miter; case .round: .round; case .bevel: .bevel }
+        return dashed.copy(strokingWithWidth: style.strokeWidth, lineCap: cap, lineJoin: join, miterLimit: style.miterLimit)
     }
 }
