@@ -29,7 +29,7 @@ extension AppController {
                 case .pdf: contentType = .pdf
                 case .svg: contentType = .svg
                 case .html: contentType = .html
-                case .assets: contentType = .json
+                case .assets: contentType = .zip
         case .png: contentType = .png
         case .jpg: contentType = .jpeg
                 }

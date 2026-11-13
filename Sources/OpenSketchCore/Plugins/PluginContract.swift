@@ -86,6 +86,9 @@ public struct PluginAuditEvent: Codable, Equatable, Sendable {
     public var pluginID: String
     public var operation: PluginOperationKind
     public var approved: Bool
+    public var planID: UUID?
+    public var parameters: [String: String]?
+    public var outcome: String?
     public init(timestamp: Date = Date(), pluginID: String, operation: PluginOperationKind, approved: Bool) {
         self.timestamp = timestamp; self.pluginID = pluginID; self.operation = operation; self.approved = approved
     }
@@ -151,12 +154,21 @@ public struct PluginManifest: Codable, Equatable, Sendable {
     public var kind: PluginKind
     public var capabilities: Set<PluginCapability>
     public var fileTypes: [PluginFileType]
+    public var author: String?
+    public var homepage: String?
+    public var repository: String?
+    public var license: String?
+    public var licenseURL: String?
 
     public init(id: String, name: String, version: String = "1.0.0", apiVersion: Int = 1,
                 kind: PluginKind, capabilities: Set<PluginCapability> = [],
-                fileTypes: [PluginFileType] = []) {
+                fileTypes: [PluginFileType] = [], author: String? = nil,
+                homepage: String? = nil, repository: String? = nil,
+                license: String? = nil, licenseURL: String? = nil) {
         self.id = id; self.name = name; self.version = version; self.apiVersion = apiVersion
         self.kind = kind; self.capabilities = capabilities; self.fileTypes = fileTypes
+        self.author = author; self.homepage = homepage; self.repository = repository
+        self.license = license; self.licenseURL = licenseURL
     }
 }
 
@@ -344,10 +356,20 @@ public enum BuiltInPluginRegistry {
                        fileTypes: [PluginFileType(extensionName: "html", mimeType: "text/html")]),
         PluginManifest(id: "org.opensketch.export.assets", name: "Asset Package", kind: .exporter,
                        capabilities: [.readDocument, .export, .fileAccess],
-                       fileTypes: [PluginFileType(extensionName: "json", mimeType: "application/json")]),
+                       fileTypes: [PluginFileType(extensionName: "zip", mimeType: "application/zip")]),
         PluginManifest(id: "org.opensketch.preview.local", name: "Local Device Preview", kind: .devicePreview,
-                       capabilities: [.readDocument, .device])
-    ]
+                       capabilities: [.readDocument, .device]),
+        PluginManifest(id: "org.opensketch.operation.local", name: "Local MCP Operations", kind: .operation,
+                       capabilities: [.readDocument, .writeDocument, .aiOperation, .export])
+    ].map { manifest in
+        var manifest = manifest
+        manifest.author = "OpenSketch contributors"
+        manifest.homepage = "https://github.com/TrekMax/OpenSketch"
+        manifest.repository = "https://github.com/TrekMax/OpenSketch"
+        manifest.license = "MIT"
+        manifest.licenseURL = "https://github.com/TrekMax/OpenSketch/blob/main/LICENSE"
+        return manifest
+    }
 
     public static func manifest(id: String) -> PluginManifest? { manifests.first { $0.id == id } }
     public static func require(_ capability: PluginCapability, for id: String) throws {

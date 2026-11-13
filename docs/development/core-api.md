@@ -2,7 +2,25 @@
 
 Swift 6 语言模式；macOS 15+。只有 Foundation / CoreGraphics 系统依赖。核心值模型不隔离到 MainActor，公开持久化值类型均为 Codable、Equatable、Sendable；文档、页面、节点另实现 Identifiable，标识为 UUID。UI 持有并修改文档值。
 
-## 值模型
+## 插件来源元数据
+
+`PluginManifest` 支持可选字符串字段 `author`、`homepage`、`repository`、`license`、`licenseURL`。省略或使用 null 的旧清单仍可解码，包版本和 API 版本保持 1；来源类别（内建/外部）由宿主决定，不读取插件自称的来源类别。`license` 可使用 SPDX 标识或许可名称，`licenseURL` 指向许可全文。外部信息为发布者声明，不代表宿主认证。
+
+在 `plugin.json` 的 `plugin` 对象中可添加：
+
+```json
+{
+  "author": "Example contributors",
+  "homepage": "https://example.com/plugin",
+  "repository": "https://github.com/example/plugin",
+  "license": "MIT",
+  "licenseURL": "https://github.com/example/plugin/blob/main/LICENSE"
+}
+```
+
+## 文档值模型
+
+M3 增量字段：`DesignNode.componentDefinitionID` / `componentSourceID` / `sharedStyleID`、`stackLayout`、`constraints`、`prototypeLink`（目标页面 UUID 与 instant/fade 转场）、`isExportSlice`。可选字段缺失时采用旧文档默认值。`DesignDocument` 持有 `componentDefinitions` / `sharedStyles`。组件发布、覆盖重置、共享样式传播见 `DesignSystemEditing.swift`，布局事务协调见 `StackLayoutEngine.reconciling(_:from:)`。完整用户入口与范围见 [M3 交付记录](2026-11-12-m3-beta.md)。
 
 以下是最终公开字段和初始化器（属性均为可写 var，常量另标明）。
 

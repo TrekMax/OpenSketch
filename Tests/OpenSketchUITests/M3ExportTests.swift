@@ -12,9 +12,13 @@ import OpenSketchCore
 
     @Test func assetPackageContainsLayerManifest() throws {
         let page = DesignPage(nodes: [DesignNode(name: "Card", kind: .rectangle)])
-        let data = try M3PackageExporter.assets(page: page)
+        let package = try M3PackageExporter.delivery(document: DesignDocument(pages: [page]), pageID: page.id, selection: [], scales: [1])
+        let data = try #require(package.fileWrappers?["manifest.json"]?.regularFileContents)
         let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         #expect(object["format"] as? String == "org.opensketch.asset-package")
-        #expect((object["layers"] as? [[String: Any]])?.first?["name"] as? String == "Card")
+        #expect((object["tokens"] as? [[String: Any]])?.first?["name"] as? String == "Card")
+        #expect(package.fileWrappers?["\(page.id.uuidString)@1x.png"] != nil)
+        #expect(package.fileWrappers?["\(page.id.uuidString).svg"] != nil)
+        #expect(package.fileWrappers?["index.html"] != nil)
     }
 }

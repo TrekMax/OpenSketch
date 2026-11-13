@@ -23,6 +23,8 @@ struct InspectorView: View {
                 properties
                     .disabled(session.selected.map { !session.editable($0.id) } ?? false)
                 EditorDivider()
+                DesignSystemInspector(session: session)
+                EditorDivider()
                 InspectorExportView(session: session, export: export)
             }
             .padding(.horizontal, 16).padding(.vertical, 14)
@@ -115,11 +117,11 @@ struct InspectorView: View {
             }))
             .accessibilityIdentifier("inspector.stackEnabled")
         if let layout = node.stackLayout {
-            Picker(L10n.text("方向"), selection: Binding(get: { layout.axis }, set: { value in session.update(node.id) { $0.stackLayout?.axis = value }; session.applyStackLayout(node.id) })) {
+            Picker(L10n.text("方向"), selection: Binding(get: { layout.axis }, set: { value in session.update(node.id) { $0.stackLayout?.axis = value } })) {
                 Text(L10n.text("横向")).tag(StackAxis.horizontal)
                 Text(L10n.text("纵向")).tag(StackAxis.vertical)
             }
-            Picker(L10n.text("对齐"), selection: Binding(get: { layout.alignment }, set: { value in session.update(node.id) { $0.stackLayout?.alignment = value }; session.applyStackLayout(node.id) })) {
+            Picker(L10n.text("对齐"), selection: Binding(get: { layout.alignment }, set: { value in session.update(node.id) { $0.stackLayout?.alignment = value } })) {
                 Text(L10n.text("起始")).tag(StackAlignment.leading)
                 Text(L10n.text("居中")).tag(StackAlignment.center)
                 Text(L10n.text("结束")).tag(StackAlignment.trailing)
@@ -127,13 +129,27 @@ struct InspectorView: View {
             }
             HStack(spacing: 8) {
                 Text(L10n.text("间距"))
-                TextField("0", value: Binding(get: { layout.spacing }, set: { value in session.update(node.id) { $0.stackLayout?.spacing = max(0, value) }; session.applyStackLayout(node.id) }), format: .number)
+                TextField("0", value: Binding(get: { layout.spacing }, set: { value in session.update(node.id) { $0.stackLayout?.spacing = max(0, value) } }), format: .number)
                     .textFieldStyle(.roundedBorder).accessibilityIdentifier("inspector.stackSpacing")
             }
-            Picker(L10n.text("尺寸"), selection: Binding(get: { layout.sizing }, set: { value in session.update(node.id) { $0.stackLayout?.sizing = value }; session.applyStackLayout(node.id) })) {
+            Picker(L10n.text("尺寸"), selection: Binding(get: { layout.sizing }, set: { value in session.update(node.id) { $0.stackLayout?.sizing = value } })) {
                 Text(L10n.text("固定")).tag(StackSizing.fixed)
                 Text(L10n.text("适应")).tag(StackSizing.fit)
                 Text(L10n.text("填充")).tag(StackSizing.fill)
+            }
+            ForEach(["top", "right", "bottom", "left"], id: \.self) { edge in
+                let key: WritableKeyPath<StackPadding, Double> = switch edge {
+                case "top": \.top
+                case "right": \.right
+                case "bottom": \.bottom
+                default: \.left
+                }
+                HStack {
+                    Text(L10n.text("内边距") + " " + edge)
+                    TextField("0", value: Binding(get: { layout.padding[keyPath: key] }, set: { value in
+                        session.update(node.id) { $0.stackLayout?.padding[keyPath: key] = max(0, value) }
+                    }), format: .number).textFieldStyle(.roundedBorder)
+                }
             }
         }
     }

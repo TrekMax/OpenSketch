@@ -4,6 +4,21 @@ import OpenSketchCore
 extension PluginManagerModel {
     static let previewPluginID = "org.opensketch.preview.local"
 
+    func schedulePreviewSync() {
+        guard automaticPreview else { return }
+        previewSyncTask?.cancel()
+        previewSyncTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            guard let self, let session = currentSession() else { return }
+            for device in await previewBackend.discover() where device.isConnected {
+                let last = lastPreviewPages[device.id]
+                guard last?.documentID != session.document.id || last?.page != session.page else { continue }
+                if deviceTasks[device.id] != nil { schedulePreviewSync(); return }
+                await syncDevice(device.id)
+            }
+        }
+    }
+
     func refreshRuntime() async {
         tasks = await taskManager.all().sorted { $0.task.startedAt > $1.task.startedAt }
         var statuses: [DevicePreviewStatus] = []
@@ -38,6 +53,7 @@ extension PluginManagerModel {
         do {
             try requireEnabled(Self.previewPluginID)
             _ = try await previewBackend.connect(id)
+            schedulePreviewSync()
             lastError = nil
         } catch { lastError = L10n.errorDescription(error) }
         await refreshRuntime()
@@ -47,6 +63,7 @@ extension PluginManagerModel {
         if let taskID = deviceTasks[id] { await cancelTask(taskID) }
         await previewBackend.disconnect(id)
         previewImages[id] = nil
+        lastPreviewPages[id] = nil
         await refreshRuntime()
     }
 
@@ -82,7 +99,11 @@ extension PluginManagerModel {
                     try Task.checkCancellation()
                     try requireEnabled(Self.previewPluginID)
                     _ = try await previewBackend.sync(snapshot, to: id)
-                    if !Task.isCancelled { previewImages[id] = NSImage(data: data) }
+                    if !Task.isCancelled {
+                        previewImages[id] = NSImage(data: data)
+                        lastPreviewPages[id] = snapshot
+                        previewChanges[id] = await previewBackend.changedNodeIDs(id).count
+                    }
                     await taskManager.update(taskID, state: .completed, fraction: 1)
                 } catch is CancellationError {
                     _ = await taskManager.cancel(taskID)
@@ -104,5 +125,36 @@ extension PluginManagerModel {
                                      fraction: error == nil ? 1 : 0, error: error)
             await refreshRuntime()
         }
+    }
+
+    @discardableResult
+    func exportDelivery(document: DesignDocument, pageID: UUID, selection: Set<UUID>, to url: URL) async -> UUID {
+        let progress = await taskManager.start(pluginID: "org.opensketch.export.assets")
+        let id = progress.task.id
+        tasks.insert(progress, at: 0)
+        workers[id] = Task { [self] in
+            defer { workers[id] = nil }
+            do {
+                try Task.checkCancellation()
+                for format in ["assets", "png", "svg", "html"] { try requireEnabled("org.opensketch.export." + format) }
+                await taskManager.update(id, state: .running, fraction: 0.1, message: "正在生成交付资源")
+                await refreshRuntime()
+                try Task.checkCancellation()
+                let package = try M3PackageExporter.delivery(document: document, pageID: pageID, selection: selection, scales: [1, 2, 3])
+                await taskManager.update(id, state: .running, fraction: 0.9, message: "正在写入交付包")
+                await refreshRuntime()
+                try Task.checkCancellation()
+                for format in ["assets", "png", "svg", "html"] { try requireEnabled("org.opensketch.export." + format) }
+                try package.write(to: url, options: .atomic, originalContentsURL: nil)
+                await taskManager.update(id, state: .completed, fraction: 1)
+            } catch is CancellationError {
+                _ = await taskManager.cancel(id)
+            } catch {
+                lastError = L10n.errorDescription(error)
+                await taskManager.update(id, state: .failed, fraction: 0, error: lastError)
+            }
+            await refreshRuntime()
+        }
+        return id
     }
 }

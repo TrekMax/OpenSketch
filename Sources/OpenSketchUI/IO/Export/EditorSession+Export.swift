@@ -10,7 +10,8 @@ import OpenSketchCore
 
     func data() throws -> Data {
         let document = DesignDocument(name: snapshot.page.name, pages: [snapshot.page])
-        let request = PluginExportRequest(snapshot: PluginDocumentSnapshot(document: document, pageID: snapshot.page.id), outputExtension: options.format.rawValue)
+        let request = PluginExportRequest(snapshot: PluginDocumentSnapshot(document: document, pageID: snapshot.page.id),
+                                          options: ["quality": String(options.jpegQuality)], outputExtension: options.format.rawValue)
         let result = try BuiltInPluginExecutor.export(request, format: options.format, bounds: snapshot.bounds, scale: options.scale)
         guard let data = result.data else { throw EditorError.invalid("插件没有返回导出数据。") }
         return data
@@ -23,10 +24,10 @@ extension EditorSession {
         var options = exportOptions
         if let format { options.format = format }
         options.scope = options.resolvedScope(selection: selection)
-        if options.format != .png { options.scale = 1 }
+        if options.format != .png && options.format != .jpg { options.scale = 1 }
         let snapshot = try ExportSnapshot.make(page: page, selection: selection, scope: options.scope)
         let pixels = try Exporter.pixelSize(bounds: snapshot.bounds, scale: options.scale)
-        let dimensions = options.format == .png ? pixels : snapshot.bounds.size
+        let dimensions = options.format == .png || options.format == .jpg ? pixels : snapshot.bounds.size
         return PreparedExport(snapshot: snapshot, options: options, dimensions: dimensions)
     }
 }

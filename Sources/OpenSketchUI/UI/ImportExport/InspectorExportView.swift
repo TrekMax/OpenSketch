@@ -42,10 +42,13 @@ struct InspectorExportView: View {
                     Text("3×").tag(3.0)
                 }.accessibilityIdentifier("export.scale")
             }
+            if session.exportOptions.format == .jpg {
+                Slider(value: $session.exportOptions.jpegQuality, in: 0.1...1) { Text(L10n.text("JPEG 质量")) }
+            }
             switch preview {
             case .success(let prepared):
                 let size = prepared.dimensions
-                Text(prepared.options.format == .png
+                Text(prepared.options.format == .png || prepared.options.format == .jpg
                      ? L10n.format("%@ × %@ 像素", Double(size.width).formatted(.number.locale(L10n.locale)), Double(size.height).formatted(.number.locale(L10n.locale)))
                      : L10n.format("%@ × %@ 点 · 1×", Double(size.width).formatted(.number.locale(L10n.locale)), Double(size.height).formatted(.number.locale(L10n.locale))))
                     .foregroundStyle(.secondary).monospacedDigit()

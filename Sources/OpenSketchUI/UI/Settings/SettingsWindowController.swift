@@ -4,14 +4,16 @@ import SwiftUI
 @MainActor final class SettingsWindowController: NSWindowController {
     let appearance: AppAppearance
 
-    init(appearance: AppAppearance) {
+    init(appearance: AppAppearance, plugins: PluginManagerModel = PluginManagerModel()) {
         self.appearance = appearance
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 680, height: 420),
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 820, height: 660),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.identifier = NSUserInterfaceItemIdentifier("settings.window")
-        window.contentMinSize = CGSize(width: 640, height: 360)
-        window.contentView = NSHostingView(rootView: ApplicationSettingsView(appearance: appearance, language: .shared))
+        window.contentMinSize = CGSize(width: 740, height: 540)
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = .controlBackgroundColor
+        window.contentView = NSHostingView(rootView: ApplicationSettingsView(appearance: appearance, language: .shared, plugins: plugins))
         super.init(window: window)
         refreshTitle()
         window.center()

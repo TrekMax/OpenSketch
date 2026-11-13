@@ -11,6 +11,7 @@ mkdir -p "$bundle_dir/Contents/MacOS" "$bundle_dir/Contents/Resources"
 cp "$binary_dir/OpenSketch" "$bundle_dir/Contents/MacOS/OpenSketch"
 cp "$repo_dir/Resources/Info.plist" "$bundle_dir/Contents/Info.plist"
 cp "$repo_dir/Resources/AppIcon/AppIcon.icns" "$bundle_dir/Contents/Resources/AppIcon.icns"
+cp "$repo_dir/scripts/opensketch-mcp.py" "$bundle_dir/Contents/Resources/opensketch-mcp.py"
 resource_bundle="OpenSketch_OpenSketchUI.bundle"
 if [ ! -d "$binary_dir/$resource_bundle" ]; then
     echo "Missing localization resource bundle: $binary_dir/$resource_bundle" >&2

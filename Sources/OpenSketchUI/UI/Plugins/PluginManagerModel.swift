@@ -15,13 +15,30 @@ import UniformTypeIdentifiers
 
     private(set) var items: [Item] = []
     var lastError: String?
+    var selectedTab = 0
     private var library: PluginLibrary?
     let taskManager = PluginTaskManager()
+    let operationReview: PluginOperationReview
+    @ObservationIgnored let mcpServer: LocalMCPServer
+    var mcpEnabled = false {
+        didSet {
+            if mcpEnabled {
+                do { try mcpServer.start(model: self) }
+                catch { operationReview.error = L10n.errorDescription(error) }
+            } else { mcpServer.stop() }
+        }
+    }
     let previewBackend: LocalDevicePreviewBackend
     var tasks: [PluginTaskProgress] = []
     var devices: [DevicePreviewStatus] = []
     var previewImages: [UUID: NSImage] = [:]
+    var previewChanges: [UUID: Int] = [:]
     var deviceTasks: [UUID: UUID] = [:]
+    var automaticPreview = false {
+        didSet { if automaticPreview { schedulePreviewSync() } else { previewSyncTask?.cancel() } }
+    }
+    @ObservationIgnored var previewSyncTask: Task<Void, Never>?
+    @ObservationIgnored var lastPreviewPages: [UUID: DevicePreviewSnapshot] = [:]
     @ObservationIgnored var workers: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var currentSession: () -> EditorSession? = { nil }
     @ObservationIgnored var sessions: () -> [EditorSession] = { [] }
@@ -32,13 +49,22 @@ import UniformTypeIdentifiers
             PreviewDevice(name: "Local Preview", size: CGSize(width: 390, height: 844))
          ])) {
         self.previewBackend = previewBackend
+        self.mcpServer = LocalMCPServer(endpointURL: directory.deletingLastPathComponent().appendingPathComponent("mcp-endpoint.json"))
+        self.operationReview = PluginOperationReview(auditURL: directory.appendingPathComponent("operation-audit.json"))
         do { library = try PluginLibrary(directory: directory) }
         catch { lastError = L10n.errorDescription(error) }
         reloadItems()
     }
 
     var auditEvents: [PluginAuditEvent] {
-        sessions().flatMap(\.pluginAuditEvents).sorted { $0.timestamp > $1.timestamp }
+        let saved = operationReview.audit
+        let keys = Set(saved.compactMap(\.planID))
+        return (saved + sessions().flatMap(\.pluginAuditEvents).filter { $0.planID.map { !keys.contains($0) } ?? true }).sorted { $0.timestamp > $1.timestamp }
+    }
+
+    func settlePlan(_ id: UUID, approved: Bool) {
+        let enabled = (try? requireEnabled(PluginOperationReview.manifest.id)) != nil
+        operationReview.settle(id, approved: approved, enabled: enabled)
     }
 
     private func reloadItems() {

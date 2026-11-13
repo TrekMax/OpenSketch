@@ -66,7 +66,16 @@ import OpenSketchCore
         while let ancestor = p { if selection.contains(ancestor) { return false }; p = document.parentID(of: ancestor) }
         return true
     } }
-    func change(_ body: (inout DesignDocument) -> Void) { finishInput?(); history.begin(document: document); body(&document); history.commit(document: document) }
+    func change(_ body: (inout DesignDocument) -> Void) {
+        finishInput?()
+        let before = document
+        var candidate = before
+        body(&candidate)
+        do {
+            candidate = try StackLayoutEngine.reconciling(candidate, from: before)
+            history.begin(document: before); document = candidate; history.commit(document: document)
+        } catch { setMessage(.format("文档数据无效：%@", [.error(error)])) }
+    }
     func update(_ id: UUID, _ body: (inout DesignNode) -> Void) { guard editable(id) else { return }; change { $0.updateNode(id: id, body) } }
     @discardableResult
     func applyPluginPlan(_ plan: PluginOperationPlan, plugin: PluginManifest, approved: Bool) -> Bool {
@@ -76,12 +85,16 @@ import OpenSketchCore
             history.begin(document: document)
             document = result.document
             _ = history.commit(document: document)
-            pluginAuditEvents.append(contentsOf: result.auditEvents)
+            pluginAuditEvents.append(contentsOf: zip(result.auditEvents, plan.operations).map { event, operation in
+                var event = event; event.planID = plan.id; event.parameters = operation.parameters; event.outcome = "committed"; return event
+            })
             reconcilePage()
             return true
         } catch {
             pluginAuditEvents.append(contentsOf: plan.operations.map {
-                PluginAuditEvent(pluginID: plugin.id, operation: $0.kind, approved: false)
+                var event = PluginAuditEvent(pluginID: plugin.id, operation: $0.kind, approved: false)
+                event.planID = plan.id; event.parameters = $0.parameters; event.outcome = "rejectedOrRolledBack"
+                return event
             })
             setMessage(.format("插件操作失败：%@", [.error(error)]))
             return false
@@ -96,7 +109,13 @@ import OpenSketchCore
         } catch { _ = history.cancel(); message = "自动布局失败" }
     }
     func beginGesture() { gestureStart = document; history.begin(document: document) }
-    func commitGesture() { history.commit(document: document); gestureStart = nil }
+    func commitGesture() {
+        if let before = gestureStart {
+            do { document = try StackLayoutEngine.reconciling(document, from: before) }
+            catch { document = before }
+        }
+        history.commit(document: document); gestureStart = nil
+    }
     func cancelGesture() { if let old = history.cancel() { document = old }; gestureStart = nil }
     @discardableResult func moveSelection(by delta: CGSize) -> Bool {
         guard let start = gestureStart else { return false }

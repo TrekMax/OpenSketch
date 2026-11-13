@@ -176,6 +176,12 @@ public enum DocumentCodec {
                 try number(node.style.cornerRadius, in: 0...1e7, field: "cornerRadius")
                 try number(node.style.miterLimit, in: 1...1e5, field: "miterLimit")
                 try number(node.style.opacity, in: 0...1, field: "opacity")
+                if let layout = node.stackLayout {
+                    guard node.kind == .frame || node.kind == .group else { throw DocumentCodecError.invalidContent("stackContainer") }
+                    for value in [layout.spacing, layout.padding.top, layout.padding.right, layout.padding.bottom, layout.padding.left] {
+                        try number(value, in: 0...1e7, field: "stackSpacing")
+                    }
+                }
                 try path(node.path)
                 guard node.children.isEmpty || node.kind == .frame || node.kind == .group else {
                     throw DocumentCodecError.invalidContent("leafChildren")
@@ -185,6 +191,21 @@ public enum DocumentCodec {
         }
         try unique(document.id)
         try string(document.name)
+        guard document.componentDefinitions.count <= maximumNodeCount, document.sharedStyles.count <= maximumNodeCount else {
+            throw DocumentCodecError.limitExceeded("designSystem")
+        }
+        for definition in document.componentDefinitions {
+            try unique(definition.id); try string(definition.name)
+            try validateNodes([definition.root], depth: 1)
+        }
+        for shared in document.sharedStyles {
+            try unique(shared.id); try string(shared.name)
+            try color(shared.style.fill); try color(shared.style.stroke); try gradient(shared.style.linearGradient)
+            try number(shared.style.opacity, in: 0...1, field: "opacity")
+            try number(shared.style.strokeWidth, in: 0...1e5, field: "strokeWidth")
+            try number(shared.style.cornerRadius, in: 0...1e7, field: "cornerRadius")
+            try number(shared.style.miterLimit, in: 1...1e5, field: "miterLimit")
+        }
         for page in document.pages {
             try unique(page.id)
             try string(page.name)

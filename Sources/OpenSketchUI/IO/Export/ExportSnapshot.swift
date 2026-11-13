@@ -8,6 +8,7 @@ struct ExportOptions: Equatable {
     var format: ExportFormat = .png
     var scope: ExportScope = .selection
     var scale: Double = 1
+    var jpegQuality: Double = 0.92
 
     func resolvedScope(selection: Set<UUID>) -> ExportScope {
         scope == .selection && selection.isEmpty ? .page : scope

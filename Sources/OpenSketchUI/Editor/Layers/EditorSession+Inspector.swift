@@ -67,6 +67,7 @@ struct InspectorNumberEdit {
     let nodeID: UUID
     let property: InspectorNumberProperty
     let initialNode: DesignNode
+    let initialDocument: DesignDocument
     var initialValue: Double { property.value(in: initialNode) }
 }
 
@@ -83,7 +84,7 @@ extension EditorSession {
               SceneGeometry.traversal(in: page).contains(where: { $0.id == nodeID }),
               property.canEdit(node), editable(nodeID) else { return nil }
         let edit = InspectorNumberEdit(documentID: document.id, pageID: pageID, nodeID: nodeID,
-                                       property: property, initialNode: node)
+                                       property: property, initialNode: node, initialDocument: document)
         inspectorEdit = edit
         history.begin(document: document)
         return edit.token
@@ -122,7 +123,11 @@ extension EditorSession {
         finishInspectorText = nil
         if cancel {
             if let original = history.cancel(), original.id == document.id { document = original }
-        } else { history.commit(document: document) }
+        } else {
+            do { document = try StackLayoutEngine.reconciling(document, from: edit.initialDocument) }
+            catch { document = edit.initialDocument }
+            history.commit(document: document)
+        }
     }
 
     /// Pure menu validation, including a changed value in an unfinished scrub.

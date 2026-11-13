@@ -36,7 +36,7 @@ import OpenSketchCore
         }
         base = base.trimmingCharacters(in: .whitespacesAndNewlines)
         if base.isEmpty { base = L10n.text("设计") }
-        return base + suffix + "." + format.rawValue
+        return base + suffix + "." + (format == .assets ? "zip" : format.rawValue)
     }
     static func png(page: DesignPage, bounds: CGRect, scale: Double = 1) throws -> Data {
         let size = try pixelSize(bounds: bounds, scale: scale)

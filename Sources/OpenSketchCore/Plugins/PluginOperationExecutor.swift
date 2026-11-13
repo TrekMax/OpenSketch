@@ -6,6 +6,7 @@ public enum PluginOperationExecutionError: Error, Equatable, Sendable {
     case invalidParameter(String)
     case nodeNotFound(UUID)
     case unsupportedOperation(PluginOperationKind)
+    case lockedOrHidden(UUID)
 }
 
 public struct PluginOperationExecutionResult: Equatable, Sendable {
@@ -39,6 +40,8 @@ public enum PluginOperationExecutor {
             })
             throw error
         }
+        candidate = try StackLayoutEngine.reconciling(candidate, from: document)
+        _ = try DocumentCodec.encode(candidate)
         return PluginOperationExecutionResult(document: candidate, auditEvents: events)
     }
 
@@ -52,6 +55,22 @@ public enum PluginOperationExecutor {
     }
 
     private static func apply(_ operation: PluginOperation, to document: inout DesignDocument) throws {
+        if operation.kind != .queryDocument {
+            for id in operation.nodeIDs {
+                guard document.node(id: id) != nil else { throw PluginOperationExecutionError.nodeNotFound(id) }
+                var current: UUID? = id
+                while let next = current, let node = document.node(id: next) {
+                    guard !node.isLocked, node.isVisible else { throw PluginOperationExecutionError.lockedOrHidden(next) }
+                    current = document.parentID(of: next)
+                }
+                // Editing a container must also respect protected descendants.
+                if let node = document.node(id: id), [.deleteNode, .moveNode].contains(operation.kind) {
+                    for child in SceneGeometry.traversal(in: DesignPage(nodes: node.children)) where child.isLocked || !child.isVisible {
+                        throw PluginOperationExecutionError.lockedOrHidden(child.id)
+                    }
+                }
+            }
+        }
         switch operation.kind {
         case .queryDocument:
             return
@@ -76,12 +95,22 @@ public enum PluginOperationExecutor {
             let id = operation.nodeIDs[0]
             guard document.node(id: id) != nil else { throw PluginOperationExecutionError.nodeNotFound(id) }
             let parameters = operation.parameters
+            guard Set(parameters.keys).isSubset(of: ["name", "x", "y", "width", "height", "text", "fontSize", "opacity"]), !parameters.isEmpty else {
+                throw PluginOperationExecutionError.invalidParameter("updateNode")
+            }
+            var numbers: [String: Double] = [:]
+            for key in ["x", "y", "width", "height", "fontSize", "opacity"] where parameters[key] != nil {
+                numbers[key] = try number(key, in: parameters)
+            }
             guard document.updateNode(id: id, { node in
                 if let name = parameters["name"] { node.name = name }
-                if let x = Double(parameters["x"] ?? "") { node.frame.origin.x = x }
-                if let y = Double(parameters["y"] ?? "") { node.frame.origin.y = y }
-                if let width = Double(parameters["width"] ?? "") { node.frame.size.width = width }
-                if let height = Double(parameters["height"] ?? "") { node.frame.size.height = height }
+                if let text = parameters["text"] { node.text = text }
+                if let x = numbers["x"] { node.frame.origin.x = x }
+                if let y = numbers["y"] { node.frame.origin.y = y }
+                if let width = numbers["width"] { node.frame.size.width = width }
+                if let height = numbers["height"] { node.frame.size.height = height }
+                if let size = numbers["fontSize"] { node.fontSize = size }
+                if let opacity = numbers["opacity"] { node.style.opacity = opacity }
             }) else { throw PluginOperationExecutionError.nodeNotFound(id) }
         case .deleteNode:
             guard !operation.nodeIDs.isEmpty else { throw PluginOperationExecutionError.invalidParameter("nodeIDs") }
@@ -100,6 +129,13 @@ public enum PluginOperationExecutor {
             guard let defaultPageID = document.pages.first?.id else { throw PluginOperationExecutionError.invalidParameter("pageID") }
             let pageID = try uuid("pageID", in: operation.parameters, default: defaultPageID)
             let parentID = try optionalUUID("parentID", in: operation.parameters)
+            if let parentID {
+                var next: UUID? = parentID
+                while let id = next, let parent = document.node(id: id) {
+                    guard !parent.isLocked, parent.isVisible else { throw PluginOperationExecutionError.lockedOrHidden(id) }
+                    next = document.parentID(of: id)
+                }
+            }
             try document.insertNode(DesignNode(name: name, kind: kind, frame: CGRect(x: x, y: y, width: width, height: height)), into: pageID, parentID: parentID)
         case .groupNodes:
             guard let pageID = operation.parameters["pageID"].flatMap(UUID.init(uuidString:)) ?? document.pages.first?.id else {
@@ -108,7 +144,7 @@ public enum PluginOperationExecutor {
             do { document = try LayerEditing.apply(.group, to: document, pageID: pageID, selection: Set(operation.nodeIDs)).document }
             catch { throw PluginOperationExecutionError.invalidParameter("groupNodes") }
         case .export:
-            return
+            throw PluginOperationExecutionError.unsupportedOperation(.export)
         }
     }
 

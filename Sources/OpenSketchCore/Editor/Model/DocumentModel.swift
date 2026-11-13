@@ -174,6 +174,9 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var children: [DesignNode]
     public var booleanSource: BooleanSource?
     public var componentDefinitionID: UUID?
+    public var componentSourceID: UUID?
+    public var prototypeLink: PrototypeLink?
+    public var isExportSlice: Bool = false
     public var sharedStyleID: UUID?
     public var stackLayout: StackLayout?
     public var constraints: NodeConstraints?
@@ -195,7 +198,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, frame, rotation, isVisible, isLocked, clipsContent, style, text, fontName
         case fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID
-        case stackLayout, constraints
+        case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice
     }
 
     public init(from decoder: Decoder) throws {
@@ -215,9 +218,21 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         children = try c.decodeIfPresent([DesignNode].self, forKey: .children) ?? []
         booleanSource = try c.decodeIfPresent(BooleanSource.self, forKey: .booleanSource)
         componentDefinitionID = try c.decodeIfPresent(UUID.self, forKey: .componentDefinitionID)
+        componentSourceID = try c.decodeIfPresent(UUID.self, forKey: .componentSourceID)
+        prototypeLink = try c.decodeIfPresent(PrototypeLink.self, forKey: .prototypeLink)
+        isExportSlice = try c.decodeIfPresent(Bool.self, forKey: .isExportSlice) ?? false
         sharedStyleID = try c.decodeIfPresent(UUID.self, forKey: .sharedStyleID)
         stackLayout = try c.decodeIfPresent(StackLayout.self, forKey: .stackLayout)
         constraints = try c.decodeIfPresent(NodeConstraints.self, forKey: .constraints)
+    }
+}
+
+public enum PrototypeTransition: String, Codable, CaseIterable, Sendable { case instant, fade }
+public struct PrototypeLink: Codable, Equatable, Sendable {
+    public var targetPageID: UUID
+    public var transition: PrototypeTransition
+    public init(targetPageID: UUID, transition: PrototypeTransition = .instant) {
+        self.targetPageID = targetPageID; self.transition = transition
     }
 }
 

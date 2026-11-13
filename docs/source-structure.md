@@ -55,6 +55,8 @@ SwiftUI 与 AppKit 的同一功能放在一起。功能扩展放在其职责目�
 
 ## App 入口、测试与脚本
 
+M3 新增 `EditorSession+DesignSystem.swift`、`DesignSystemInspector.swift` 接入组件/样式；`AppController+Delivery.swift` 和 `M3PackageExporter.swift` 提供批量交付和离线交互；`PluginOperationReview.swift`、`LocalMCPServer.swift`、`MCPHTTPTransport.swift` 提供计划审批与本地 Streamable HTTP MCP，`MCPConnectionView.swift` 显示可复制 URL。`scripts/opensketch-mcp.py` 是可选 stdio 适配器。端到端验证位于 `M3IntegrationTests.swift`、`MCPHTTPTests.swift`，使用 WebKit、真实 HTTP/stdio 连接及可选官方 MCP SDK。
+
 `Sources/OpenSketchApp/main.swift` 负责创建 `NSApplication` 和 `AppController`。应用资源仍由 `scripts/build.sh` 从仓库 `Resources` 复制到包内。
 
 本地化词条由 SwiftPM 生成 `OpenSketch_OpenSketchUI.bundle`，打包脚本复制到应用的 `Contents/Resources`；`L10n` 优先使用应用内资源，测试和命令行运行使用 `Bundle.module`。状态提示保存键、参数或错误，展示时才按当前语言解析；文档中的用户名称和文字不作为翻译键。新增界面文案时同时更新两种语言及动态占位符检查。

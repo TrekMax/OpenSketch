@@ -5,6 +5,7 @@ import Foundation
 public actor LocalDevicePreviewBackend {
     private var statuses: [UUID: DevicePreviewStatus] = [:]
     private var snapshots: [UUID: DevicePreviewSnapshot] = [:]
+    private var changedNodes: [UUID: Set<UUID>] = [:]
 
     public init(devices: [PreviewDevice] = []) {
         for device in devices { statuses[device.id] = DevicePreviewStatus(device: device) }
@@ -29,6 +30,11 @@ public actor LocalDevicePreviewBackend {
         guard var status = statuses[id] else { throw PluginDeviceError.deviceNotFound }
         guard status.device.isConnected else { throw PluginDeviceError.notConnected }
         status.state = .syncing; statuses[id] = status
+        let previous = snapshots[id]
+        let oldNodes = previous.map { SceneGeometry.traversal(in: $0.page) } ?? []
+        let old = Dictionary(uniqueKeysWithValues: oldNodes.map { ($0.id, $0) })
+        let new = Dictionary(uniqueKeysWithValues: SceneGeometry.traversal(in: snapshot.page).map { ($0.id, $0) })
+        changedNodes[id] = Set(old.keys).union(new.keys).filter { old[$0] != new[$0] }
         snapshots[id] = snapshot
         status.state = .connected; status.lastRevision = snapshot.revision; statuses[id] = status
         return status
@@ -36,6 +42,7 @@ public actor LocalDevicePreviewBackend {
 
     public func status(_ id: UUID) -> DevicePreviewStatus? { statuses[id] }
     public func snapshot(_ id: UUID) -> DevicePreviewSnapshot? { snapshots[id] }
+    public func changedNodeIDs(_ id: UUID) -> Set<UUID> { changedNodes[id] ?? [] }
 }
 
 public enum PluginDeviceError: Error, Equatable, Sendable { case deviceNotFound, notConnected }

@@ -8,7 +8,8 @@ extension AppController {
 
     @objc func showSettings(_ sender: Any?) {
         if window != nil { finishDocumentInput() }
-        if settingsController == nil { settingsController = SettingsWindowController(appearance: appearance) }
+        pluginManagerModel.selectedTab = -1
+        if settingsController == nil { settingsController = SettingsWindowController(appearance: appearance, plugins: pluginManagerModel) }
         settingsController?.showWindow(sender)
     }
 
