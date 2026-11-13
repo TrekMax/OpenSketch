@@ -7,7 +7,7 @@ struct EditorRootView: View {
     var exportDocument: ((UUID) -> Void)? = nil
     var body: some View {
         let document = workspace.current
-        DocumentEditorView(session: document.session, appearance: appearance, export: exportDocument.map { action in { action(document.id) } })
+        DocumentEditorView(session: document.session, export: exportDocument.map { action in { action(document.id) } })
             .id(document.id)
             .environment(\.locale, LanguageSettings.shared.locale)
     }
@@ -15,7 +15,6 @@ struct EditorRootView: View {
 
 private struct DocumentEditorView: View {
     @Bindable var session: EditorSession
-    @Bindable var appearance: AppAppearance
     var export: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
@@ -45,14 +44,8 @@ private struct DocumentEditorView: View {
             HStack {
                 Text(session.message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-                Picker(L10n.text("外观"), selection: $appearance.mode) {
-                    ForEach(AppearanceMode.allCases, id: \.self) { mode in Text(mode.title).tag(mode) }
-                }
-                .frame(width: 150)
-                .accessibilityIdentifier("view.appearance")
                 Toggle(L10n.text("吸附"), isOn: Binding(get: { session.snapping }, set: { session.finishInput?(); session.snapping = $0 })).accessibilityIdentifier("view.snapping")
                 Toggle(L10n.text("网格"), isOn: $session.grid).accessibilityIdentifier("view.grid")
-                Text("\(Int((session.zoom * 100).rounded()))%").monospacedDigit().frame(width: 48)
             }.padding(8)
         }
         .background(Color(nsColor: EditorPalette.panel))

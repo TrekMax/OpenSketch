@@ -1,4 +1,7 @@
 // Application-owned interface text. User document strings are never keys.
+"浅色" = "Light";
+"深色" = "Dark";
+"自动" = "Auto";
 "复制插件名称" = "Copy Plugin Name";
 "操作记录" = "Operation History";
 "MCP" = "MCP";

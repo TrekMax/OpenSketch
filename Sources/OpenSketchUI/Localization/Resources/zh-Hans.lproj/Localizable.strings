@@ -1,4 +1,7 @@
 // Application-owned interface text. User document strings are never keys.
+"浅色" = "浅色";
+"深色" = "深色";
+"自动" = "自动";
 "复制插件名称" = "复制插件名称";
 "操作记录" = "操作记录";
 "MCP" = "MCP";
