@@ -15,6 +15,26 @@ import OpenSketchCore
         return (storage, manager, container)
     }
     static func measure(_ node: DesignNode) -> CGSize { let (storage, manager, container) = layout(node); return withExtendedLifetime(storage) { manager.usedRect(for: container).size } }
+    static func outline(_ node: DesignNode) -> CGPath {
+        let result = CGMutablePath()
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: node.text, attributes: attributes(node)))
+        let baseline = node.textBaseline ?? node.fontSize
+        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
+            let count = CTRunGetGlyphCount(run)
+            var glyphs = [CGGlyph](repeating: 0, count: count), positions = [CGPoint](repeating: .zero, count: count)
+            CTRunGetGlyphs(run, CFRange(location: 0, length: 0), &glyphs)
+            CTRunGetPositions(run, CFRange(location: 0, length: 0), &positions)
+            let attributes = CTRunGetAttributes(run) as NSDictionary
+            guard let font = attributes[kCTFontAttributeName] else { continue }
+            let ctFont = font as! CTFont
+            for i in 0..<count {
+                guard let path = CTFontCreatePathForGlyph(ctFont, glyphs[i], nil) else { continue }
+                var transform = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: positions[i].x, ty: baseline - positions[i].y)
+                if let local = path.copy(using: &transform) { result.addPath(local) }
+            }
+        }
+        return result
+    }
     static func draw(_ node: DesignNode) {
         guard node.style.fill != nil else { return }
         if let baseline = node.textBaseline, let context = NSGraphicsContext.current?.cgContext {

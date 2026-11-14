@@ -119,19 +119,19 @@ import OpenSketchCore
         #expect(!s.history.canUndo)
         #expect(!s.isDirty)
     }
-    @Test func textWithoutFillStaysInvisibleInCanvasPNGAndPDFButStillMeasures() throws {
+    @Test func textStrokeDrawsWithoutFillAndUnpaintedTextStillMeasures() throws {
         let bounds = CGRect(x: 0, y: 0, width: 240, height: 80)
         let defaultText = DesignNode(kind: .text, frame: bounds, text: "Visible text")
         var unfilledText = defaultText
         unfilledText.style.fill = nil
-        // Text stroke is intentionally unsupported, including when the fill is absent.
-        unfilledText.style.stroke = .black
-        unfilledText.style.strokeWidth = 4
+        var strokedText = unfilledText
+        strokedText.style.stroke = .black
+        strokedText.style.strokeWidth = 4
         #expect(defaultText.style.fill == .black)
         #expect(TextLayout.measure(unfilledText) == TextLayout.measure(defaultText))
         #expect(TextLayout.measure(unfilledText).height > 0)
 
-        for node in [defaultText, unfilledText] {
+        for node in [defaultText, unfilledText, strokedText] {
             let page = DesignPage(nodes: [node])
             let canvas = try bitmap(size: bounds.size) { CanvasRenderer.draw(page: page, in: $0) }
             let png = try #require(NSBitmapImageRep(data: Exporter.png(page: page, bounds: bounds)))
@@ -141,7 +141,7 @@ import OpenSketchCore
             let pdfPage = try #require(pdfDocument.page(at: 1))
             let pdf = try bitmap(size: bounds.size) { $0.drawPDFPage(pdfPage) }
             for image in [canvas, png, pdf] {
-                #expect(hasVisiblePixels(image) == (node.style.fill != nil))
+                #expect(hasVisiblePixels(image) == (node.style.fill != nil || node.style.stroke != nil))
             }
         }
     }

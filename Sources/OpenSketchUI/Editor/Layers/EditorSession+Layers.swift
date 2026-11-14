@@ -7,6 +7,7 @@ extension EditorSession {
     }
 
     func canPerform(_ command: LayerCommand, selection: Set<UUID>) -> Bool {
+        guard canChangeEffectStructure(selection) else { return false }
         if case .boolean(let operation) = command {
             return BooleanLayerEditing.canApply(operation, to: document, pageID: pageID, selection: selection)
         }
@@ -18,6 +19,7 @@ extension EditorSession {
 
     func perform(_ command: LayerCommand) {
         finishInput?()
+        guard canChangeEffectStructure(selection) else { return }
         if case .boolean(let operation) = command {
             do {
                 let result = try BooleanLayerEditing.apply(operation, to: document, pageID: pageID, selection: selection)

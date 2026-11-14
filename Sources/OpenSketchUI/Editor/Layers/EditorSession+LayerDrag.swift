@@ -13,6 +13,7 @@ extension EditorSession {
         guard sidebarRename == nil else { return nil }
         finishInput?()
         let moving = contextMenuSelection(for: rowID)
+        guard moving.allSatisfy({ effectDraftRoot(of: $0) == nil }) else { return nil }
         guard LayerTreeEditing.canDrag(document, pageID: pageID, selection: moving) else { return nil }
         let request = SidebarLayerDrag(pageID: pageID, selection: moving, document: document)
         selection = moving

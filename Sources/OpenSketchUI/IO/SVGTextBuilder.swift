@@ -10,6 +10,7 @@ import OpenSketchCore
         var index = 0
         var positions: [String: [Double]] = [:]
         var path: SVGTextPath?
+        var individual = false
     }
     private var scopes: [Scope] = []
     private var cursor = CGPoint.zero
@@ -18,11 +19,19 @@ import OpenSketchCore
     let transform: CGAffineTransform
     let original: DesignNode
     private var hasText = false
+    private var previousWasSpace = false
+    private var exceedsBudget = false
     private var runOpacity: [Double] = []
     private var preservesSpace: [Bool] = []
+    private let requestedLength: Double?
+    private let lengthAdjust: String
+    var resolvePaint: ((inout DesignNode, [String: String]) -> Void)?
 
     init(node: DesignNode, attributes: [String: String], transform: CGAffineTransform) throws {
         self.original = node; self.transform = transform
+        self.requestedLength = try attributes["textLength"].map { try SVGValues.length($0, reference: node.fontSize, fontSize: node.fontSize) }
+        self.lengthAdjust = attributes["lengthAdjust"] ?? "spacing"
+        guard ["spacing", "spacingAndGlyphs"].contains(lengthAdjust), requestedLength.map({ $0 >= 0 }) ?? true else { throw SVGParseError.invalidDocument }
         try begin(node: node, attributes: attributes)
     }
     var attributes: [String: String] { scopes.last?.attributes ?? [:] }
@@ -37,7 +46,7 @@ import OpenSketchCore
             }
         }
         let vertical=(attributes["writing-mode"] ?? "").hasPrefix("vertical")
-        let individual = vertical || path != nil || positions.values.contains { $0.count > 1 } || positions["rotate"] != nil
+        let individual = (requestedLength != nil && lengthAdjust == "spacing") || vertical || path != nil || positions.values.contains { $0.count > 1 } || positions["rotate"] != nil || scopes.contains { $0.individual }
         if vertical {positions["vertical"]=[1]}
         func scalar(_ key: String) throws -> Double? {
             positions[key]?.first
@@ -51,7 +60,7 @@ import OpenSketchCore
             let mode=attributes["direction"] == "rtl" ? (anchor == "start" ? "end":anchor == "end" ? "start":anchor) : anchor
             chunks.append((nodes.count, cursor.x, mode))
         }
-        scopes.append(Scope(node: node, attributes: attributes, positions: individual ? positions : [:], path: path))
+        scopes.append(Scope(node: node, attributes: attributes, positions: positions, path: path ?? scopes.last?.path, individual: individual))
     }
     func append(_ text: String) { if !scopes.isEmpty { scopes[scopes.count - 1].buffer += text } }
     func end() { flush(); _ = scopes.popLast() }
@@ -63,23 +72,35 @@ import OpenSketchCore
         if scope.attributes["xml:space"] != "preserve" {
             text = text.replacingOccurrences(of: #"[\t\r\n ]+"#, with: " ", options: .regularExpression)
             if !hasText { while text.first == " " { text.removeFirst() } }
+            if previousWasSpace && text.first == " " { text.removeFirst() }
         }
         guard !text.isEmpty else { return }
         hasText = true
-        if scope.path != nil || !scope.positions.isEmpty {
+        previousWasSpace = text.last == " "
+        if scope.individual {
+            guard nodes.count + text.count <= DocumentCodec.maximumNodeCount else { exceedsBudget = true; return }
             for character in text {
-                let i = scope.index
+                func position(_ key: String) -> Double? {
+                    for ancestor in scopes.reversed() {
+                        guard let values = ancestor.positions[key], !values.isEmpty else { continue }
+                        if ancestor.index < values.count { return values[ancestor.index] }
+                        if key == "rotate" { return values.last }
+                    }
+                    return nil
+                }
                 for key in ["x", "y", "dx", "dy"] {
-                    guard let values = scope.positions[key], i < values.count else { continue }
-                    switch key { case "x": cursor.x=values[i]; case "y": cursor.y=values[i]; case "dx": cursor.x += values[i]; default: cursor.y += values[i] }
+                    guard let value = position(key) else { continue }
+                    switch key { case "x": cursor.x=value; case "y": cursor.y=value; case "dx": cursor.x += value; default: cursor.y += value }
                 }
                 var node = scope.node; node.text = String(character); node.id = UUID()
                 let font = NSFont(name: node.fontName, size: node.fontSize) ?? .systemFont(ofSize: node.fontSize)
                 let line = CTLineCreateWithAttributedString(NSAttributedString(string: node.text, attributes: [.font: font]))
                 let advance = CTLineGetTypographicBounds(line,nil,nil,nil)
-                var origin = cursor, angle = scope.positions["rotate"].flatMap { $0.isEmpty ? nil : $0[min(i,$0.count-1)] } ?? 0
+                var origin = cursor, angle = position("rotate") ?? 0
                 if let path = scope.path {
-                    guard let (p,a) = path.location(at: cursor.x + advance/2) else { cursor.x += advance; scope.index += 1; continue }
+                    guard let (p,a) = path.location(at: cursor.x + advance/2) else {
+                        cursor.x += advance; for index in scopes.indices { scopes[index].index += 1 }; continue
+                    }
                     angle += a
                     origin = CGPoint(x:p.x - advance/2*cos(a * .pi/180),y:p.y - advance/2*sin(a * .pi/180))
                 }
@@ -89,10 +110,11 @@ import OpenSketchCore
                 node.textBaseline=font.ascender;node.rotation=angle;node.clip=nil;node.filter=nil;node.mask=nil
                 let rotated = CGPoint(x:0,y:font.ascender).applying(SceneGeometry.localTransform(for:node))
                 node.frame.origin.x += origin.x-rotated.x;node.frame.origin.y += origin.y-rotated.y
+                resolvePaint?(&node, scope.attributes)
                 nodes.append(node);runOpacity.append(scopes.dropFirst().reduce(1){$0*$1.node.style.opacity});preservesSpace.append(true)
-                if vertical {cursor.y += node.fontSize} else {cursor.x += advance};scope.index += 1
+                if vertical {cursor.y += node.fontSize} else {cursor.x += advance}
+                for index in scopes.indices { scopes[index].index += 1 }
             }
-            scopes[scopes.count-1].index=scope.index
             return
         }
         scope.node.text = text
@@ -110,16 +132,19 @@ import OpenSketchCore
         }
         scope.node.frame = CGRect(x: cursor.x, y: cursor.y + shift - font.ascender, width: max(0.1, advance), height: max(0.1, font.ascender - font.descender))
         scope.node.textBaseline = font.ascender
+        resolvePaint?(&scope.node, scope.attributes)
         scope.node.clip = nil; scope.node.mask = nil; scope.node.filter = nil
         scope.node.rotation = 0
         nodes.append(scope.node)
         runOpacity.append(scopes.dropFirst().reduce(1) { $0 * $1.node.style.opacity })
         preservesSpace.append(scope.attributes["xml:space"] == "preserve")
         cursor.x += advance
+        for index in scopes.indices { scopes[index].index += text.count }
     }
 
     func finish() throws -> DesignNode {
         while !scopes.isEmpty { end() }
+        guard !exceedsBudget else { throw SVGParseError.limitExceeded }
         if let last = nodes.indices.last {
             // Trailing collapsed whitespace is not painted; preserve mode is
             // handled separately through the root whitespace policy.
@@ -133,7 +158,23 @@ import OpenSketchCore
         for (index, chunk) in chunks.enumerated() {
             let end = index + 1 < chunks.count ? chunks[index + 1].start : nodes.count
             guard chunk.start < end else { continue }
-            let width = nodes[end - 1].frame.maxX - chunk.anchor
+            var width = nodes[end - 1].frame.maxX - chunk.anchor
+            if let requestedLength, chunks.count == 1, width > 0 {
+                if lengthAdjust == "spacing", end - chunk.start > 1 {
+                    let extra = (requestedLength - width) / Double(end - chunk.start - 1)
+                    for i in chunk.start..<end { nodes[i].frame.origin.x += Double(i - chunk.start) * extra }
+                    width = requestedLength
+                } else if lengthAdjust == "spacingAndGlyphs" {
+                    let scale = requestedLength / width
+                    if scale > 0 {
+                        for i in chunk.start..<end {
+                            nodes[i].frame.origin.x = chunk.anchor + (nodes[i].frame.minX - chunk.anchor) * scale
+                            nodes[i].affineTransform = [scale, 0, 0, 1, 0, 0]
+                        }
+                    } else { for i in chunk.start..<end { nodes[i].isVisible = false } }
+                    width = requestedLength
+                }
+            }
             let offset = chunk.mode == "middle" ? width / 2 : chunk.mode == "end" ? width : 0
             for i in chunk.start..<end { nodes[i].frame.origin.x -= offset }
         }

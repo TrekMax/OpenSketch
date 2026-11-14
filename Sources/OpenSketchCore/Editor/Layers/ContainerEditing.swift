@@ -103,10 +103,7 @@ public enum ContainerEditing {
         for root in roots where root.nearestFrameID != targetID {
             let local = root.world.concatenating(targetWorld.inverted())
             guard validTransform(local) else { throw LayerEditError.invalidGeometry }
-            var node = root.node
-            let center = CGPoint(x: node.frame.width / 2, y: node.frame.height / 2).applying(local)
-            node.frame.origin = CGPoint(x: center.x - node.frame.width / 2, y: center.y - node.frame.height / 2)
-            node.rotation = atan2(local.b, local.a) * 180 / .pi
+            let node = SceneGeometry.settingLocalTransform(local, on: root.node)
             guard validGeometry(node) else { throw LayerEditError.invalidGeometry }
             moved.append(node)
         }

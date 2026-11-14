@@ -117,6 +117,12 @@ import OpenSketchCore
                     + (primitive.result.map { " result=\"\(escape($0))\"" } ?? "")
                     + (primitive.region.map { " x=\"\(number($0.minX))\" y=\"\(number($0.minY))\" width=\"\(number($0.width))\" height=\"\(number($0.height))\"" } ?? "")
                 switch primitive.kind {
+                case .componentTransfer:
+                    let functions = (primitive.transfers ?? []).enumerated().map { index, function in
+                        "<feFunc\(["R", "G", "B", "A"][index]) type=\"\(function.kind.rawValue)\" tableValues=\"\(function.table.map { number($0) }.joined(separator: " "))\" slope=\"\(number(function.slope))\" intercept=\"\(number(function.intercept))\" amplitude=\"\(number(function.amplitude))\" exponent=\"\(number(function.exponent))\" offset=\"\(number(function.offset))\"/>"
+                    }.joined()
+                    return "<feComponentTransfer\(inputs)>\(functions)</feComponentTransfer>"
+                case .morphology: return "<feMorphology operator=\"\(escape(primitive.mode ?? "erode"))\" radius=\"\(number(primitive.x)) \(number(primitive.y))\"\(inputs)/>"
                 case .composite:
                     let coefficients=(primitive.values ?? []).enumerated().map{" k\($0.offset+1)=\"\(number($0.element))\""}.joined()
                     return "<feComposite operator=\"\(escape(primitive.mode ?? "over"))\"\(coefficients)\(inputs)/>"

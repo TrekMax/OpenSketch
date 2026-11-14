@@ -6,13 +6,14 @@ import OpenSketchCore
     var document: DesignDocument
     var history: DocumentHistory
     var pageID: UUID {
-        willSet { if newValue != pageID { sidebarLayerDrag = nil; finishInspectorInput() } }
+        willSet { if newValue != pageID { sidebarLayerDrag = nil; finishInspectorInput(); discardEffectDrafts() } }
         didSet { if oldValue != pageID { selectedPageIDs = [pageID] } }
     }
     private(set) var selectedPageIDs: Set<UUID>
     var selection: Set<UUID> = [] { willSet { if newValue != selection { finishInspectorInput() } } }
     var exportOptions = ExportOptions()
     var svgImportDiagnostics: [SVGImportDiagnostic] = []
+    var svgImportPluginDiagnostics: [PluginDiagnostic] = []
     var exportDiagnostics: [PluginDiagnostic] = []
     var tool: EditorTool = .select
     var zoom: CGFloat = 1
@@ -48,6 +49,10 @@ import OpenSketchCore
     var clipEditingPath: UUID?
     var maskEditingTarget: UUID?
     var maskEditingGroup: UUID?
+    var effectDraftHistory: DocumentHistory?
+    var effectDraftOriginal: DesignDocument?
+    var clipEditingOriginal: NodeClip?
+    var maskEditingOriginal: NodeMask?
     var togglePathClosed: ((UUID) -> Void)?
     var reversePath: ((UUID) -> Void)?
     var pluginAuditEvents: [PluginAuditEvent] = []
@@ -57,7 +62,7 @@ import OpenSketchCore
         selectedPageIDs = [document.pages[0].id]
     }
     var page: DesignPage { document.pages.first { $0.id == pageID } ?? document.pages[0] }
-    var isDirty: Bool { history.isDirty(document) }
+    var isDirty: Bool { history.isDirty(publishedDocument) }
     var canUndo: Bool { history.canUndo || canUndoInspectorEdit || (canUndoPendingNudge?() ?? false) }
     var selected: DesignNode? { selection.count == 1 ? selection.first.flatMap { document.node(id: $0) } : nil }
     func editable(_ id: UUID) -> Bool {
@@ -80,6 +85,7 @@ import OpenSketchCore
         do {
             candidate = try StackLayoutEngine.reconciling(candidate, from: before)
             history.begin(document: before); document = candidate; history.commit(document: document)
+            reconcileEffectDrafts()
         } catch { setMessage(.format("文档数据无效：%@", [.error(error)])) }
     }
     func update(_ id: UUID, _ body: (inout DesignNode) -> Void) { guard editable(id) else { return }; change { $0.updateNode(id: id, body) } }
@@ -87,9 +93,9 @@ import OpenSketchCore
     func applyPluginPlan(_ plan: PluginOperationPlan, plugin: PluginManifest, approved: Bool) -> Bool {
         finishInput?()
         do {
-            let result = try PluginOperationExecutor.execute(plan, on: document, plugin: plugin, approved: approved)
+            let result = try PluginOperationExecutor.execute(plan, on: publishedDocument, plugin: plugin, approved: approved)
             history.begin(document: document)
-            document = result.document
+            document = retainingEffectDrafts(in: result.document)
             _ = history.commit(document: document)
             pluginAuditEvents.append(contentsOf: zip(result.auditEvents, plan.operations).map { event, operation in
                 var event = event; event.planID = plan.id; event.parameters = operation.parameters; event.outcome = "committed"; return event
@@ -137,9 +143,14 @@ import OpenSketchCore
             return false
         }
     }
-    func undo() { finishInput?(); if let d = history.undo(current: document) { document = d }; reconcilePage() }
-    func redo() { finishInput?(); if let d = history.redo(current: document) { document = d }; reconcilePage() }
+    func undo() {
+        finishInput?()
+        if !effectDraftIDs.isEmpty { discardEffectDrafts(); reconcilePage(); return }
+        if let d = history.undo(current: document) { document = d }; reconcilePage()
+    }
+    func redo() { finishInput?(); discardEffectDrafts(); if let d = history.redo(current: document) { document = d }; reconcilePage() }
     func reconcilePage() {
+        reconcileEffectDrafts()
         var selected = selectedPageIDs.intersection(document.pages.map(\.id))
         if !document.pages.contains(where: { $0.id == pageID }) {
             pageID = document.pages.first { selected.contains($0.id) }?.id ?? document.pages[0].id
@@ -158,13 +169,29 @@ import OpenSketchCore
     func detachedSelection() -> [DesignNode] {
         roots.compactMap { id in
             guard var node = document.node(id: id), let world = SceneGeometry.worldTransform(id: id, in: page) else { return nil }
+            if node.affineTransform != nil || abs(hypot(world.a, world.b) - 1) > 1e-9 || abs(hypot(world.c, world.d) - 1) > 1e-9 || abs(world.a * world.c + world.b * world.d) > 1e-9 || world.a * world.d - world.b * world.c < 0 {
+                return SceneGeometry.settingLocalTransform(world, on: node)
+            }
             let center = CGPoint(x: node.frame.width/2, y: node.frame.height/2).applying(world)
             node.frame.origin = CGPoint(x: center.x-node.frame.width/2, y: center.y-node.frame.height/2)
             node.rotation = atan2(world.b, world.a) * 180 / .pi
             return node
         }
     }
-    func duplicate() { finishInput?(); insert(detachedSelection().map { $0.cloned() }) }
+    func duplicate() {
+        finishInput?()
+        guard canChangeEffectStructure(selection) else { return }
+        if let root = selection.first.flatMap({ effectDraftRoot(of: $0) }) {
+            let copies = roots.compactMap { document.node(id: $0)?.cloned() }
+            change { document in
+                for var node in copies {
+                    node.frame.origin.x += 20; node.frame.origin.y += 20
+                    try? document.insertNode(node, into: pageID, parentID: root)
+                }
+            }
+            selection = Set(copies.map(\.id))
+        } else { insert(detachedSelection().map { $0.cloned() }) }
+    }
     func insert(_ nodes: [DesignNode]) {
         finishInput?(); reconcilePage(); var candidate = document
         do {
@@ -173,7 +200,11 @@ import OpenSketchCore
             change { $0 = candidate }; selection = Set(nodes.map(\.id))
         } catch { setMessage(.format("无法插入图层：%@", [.error(error)])) }
     }
-    func copy() { let nodes = detachedSelection(); guard let data = try? JSONEncoder().encode(nodes) else { return }; NSPasteboard.general.clearContents(); NSPasteboard.general.setData(data, forType: .init("org.opensketch.nodes")) }
+    func copy() {
+        guard selection.allSatisfy({ effectDraftRoot(of: $0) == nil }) else { return }
+        let nodes = detachedSelection(); guard let data = try? JSONEncoder().encode(nodes) else { return }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.setData(data, forType: .init("org.opensketch.nodes"))
+    }
     func paste() {
         guard let data = NSPasteboard.general.data(forType: .init("org.opensketch.nodes")), data.count <= DocumentCodec.maximumDataBytes,
               let nodes = try? JSONDecoder().decode([DesignNode].self, from: data) else { return }
@@ -203,7 +234,7 @@ import OpenSketchCore
         else { zoom = value }
     }
     func addPage() { finishInput?(); let p = DesignPage(name: L10n.format("页面 %d", document.pages.count + 1)); change { $0.pages.append(p) }; pageID = p.id; selection = [] }
-    func replace(_ d: DesignDocument, url: URL? = nil) { finishInput?(); svgImportDiagnostics = []; exportDiagnostics = []; document = d; history = DocumentHistory(document: d); pageID = d.pages[0].id; selectedPageIDs = [pageID]; selection = []; self.url = url; pan = CGPoint(x: 60, y: 60); zoom = 1 }
+    func replace(_ d: DesignDocument, url: URL? = nil) { finishInput?(); discardEffectDrafts(); svgImportDiagnostics = []; svgImportPluginDiagnostics = []; exportDiagnostics = []; document = d; history = DocumentHistory(document: d); pageID = d.pages[0].id; selectedPageIDs = [pageID]; selection = []; self.url = url; pan = CGPoint(x: 60, y: 60); zoom = 1 }
     static func exampleDocument() -> DesignDocument {
         let title = DesignNode(name: L10n.text("问候"), kind: .text, frame: CGRect(x: 48, y: 44, width: 480, height: 68), text: L10n.text("你好，OpenSketch ✨"), fontSize: 36)
         let subtitle = DesignNode(name: L10n.text("说明"), kind: .text, frame: CGRect(x: 48, y: 116, width: 480, height: 56), text: L10n.text("选择图层，调整颜色与形状。"), fontSize: 22)

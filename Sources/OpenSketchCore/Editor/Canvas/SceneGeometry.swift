@@ -2,14 +2,31 @@ import Foundation
 import CoreGraphics
 
 public enum SceneGeometry {
+    public static func settingLocalTransform(_ transform: CGAffineTransform, on original: DesignNode) -> DesignNode {
+        var node = original
+        let determinant = transform.a * transform.d - transform.b * transform.c
+        let rigid = abs(hypot(transform.a, transform.b) - 1) < 1e-9 && abs(hypot(transform.c, transform.d) - 1) < 1e-9 && abs(transform.a * transform.c + transform.b * transform.d) < 1e-9 && determinant > 0
+        if rigid {
+            let center = CGPoint(x: node.frame.width / 2, y: node.frame.height / 2).applying(transform)
+            node.affineTransform = nil
+            node.frame.origin = CGPoint(x: center.x - node.frame.width / 2, y: center.y - node.frame.height / 2)
+            node.rotation = atan2(transform.b, transform.a) * 180 / .pi
+        } else {
+            node.frame.origin = CGPoint(x: transform.tx, y: transform.ty); node.rotation = 0
+            node.affineTransform = [transform.a, transform.b, transform.c, transform.d, 0, 0]
+        }
+        return node
+    }
     /// Maps node-local coordinates (0...width, 0...height) into its parent.
     public static func localTransform(for node: DesignNode) -> CGAffineTransform {
         let radians = node.rotation * .pi / 180
         let cosine = cos(radians), sine = sin(radians)
         let cx = node.frame.width / 2, cy = node.frame.height / 2
-        return CGAffineTransform(a: cosine, b: sine, c: -sine, d: cosine,
+        let base = CGAffineTransform(a: cosine, b: sine, c: -sine, d: cosine,
             tx: node.frame.origin.x + cx - cosine * cx + sine * cy,
             ty: node.frame.origin.y + cy - sine * cx - cosine * cy)
+        guard let v = node.affineTransform, v.count == 6 else { return base }
+        return CGAffineTransform(a: v[0], b: v[1], c: v[2], d: v[3], tx: v[4], ty: v[5]).concatenating(base)
     }
 
     public static func worldTransform(id: UUID, in page: DesignPage) -> CGAffineTransform? {

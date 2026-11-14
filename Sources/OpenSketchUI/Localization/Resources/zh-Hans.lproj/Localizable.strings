@@ -1,4 +1,5 @@
 // Application-owned interface text. User document strings are never keys.
+"效果已改变，请取消并重新编辑。" = "效果已改变，请取消并重新编辑。";
 "编辑蒙版内容" = "编辑蒙版内容";
 "蒙版内容" = "蒙版内容";
 "应用蒙版" = "应用蒙版";

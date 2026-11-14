@@ -191,6 +191,10 @@ public enum DocumentCodec {
                 try number(node.frame.size.width, in: 0...1e7, field: "nodeSize")
                 try number(node.frame.size.height, in: 0...1e7, field: "nodeSize")
                 try number(node.rotation, in: -1e9...1e9, field: "rotation")
+                if let v = node.affineTransform {
+                    guard v.count == 6, v.allSatisfy({ $0.isFinite && abs($0) <= 1e9 }),
+                          abs(v[0] * v[3] - v[1] * v[2]) > 1e-12 else { throw DocumentCodecError.invalidContent("affineTransform") }
+                }
                 try number(node.fontSize, in: 0.1...1e5, field: "fontSize")
                 if let baseline = node.textBaseline { try number(baseline, in: -1e7...1e7, field: "textBaseline") }
                 try color(node.style.fill); try color(node.style.stroke)

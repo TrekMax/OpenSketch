@@ -89,10 +89,11 @@ enum DocumentCloseDecision { case save, discard, cancel }
             case .discard: break
             case .save:
                 guard save(document) else { return false }
-                document.session.history.markSaved(document: document.session.document)
+                document.session.history.markSaved(document: document.session.publishedDocument)
             }
         }
         let remaining = documents.filter { !ids.contains($0.id) }
+        for document in pending { document.session.discardEffectDrafts() }
         if remaining.isEmpty {
             let placeholder = makeUntitledDocument()
             documents = [placeholder]

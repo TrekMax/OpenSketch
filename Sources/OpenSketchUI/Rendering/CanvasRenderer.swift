@@ -48,6 +48,7 @@ import OpenSketchCore
         let path: CGPath = switch node.kind {
         case .ellipse: CGPath(ellipseIn: rect, transform: nil)
         case .path: SceneGeometry.cgPath(for: node.path)
+        case .text: TextLayout.outline(node)
         default: CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         }
         if let image = node.image,
@@ -58,7 +59,7 @@ import OpenSketchCore
             c.clip(to:CGRect(origin:.zero,size:image.viewportSize ?? rect.size)); c.concatenate(mapping)
             c.translateBy(x: 0, y: image.pixelSize.height); c.scaleBy(x: 1, y: -1)
             c.draw(cgImage, in: CGRect(origin: .zero, size: image.pixelSize)); c.restoreGState()
-        } else if node.kind == .text { TextLayout.draw(node) }
+        } else if node.kind == .text && node.style.linearGradient == nil && node.style.stroke == nil && node.style.strokeGradient == nil { TextLayout.draw(node) }
         else {
             if let gradient = node.style.linearGradient, gradient.stops.count >= 2 {
                 drawGradient(gradient, clippedTo: node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path, rect: rect, in: c)

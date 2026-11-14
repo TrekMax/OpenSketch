@@ -56,11 +56,12 @@ extension AppController {
         do {
             finishDocumentInput()
             if url.pathExtension.lowercased() == "svg" {
-                let data = try Data(contentsOf: url, options: [.mappedIfSafe])
+                let data = try SVGImporter.readData(from: url)
                 let imported = try SVGImporter.importDocument(data: data, name: url.deletingPathExtension().lastPathComponent)
                 let document = workspace.newDocument()
                 document.session.replace(imported.document)
                 document.session.svgImportDiagnostics = imported.diagnostics
+                document.session.svgImportPluginDiagnostics = imported.pluginDiagnostics
                 if !imported.diagnostics.isEmpty {
                     document.session.setMessage(.format("SVG 已导入，%@ 项兼容性提示", [.value(String(imported.diagnostics.count))]))
                 }
@@ -165,8 +166,9 @@ extension AppController {
         if let other = workspace.document(matching: url, excluding: document.id) {
             throw EditorError.documentAlreadyOpen(other.title)
         }
-        try DocumentCodec.save(document.session.document, to: url)
+        let snapshot = document.session.publishedDocument
+        try DocumentCodec.save(snapshot, to: url)
         document.session.url = url
-        document.session.history.markSaved(document: document.session.document)
+        document.session.history.markSaved(document: snapshot)
     }
 }

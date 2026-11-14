@@ -46,4 +46,24 @@ public struct DocumentHistory: Sendable {
 
     public mutating func markSaved(document: DesignDocument) { saved = document }
     public func isDirty(_ document: DesignDocument) -> Bool { document != saved }
+    public mutating func restoreRedo(from history: DocumentHistory) { redoStack = history.redoStack }
+
+    /// Remove editor-only nodes from every snapshot and collapse transitions
+    /// that existed solely to edit those nodes. Preserve unrelated history.
+    public mutating func removeTransientNodes(_ ids: Set<UUID>, current: DesignDocument) {
+        func clean(_ document: DesignDocument) -> DesignDocument {
+            var result = document
+            for id in ids { result.removeNode(id: id) }
+            return result
+        }
+        let now = clean(current)
+        func compact(_ stack: [DesignDocument]) -> [DesignDocument] {
+            var result: [DesignDocument] = []
+            for document in stack.map(clean) where result.last != document { result.append(document) }
+            while result.last == now { result.removeLast() }
+            return result
+        }
+        undoStack = compact(undoStack); redoStack = compact(redoStack)
+        pending = pending.map(clean); saved = clean(saved)
+    }
 }

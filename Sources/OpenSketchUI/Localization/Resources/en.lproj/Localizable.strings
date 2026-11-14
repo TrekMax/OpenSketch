@@ -1,4 +1,5 @@
 // Application-owned interface text. User document strings are never keys.
+"效果已改变，请取消并重新编辑。" = "The effect has changed. Cancel and start editing again.";
 "编辑蒙版内容" = "Edit Mask Content";
 "蒙版内容" = "Mask Content";
 "应用蒙版" = "Apply Mask";

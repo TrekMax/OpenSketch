@@ -8,8 +8,54 @@ enum SVGEffectEdit {
 }
 
 extension EditorSession {
+    var effectDraftIDs: Set<UUID> { Set([clipEditingPath, maskEditingGroup].compactMap { $0 }) }
+    func effectDraftRoot(of id: UUID) -> UUID? {
+        var current: UUID? = id
+        while let next = current {
+            if effectDraftIDs.contains(next) { return next }
+            current = document.parentID(of: next)
+        }
+        return nil
+    }
+    func canChangeEffectStructure(_ ids: Set<UUID>) -> Bool {
+        guard ids.isDisjoint(with: effectDraftIDs) else { return false }
+        let roots = ids.map { effectDraftRoot(of: $0) }
+        return roots.allSatisfy { $0 == nil } || (roots.allSatisfy { $0 != nil } && Set(roots.compactMap { $0 }).count == 1)
+    }
+    var publishedDocument: DesignDocument {
+        var result = document
+        for id in effectDraftIDs { result.removeNode(id: id) }
+        return result
+    }
+    var publishedPage: DesignPage { publishedDocument.pages.first { $0.id == pageID } ?? publishedDocument.pages[0] }
+    var publishedSelection: Set<UUID> { selection.intersection(SceneGeometry.traversal(in: publishedPage).map(\.id)) }
+    func retainingEffectDrafts(in published: DesignDocument) -> DesignDocument {
+        var result = published
+        for page in document.pages {
+            guard let index = result.pages.firstIndex(where: { $0.id == page.id }) else { continue }
+            for node in page.nodes where effectDraftIDs.contains(node.id) { result.pages[index].nodes.append(node) }
+        }
+        return result
+    }
+    func discardEffectDrafts() {
+        let ids = effectDraftIDs
+        guard !ids.isEmpty else { return }
+        clipEditingPath = nil; clipEditingTarget = nil; maskEditingGroup = nil; maskEditingTarget = nil
+        pathEditingRequest = nil
+        for id in ids { document.removeNode(id: id) }
+        history.removeTransientNodes(ids, current: document)
+        if document == effectDraftOriginal, let previous = effectDraftHistory { history.restoreRedo(from: previous) }
+        effectDraftHistory = nil; effectDraftOriginal = nil
+        clipEditingOriginal = nil; maskEditingOriginal = nil
+        selection.subtract(ids)
+    }
+    func reconcileEffectDrafts() {
+        if let target = clipEditingTarget, document.node(id: target) == nil || clipEditingPath.flatMap({ document.node(id: $0) }) == nil { discardEffectDrafts() }
+        if let target = maskEditingTarget, document.node(id: target) == nil || maskEditingGroup.flatMap({ document.node(id: $0) }) == nil { discardEffectDrafts() }
+    }
     func beginMaskEditing(_ nodeID:UUID) {
         finishInput?()
+        discardEffectDrafts()
         if let id=maskEditingGroup,document.node(id:id)==nil{maskEditingGroup=nil;maskEditingTarget=nil}
         guard editable(nodeID),maskEditingGroup==nil,let node=document.node(id:nodeID),let mask=node.mask,
               let world=SceneGeometry.worldTransform(id:nodeID,in:page) else{return}
@@ -17,27 +63,34 @@ extension EditorSession {
         let center=CGPoint(x:node.frame.width/2,y:node.frame.height/2).applying(world)
         group.frame.origin=CGPoint(x:center.x-node.frame.width/2,y:center.y-node.frame.height/2)
         group.rotation=atan2(world.b,world.a)*180 / .pi
+        let previousHistory = history, previousDocument = document
         change{try? $0.insertNode(group,into:pageID)}
         guard document.node(id:group.id) != nil else{return}
         maskEditingTarget=nodeID;maskEditingGroup=group.id;selection=[group.id]
+        effectDraftHistory = previousHistory; effectDraftOriginal = previousDocument; maskEditingOriginal = mask
     }
     func finishMaskEditing(apply:Bool) {
         finishInput?()
         guard let target=maskEditingTarget,let id=maskEditingGroup else{return}
-        defer{maskEditingTarget=nil;maskEditingGroup=nil}
         if apply {
             guard editable(target),let original=document.node(id:target)?.mask,let group=document.node(id:id),
-                  let from=SceneGeometry.worldTransform(id:id,in:page),let to=SceneGeometry.worldTransform(id:target,in:page) else{return}
+                  let from=SceneGeometry.worldTransform(id:id,in:page),let to=SceneGeometry.worldTransform(id:target,in:page) else{discardEffectDrafts();return}
+            guard original == maskEditingOriginal else { message = "效果已改变，请取消并重新编辑。"; return }
             do {
                 let transform=from.concatenating(to.inverted())
                 let nodes=try group.children.map{try SVGCoordinates.applying(transform,to:$0.cloned())}
-                change{d in d.updateNode(id:target){$0.mask = .content(region:original.region,nodes:nodes,alphaOnly:original.alphaOnly)};d.removeNode(id:id)}
+                var candidate = publishedDocument
+                candidate.updateNode(id: target) { $0.mask = .content(region: original.region, nodes: nodes, alphaOnly: original.alphaOnly) }
+                candidate = try StackLayoutEngine.reconciling(candidate, from: publishedDocument)
+                discardEffectDrafts()
+                change { $0 = candidate }
             } catch {setMessage(.format("文档数据无效：%@",[.error(error)]))}
-        } else {change{$0.removeNode(id:id)}}
+        } else {discardEffectDrafts()}
         if document.node(id:target) != nil{selection=[target]}
     }
     func beginClipEditing(_ nodeID: UUID) {
         finishInput?()
+        discardEffectDrafts()
         if let path=clipEditingPath,document.node(id:path)==nil{clipEditingPath=nil;clipEditingTarget=nil}
         guard editable(nodeID), let node=document.node(id:nodeID), let clip=node.clip,
               let world=SceneGeometry.worldTransform(id:nodeID,in:page), clipEditingPath == nil else{return}
@@ -45,22 +98,30 @@ extension EditorSession {
         guard let path=SceneGeometry.cgPath(for:clip.path).copy(using:&transform),
               let geometry=try? PathEditing.normalized(NodeClip.vectorPath(path)) else{return}
         let temporary=DesignNode(name:L10n.text("裁剪路径"),kind:.path,frame:geometry.frame,style:NodeStyle(fill:nil,stroke:.black,strokeWidth:1),path:geometry.path)
+        let previousHistory = history, previousDocument = document
         change { try? $0.insertNode(temporary,into:pageID) }
         guard document.node(id:temporary.id) != nil else{return}
         clipEditingTarget=nodeID;clipEditingPath=temporary.id;selection=[temporary.id];pathEditingRequest=temporary.id
+        effectDraftHistory = previousHistory; effectDraftOriginal = previousDocument; clipEditingOriginal = clip
     }
 
     func finishClipEditing(apply: Bool) {
         finishInput?()
         guard let target=clipEditingTarget,let pathID=clipEditingPath else{return}
-        defer{clipEditingTarget=nil;clipEditingPath=nil}
         if apply {
             guard editable(target),let node=document.node(id:pathID),
-                  let pathWorld=SceneGeometry.worldTransform(id:pathID,in:page),let targetWorld=SceneGeometry.worldTransform(id:target,in:page) else{return}
+                  let pathWorld=SceneGeometry.worldTransform(id:pathID,in:page),let targetWorld=SceneGeometry.worldTransform(id:target,in:page) else{discardEffectDrafts();return}
+            guard document.node(id: target)?.clip == clipEditingOriginal else { message = "效果已改变，请取消并重新编辑。"; return }
             var transform=pathWorld.concatenating(targetWorld.inverted())
             guard let path=SceneGeometry.cgPath(for:node.path).copy(using:&transform) else{return}
-            change { d in d.updateNode(id:target){$0.clip=NodeClip(path:NodeClip.vectorPath(path))};d.removeNode(id:pathID) }
-        } else { change { $0.removeNode(id:pathID) } }
+            do {
+                var candidate = publishedDocument
+                candidate.updateNode(id: target) { $0.clip = NodeClip(path: NodeClip.vectorPath(path)) }
+                candidate = try StackLayoutEngine.reconciling(candidate, from: publishedDocument)
+                discardEffectDrafts()
+                change { $0 = candidate }
+            } catch { setMessage(.format("文档数据无效：%@", [.error(error)])); return }
+        } else { discardEffectDrafts() }
         if document.node(id:target) != nil {selection=[target]}
     }
 

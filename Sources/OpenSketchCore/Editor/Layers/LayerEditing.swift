@@ -191,10 +191,13 @@ public enum LayerEditing {
                 let transform = SceneGeometry.localTransform(for: node)
                 for original in node.children {
                     var child = original
-                    let center = CGPoint(x: child.frame.midX, y: child.frame.midY).applying(transform)
-                    child.frame.origin = CGPoint(x: center.x - child.frame.width / 2,
-                                                 y: center.y - child.frame.height / 2)
-                    child.rotation += node.rotation
+                    if node.affineTransform != nil || child.affineTransform != nil {
+                        child = SceneGeometry.settingLocalTransform(SceneGeometry.localTransform(for: child).concatenating(transform), on: child)
+                    } else {
+                        let center = CGPoint(x: child.frame.midX, y: child.frame.midY).applying(transform)
+                        child.frame.origin = CGPoint(x: center.x - child.frame.width / 2, y: center.y - child.frame.height / 2)
+                        child.rotation += node.rotation
+                    }
                     try validateFrame(child.frame)
                     try validateRotation(child.rotation)
                     ungrouped.append(child)

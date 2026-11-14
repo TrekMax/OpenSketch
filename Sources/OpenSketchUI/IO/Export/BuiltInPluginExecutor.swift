@@ -20,6 +20,20 @@ import OpenSketchCore
         case .assets: data = try M3PackageExporter.assets(page: request.snapshot.document.pages.first { $0.id == request.snapshot.pageID } ?? request.snapshot.document.pages[0])
         }
         let page = request.snapshot.document.pages.first { $0.id == request.snapshot.pageID } ?? request.snapshot.document.pages[0]
-        return PluginExportResult(data: data, diagnostics: format == .svg || format == .html ? SVGExportDiagnostics.inspect(page) : [])
+        var diagnostics = format == .svg || format == .html ? SVGExportDiagnostics.inspect(page) : []
+        if format == .svg {
+            diagnostics += pageDiagnostics(page)
+        }
+        return PluginExportResult(data: data, diagnostics: diagnostics)
+    }
+
+    private static func pageDiagnostics(_ page: DesignPage) -> [PluginDiagnostic] {
+        SceneGeometry.traversal(in: page).flatMap { node -> [PluginDiagnostic] in
+            var result: [PluginDiagnostic] = []
+            if node.mask != nil { result.append(.init(severity: .warning, message: "mask: SVG mask structure is preserved only within the supported subset.", nodeID: node.id)) }
+            if node.image != nil { result.append(.init(severity: .warning, message: "image: embedded image data is preserved; external resources are not exported.", nodeID: node.id)) }
+            if node.filter != nil { result.append(.init(severity: .warning, message: "filter: output uses the supported SVG filter primitive subset.", nodeID: node.id)) }
+            return result
+        }
     }
 }

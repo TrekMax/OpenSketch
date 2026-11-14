@@ -49,15 +49,16 @@ import UniformTypeIdentifiers
             throw EditorError.invalid("操作计划无效或已处理。")
         }
         session.finishInput?()
-        let result = try PluginOperationExecutor.execute(plan, on: session.document, plugin: Self.manifest, approved: true)
-        pending.append(Pending(plan: plan, original: session.document, candidate: result.document, session: session))
+        let original = session.publishedDocument
+        let result = try PluginOperationExecutor.execute(plan, on: original, plugin: Self.manifest, approved: true)
+        pending.append(Pending(plan: plan, original: original, candidate: result.document, session: session))
         outcomes[plan.id] = "pendingApproval"
     }
 
     func settle(_ id: UUID, approved: Bool, enabled: Bool) {
         guard let item = pending.first(where: { $0.id == id }) else { return }
         item.session.finishInput?()
-        let stale = item.original != item.session.document
+        let stale = item.original != item.session.publishedDocument
         let accepted = approved && enabled && !stale
         let start = item.session.pluginAuditEvents.count
         let committed = item.session.applyPluginPlan(item.plan, plugin: Self.manifest, approved: accepted)

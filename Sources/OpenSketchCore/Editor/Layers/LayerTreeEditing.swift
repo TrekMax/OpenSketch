@@ -120,10 +120,7 @@ public enum LayerTreeEditing {
             guard entry.parentID != parentID else { return entry.node }
             let local = entry.world.concatenating(targetWorld.inverted())
             try validateTransform(local)
-            var node = entry.node
-            let center = CGPoint(x: node.frame.width / 2, y: node.frame.height / 2).applying(local)
-            node.frame.origin = CGPoint(x: center.x - node.frame.width / 2, y: center.y - node.frame.height / 2)
-            node.rotation = atan2(local.b, local.a) * 180 / .pi
+            let node = SceneGeometry.settingLocalTransform(local, on: entry.node)
             try validateGeometry(node)
             return node
         }

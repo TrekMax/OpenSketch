@@ -6,6 +6,18 @@ import OpenSketchCore
 /// Deliberately limited SVG importer for the first interoperability milestone.
 /// Coordinates and path syntax are handled by independently tested parsers.
 @MainActor enum SVGImporter {
+    static func readData(from url: URL) throws -> Data {
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard info.isRegularFile == true, let size = info.fileSize, size <= DocumentCodec.maximumDataBytes else { throw SVGParseError.limitExceeded }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var result = Data()
+        while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
+            guard result.count + chunk.count <= DocumentCodec.maximumDataBytes else { throw SVGParseError.limitExceeded }
+            result.append(chunk)
+        }
+        return result
+    }
     static func document(data: Data, name: String) throws -> DesignDocument {
         try importDocument(data: data, name: name).document
     }
@@ -15,6 +27,9 @@ import OpenSketchCore
         let parser = Parser(resources: resources)
         parser.diagnostics = parser.css.diagnostics
         let xml = XMLParser(data: data)
+        xml.shouldProcessNamespaces = true
+        xml.shouldReportNamespacePrefixes = true
+        xml.shouldResolveExternalEntities = false
         xml.delegate = parser
         guard xml.parse(), parser.failure == nil, !parser.nodes.isEmpty else { throw EditorError.invalid("SVG 文件无法解析或没有受支持的图形。") }
         let size = CGSize(width: parser.width ?? 1440, height: parser.height ?? 900)
@@ -90,9 +105,14 @@ import OpenSketchCore
         private var cssSiblings: [[SVGCSS.Context]] = [[]]
         private var cssElements: [(SVGResources.Element?, Int)] = []
         private var rootFontSize = 24.0
+        private var namespaces = SVGNamespaces()
+        func parser(_ parser: XMLParser, didStartMappingPrefix prefix: String, toURI namespaceURI: String) { namespaces.begin(prefix: prefix, uri: namespaceURI) }
+        func parser(_ parser: XMLParser, didEndMappingPrefix prefix: String) { namespaces.end(prefix: prefix) }
 
         func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName qName: String?, attributes: [String : String] = [:]) {
           do {
+            let name = SVGNamespaces.element(name, uri: namespaceURI)
+            let rawAttributes = namespaces.attributes(attributes)
             let previous = cssSiblings.last ?? []
             let element: SVGResources.Element?
             var isLast = true
@@ -102,7 +122,8 @@ import OpenSketchCore
                 cssElements[cssElements.count - 1].1 += 1
             } else { element = resources.root }
             cssElements.append((element, 0))
-            let attributes = css.applying(name: name, attributes: attributes, ancestors: cssAncestors, previous: previous, isLast: isLast)
+            var attributes = css.applying(name: name, attributes: rawAttributes, ancestors: cssAncestors, previous: previous, isLast: isLast)
+            if attributes["opacity"] == "inherit" { attributes["opacity"] = cssAncestors.last?.attributes["opacity"] ?? "1" }
             let context = SVGCSS.Context(name: name, attributes: attributes, previous: previous, isLast: isLast)
             cssSiblings[cssSiblings.count-1].append(context); cssSiblings.append([])
             cssAncestors.append(context)
@@ -111,6 +132,7 @@ import OpenSketchCore
             if definitions.contains(name) { skippedDepth = 1; return }
             if attributes["display"] == "none" { skippedDepth = 1; return }
             if pendingText != nil {
+                diagnose(name, attributes: attributes, parser: parser)
                 if name == "tspan" || name == "textPath" {
                     let parent = inheritedStyle(pendingText?.attributes ?? [:], parent: [:])
                     let values = inheritedStyle(attributes, parent: parent)
@@ -135,6 +157,7 @@ import OpenSketchCore
                 return
             }
             if name == "image" {
+                diagnose(name, attributes: attributes, parser: parser)
                 do {
                     let href = attributes["href"] ?? attributes["xlink:href"] ?? ""
                     guard let comma = href.firstIndex(of: ","), href[..<comma].hasSuffix(";base64"),
@@ -248,6 +271,8 @@ import OpenSketchCore
                 if name == "path" { warn(.invalidPath, element: name, sourceID: attributes["id"], feature: "d", line: parser.lineNumber) }
                 return
             }
+            let visibility = inheritedStyle(attributes, parent: styleContexts.last ?? [:])["visibility"] ?? "visible"
+            node.isVisible = visibility != "hidden" && visibility != "collapse"
             if let id = attributes["id"] { node.name = id }
             let values = inheritedStyle(attributes, parent: styleContexts.last ?? [:])
             for paint in ["fill", "stroke"] {
@@ -270,6 +295,15 @@ import OpenSketchCore
                 var textAttributes = attributes
                 textAttributes.merge(values) { _, inherited in inherited }
                 pendingText = try SVGTextBuilder(node: node, attributes: textAttributes, transform: transform)
+                let viewport = CGSize(width: viewBox?.width ?? width ?? 1440, height: viewBox?.height ?? height ?? 900)
+                pendingText?.resolvePaint = { [resources] node, attributes in
+                    for paint in ["fill", "stroke"] {
+                        guard let raw = attributes[paint], SVGResources.reference(raw) != nil,
+                              let gradient = try? resources.gradient(raw, node: node, viewport: viewport, opacity: SVGValues.opacity(attributes[paint + "-opacity"])) else { continue }
+                        if paint == "fill" { node.style.fill = nil; node.style.linearGradient = gradient }
+                        else { node.style.stroke = nil; node.style.strokeGradient = gradient }
+                    }
+                }
             } else { append(try SVGCoordinates.applying(transform, to: node)) }
           } catch { failure = error; parser.abortParsing() }
         }
@@ -365,7 +399,7 @@ import OpenSketchCore
                 sub.height = contentUnits == "objectBoundingBox" ? 1 : viewport.height
                 let dummy = XMLParser(data: Data())
                 var wrapper = a
-                for key in ["mask", "mask-type", "x", "y", "width", "height", "maskUnits", "maskContentUnits"] { wrapper[key] = nil }
+                for key in ["mask", "mask-type", "style", "x", "y", "width", "height", "maskUnits", "maskContentUnits"] { wrapper[key] = nil }
                 sub.parser(dummy, didStartElement: "g", namespaceURI: nil, qualifiedName: nil, attributes: wrapper)
                 for child in definition.children { try sub.replay(child, parser: dummy) }
                 sub.parser(dummy, didEndElement: "g", namespaceURI: nil, qualifiedName: nil)
@@ -397,6 +431,17 @@ import OpenSketchCore
 
         private func diagnose(_ name: String, attributes: [String: String], parser: XMLParser) {
             let values = merged(attributes)
+            let supported: Set<String> = ["id", "class", "style", "xmlns", "xmlns:xlink", "role", "aria-label", "aria-labelledby", "aria-describedby",
+                "x", "y", "x1", "y1", "x2", "y2", "dx", "dy", "width", "height", "viewBox", "preserveAspectRatio", "transform", "d", "points", "cx", "cy", "r", "rx", "ry",
+                "fill", "stroke", "stroke-width", "color", "opacity", "fill-opacity", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "fill-rule",
+                "font-family", "font-size", "text-anchor", "xml:space", "dominant-baseline", "alignment-baseline", "direction", "writing-mode", "rotate", "startOffset", "textLength", "lengthAdjust", "visibility",
+                "clip-path", "mask", "filter", "display", "vector-effect", "overflow", "href", "xlink:href"]
+            for key in values.keys.sorted() where !supported.contains(key) && !key.hasPrefix("data-") && !key.hasPrefix("--") && !key.hasPrefix("aria-") {
+                warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: key, line: parser.lineNumber)
+            }
+            for key in ["onload", "onclick", "onerror", "onloadend", "href", "xlink:href"] where values[key]?.lowercased().contains("javascript:") == true {
+                warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: key, line: parser.lineNumber)
+            }
             for feature in ["rx", "ry"] where values[feature] != nil {
                 // rx/ry are implemented for ellipses, but not rounded rectangles.
                 if ["ellipse", "rect"].contains(name) && ["rx", "ry"].contains(feature) { continue }
@@ -416,12 +461,24 @@ import OpenSketchCore
                     warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: feature, line: parser.lineNumber)
                 }
             }
+            let enumerations = [
+                "vector-effect": ["", "none", "non-scaling-stroke"],
+                "writing-mode": ["horizontal-tb", "vertical-rl", "vertical-lr"],
+                "direction": ["ltr", "rtl"], "text-anchor": ["start", "middle", "end"],
+                "dominant-baseline": ["auto", "alphabetic", "middle", "central", "text-before-edge", "text-after-edge", "hanging", "ideographic"],
+                "alignment-baseline": ["auto", "baseline", "alphabetic", "middle", "central", "text-before-edge", "text-after-edge", "hanging", "ideographic"]
+            ]
+            for (feature, allowed) in enumerations {
+                if let value = values[feature], value != "inherit", !allowed.contains(value) {
+                    warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: feature, line: parser.lineNumber)
+                }
+            }
         }
 
         private func inheritedStyle(_ attributes: [String: String], parent: [String: String]) -> [String: String] {
             var result = parent
             let values = merged(attributes)
-            for key in ["fill", "stroke", "stroke-width", "color", "fill-opacity", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "fill-rule", "font-family", "text-anchor", "xml:space", "dominant-baseline", "alignment-baseline", "direction", "writing-mode"] {
+            for key in ["fill", "stroke", "stroke-width", "color", "fill-opacity", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "fill-rule", "font-family", "text-anchor", "xml:space", "dominant-baseline", "alignment-baseline", "direction", "writing-mode", "visibility"] {
                 if let value = values[key], value != "inherit" { result[key] = value }
             }
             if let raw = values["font-size"], raw != "inherit" {

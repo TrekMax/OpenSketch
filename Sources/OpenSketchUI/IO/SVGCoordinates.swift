@@ -75,6 +75,15 @@ enum SVGCoordinates {
     /// containers so nested transforms are applied exactly once.
     static func applying(_ transform: CGAffineTransform, to original: DesignNode) throws -> DesignNode {
         if transform.isIdentity { return original }
+        let preservesEffects = original.filter != nil || original.mask != nil || original.kind == .frame && original.clipsContent
+        let skewOrRotation = abs(transform.b) > 1e-9 || abs(transform.c) > 1e-9
+        let textNeedsAffine = original.kind == .text && (abs(hypot(transform.a, transform.b) - hypot(transform.c, transform.d)) > 1e-8 || abs(transform.a * transform.c + transform.b * transform.d) > 1e-8 || transform.a * transform.d - transform.b * transform.c < 0)
+        if original.affineTransform != nil || (preservesEffects && skewOrRotation) || textNeedsAffine {
+            var wrapper = DesignNode(name: original.name + " Transform", kind: .group,
+                                     frame: CGRect(origin: .zero, size: original.frame.size), children: [original])
+            wrapper.affineTransform = [transform.a, transform.b, transform.c, transform.d, transform.tx, transform.ty]
+            return wrapper
+        }
         var node = original
         if node.kind == .group {
             node.children = try node.children.map { try applying(transform, to: $0) }
@@ -195,7 +204,7 @@ enum SVGCoordinates {
         filter.region = filter.region.applying(transform)
         for i in filter.primitives.indices {
             if let region=filter.primitives[i].region{filter.primitives[i].region=region.applying(transform)}
-            if filter.primitives[i].kind == .blur {
+            if filter.primitives[i].kind == .blur || filter.primitives[i].kind == .morphology {
                 filter.primitives[i].x *= abs(transform.a); filter.primitives[i].y *= abs(transform.d)
             } else if filter.primitives[i].kind == .offset {
                 filter.primitives[i].x *= transform.a; filter.primitives[i].y *= transform.d

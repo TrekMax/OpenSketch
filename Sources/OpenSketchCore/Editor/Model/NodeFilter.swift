@@ -49,6 +49,14 @@ public indirect enum NodeFilter: Codable, Equatable, Sendable {
             }
             if primitive.kind == .colorMatrix && primitive.values?.count != 20 { throw DocumentCodecError.invalidContent("filterMatrix") }
             if let inputs = primitive.inputs, inputs.count > 32 { throw DocumentCodecError.limitExceeded("filterInputs") }
+            if let transfers = primitive.transfers {
+                guard transfers.count == 4 else { throw DocumentCodecError.invalidContent("filterTransfer") }
+                for transfer in transfers { try transfer.validate() }
+            }
+            if primitive.kind == .componentTransfer && primitive.transfers?.count != 4 { throw DocumentCodecError.invalidContent("filterTransfer") }
+            if primitive.kind == .morphology {
+                guard ["dilate", "erode"].contains(primitive.mode ?? ""), primitive.x >= 0, primitive.y >= 0, primitive.x <= 256, primitive.y <= 256 else { throw DocumentCodecError.invalidContent("filterMorphology") }
+            }
             guard [primitive.x, primitive.y].allSatisfy({ $0.isFinite && abs($0) <= 16384 }),
                   primitive.kind != .blur || (primitive.x >= 0 && primitive.y >= 0 && primitive.x <= 256 && primitive.y <= 256),
                   [primitive.color.red, primitive.color.green, primitive.color.blue, primitive.color.alpha].allSatisfy({ $0.isFinite && (0...1).contains($0) }) else {
@@ -65,7 +73,8 @@ public indirect enum NodeFilter: Codable, Equatable, Sendable {
 }
 
 public struct FilterPrimitive: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case blur, offset, flood, compositeIn, composite, merge, colorMatrix, blend }
+    public enum Kind: String, Codable, Sendable { case blur, offset, flood, compositeIn, composite, merge, colorMatrix, blend, componentTransfer, morphology }
+    public var transfers: [FilterTransfer]?
     public var inputs: [String]?
     public var values: [Double]?
     public var mode: String?
@@ -81,5 +90,24 @@ public struct FilterPrimitive: Codable, Equatable, Sendable {
                 x: Double = 0, y: Double = 0, color: RGBAColor = .black) {
         self.kind = kind; self.input = input; self.input2 = input2; self.result = result
         self.x = x; self.y = y; self.color = color
+    }
+}
+
+public struct FilterTransfer: Codable, Equatable, Sendable {
+    public enum Kind: String, Codable, Sendable { case identity, table, discrete, linear, gamma }
+    public var kind: Kind
+    public var table: [Double]
+    public var slope: Double
+    public var intercept: Double
+    public var amplitude: Double
+    public var exponent: Double
+    public var offset: Double
+    public init(kind: Kind = .identity, table: [Double] = [], slope: Double = 1, intercept: Double = 0, amplitude: Double = 1, exponent: Double = 1, offset: Double = 0) {
+        self.kind = kind; self.table = table; self.slope = slope; self.intercept = intercept
+        self.amplitude = amplitude; self.exponent = exponent; self.offset = offset
+    }
+    public func validate() throws {
+        guard table.count <= 256, (table + [slope, intercept, amplitude, exponent, offset]).allSatisfy({ $0.isFinite && abs($0) <= 1e6 }),
+              (kind != .table && kind != .discrete) || !table.isEmpty else { throw DocumentCodecError.invalidContent("filterTransfer") }
     }
 }

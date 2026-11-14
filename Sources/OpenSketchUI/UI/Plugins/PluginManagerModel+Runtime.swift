@@ -12,7 +12,7 @@ extension PluginManagerModel {
             guard let self, let session = currentSession() else { return }
             for device in await previewBackend.discover() where device.isConnected {
                 let last = lastPreviewPages[device.id]
-                guard last?.documentID != session.document.id || last?.page != session.page else { continue }
+                guard last?.documentID != session.document.id || last?.page != session.publishedPage else { continue }
                 if deviceTasks[device.id] != nil { schedulePreviewSync(); return }
                 await syncDevice(device.id)
             }
@@ -76,7 +76,7 @@ extension PluginManagerModel {
             try requireEnabled(Self.previewPluginID)
             guard let session = currentSession() else { throw EditorError.invalid("没有可预览的文档。") }
             session.finishInput?()
-            let snapshot = DevicePreviewSnapshot(documentID: session.document.id, page: session.page)
+            let snapshot = DevicePreviewSnapshot(documentID: session.document.id, page: session.publishedPage)
             let prepared = try ExportSnapshot.make(page: snapshot.page, selection: [], scope: .page)
             deviceTasks[id] = UUID()
             let progress = await taskManager.start(pluginID: Self.previewPluginID)

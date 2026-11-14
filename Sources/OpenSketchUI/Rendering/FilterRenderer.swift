@@ -28,7 +28,7 @@ import OpenSketchCore
         bitmap.translateBy(x: 0, y: CGFloat(height)); bitmap.scaleBy(x: scale, y: -scale)
         bitmap.translateBy(x: -region.minX, y: -region.minY)
         var sourceNode = node
-        sourceNode.frame.origin = .zero; sourceNode.rotation = 0; sourceNode.filter = nil; sourceNode.clip = nil; sourceNode.style.opacity = 1
+        sourceNode.frame.origin = .zero; sourceNode.rotation = 0; sourceNode.affineTransform = nil; sourceNode.filter = nil; sourceNode.clip = nil; sourceNode.style.opacity = 1
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: true)
         CanvasRenderer.draw(sourceNode, in: bitmap)
@@ -46,6 +46,16 @@ import OpenSketchCore
             let input = primitive.input.flatMap { named[$0] } ?? previous
             let image: CIImage
             switch primitive.kind {
+            case .componentTransfer:
+                guard let functions = primitive.transfers, let output = componentTransfer(input, functions: functions, extent: extent) else { return false }
+                image = output
+            case .morphology:
+                let radiusX = floor(primitive.x * scale), radiusY = floor(primitive.y * scale)
+                if radiusX == 0 && radiusY == 0 { image = input }
+                else {
+                    image = input.applyingFilter(primitive.mode == "dilate" ? "CIMorphologyRectangleMaximum" : "CIMorphologyRectangleMinimum",
+                        parameters: ["inputWidth": radiusX * 2 + 1, "inputHeight": radiusY * 2 + 1])
+                }
             case .composite:
                 let background=primitive.input2.flatMap{named[$0]} ?? previous
                 if primitive.mode == "arithmetic" {
@@ -98,6 +108,35 @@ import OpenSketchCore
         destination.scaleBy(x: 1, y: -1)
         destination.draw(output, in: CGRect(origin: .zero, size: region.size))
         return true
+    }
+
+    private static func componentTransfer(_ input: CIImage, functions: [FilterTransfer], extent: CGRect) -> CIImage? {
+        guard functions.count == 4 else { return nil }
+        func number(_ value: Double) -> String { String(format: "%.12f", locale: Locale(identifier: "en_US_POSIX"), value) }
+        func expression(_ function: FilterTransfer, channel: String) -> String {
+            switch function.kind {
+            case .identity: return channel
+            case .linear: return "(\(number(function.slope))*\(channel)+\(number(function.intercept)))"
+            case .gamma: return "(\(number(function.amplitude))*pow(max(\(channel),0.0000001),\(number(function.exponent)))+\(number(function.offset)))"
+            case .table, .discrete:
+                let table = function.table
+                guard let last = table.last else { return channel }
+                var result = number(last)
+                if table.count > 1 {
+                    let steps = function.kind == .table ? table.count - 1 : table.count
+                    for i in (0..<(table.count - 1)).reversed() {
+                        let value = function.kind == .table
+                            ? "mix(\(number(table[i])),\(number(table[i + 1])),clamp(\(channel)*\(number(Double(steps)))-\(number(Double(i))),0.0,1.0))"
+                            : number(table[i])
+                        result = "(\(channel)<\(number(Double(i + 1) / Double(steps)))?\(value):\(result))"
+                    }
+                }
+                return result
+            }
+        }
+        let channels = zip(functions, ["v.r", "v.g", "v.b", "v.a"]).map { expression($0.0, channel: $0.1) }
+        let source = "kernel vec4 transfer(__sample s) { vec4 v=unpremultiply(s); vec4 o=clamp(vec4(\(channels.joined(separator: ","))),0.0,1.0); return premultiply(o); }"
+        return CIColorKernel(source: source)?.apply(extent: extent, arguments: [input])
     }
 
     private static func anisotropic(_ image: CGImage, sigmaX: Double, sigmaY: Double) -> CGImage? {

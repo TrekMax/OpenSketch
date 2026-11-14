@@ -27,6 +27,10 @@ extension EditorSession {
     func prepareExport(format: ExportFormat? = nil) throws -> PreparedExport {
         var options = exportOptions
         if let format { options.format = format }
+        let published = publishedDocument
+        let page = published.pages.first { $0.id == pageID } ?? published.pages[0]
+        let validIDs = Set(SceneGeometry.traversal(in: page).map(\.id))
+        let selection = selection.intersection(validIDs)
         options.scope = options.resolvedScope(selection: selection)
         if options.format != .png && options.format != .jpg { options.scale = 1 }
         let snapshot = try ExportSnapshot.make(page: page, selection: selection, scope: options.scope)

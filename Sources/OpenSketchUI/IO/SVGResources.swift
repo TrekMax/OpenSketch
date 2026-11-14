@@ -5,7 +5,7 @@ import OpenSketchCore
 final class SVGResources: NSObject, XMLParserDelegate {
     final class Element {
         let name: String
-        let attributes: [String: String]
+        var attributes: [String: String]
         let line: Int
         var content: [Content] = []
         init(_ name: String, _ attributes: [String: String], line: Int) {
@@ -19,19 +19,37 @@ final class SVGResources: NSObject, XMLParserDelegate {
     private var stack: [Element] = []
     private var count = 0
     private var invalid = false
+    private var namespaces = SVGNamespaces()
 
     static func read(_ data: Data) throws -> SVGResources {
         guard data.count <= DocumentCodec.maximumDataBytes else { throw SVGParseError.limitExceeded }
         let result = SVGResources(), parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
+        parser.shouldProcessNamespaces = true
+        parser.shouldReportNamespacePrefixes = true
         parser.delegate = result
         guard parser.parse(), !result.invalid, result.root?.name == "svg" else { throw SVGParseError.invalidDocument }
+        let css = SVGCSS(root: result.root)
+        func apply(_ element: Element, ancestors: [SVGCSS.Context], previous: [SVGCSS.Context], isLast: Bool) {
+            let computed = css.applying(name: element.name, attributes: element.attributes, ancestors: ancestors, previous: previous, isLast: isLast)
+            // Resource rendering consumes computed styles, while visible nodes
+            // keep their original declarations for the main parser's cascade.
+            if ["stop", "linearGradient", "radialGradient"].contains(element.name) { element.attributes = computed }
+            let context = SVGCSS.Context(name: element.name, attributes: computed, previous: previous, isLast: isLast)
+            var siblings: [SVGCSS.Context] = []
+            for (index, child) in element.children.enumerated() {
+                apply(child, ancestors: ancestors + [context], previous: siblings, isLast: index == element.children.count - 1)
+                siblings.append(SVGCSS.Context(name: child.name, attributes: child.attributes, previous: [], isLast: index == element.children.count - 1))
+            }
+        }
+        if let root = result.root { apply(root, ancestors: [], previous: [], isLast: true) }
         return result
     }
     func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName qName: String?, attributes: [String: String]) {
         count += 1
         guard count <= DocumentCodec.maximumNodeCount, stack.count < DocumentCodec.maximumDepth else { invalid = true; parser.abortParsing(); return }
-        let element = Element(name, attributes, line: parser.lineNumber)
+        let attributes = namespaces.attributes(attributes)
+        let element = Element(SVGNamespaces.element(name, uri: namespaceURI), attributes, line: parser.lineNumber)
         if let parent = stack.last { parent.content.append(.element(element)) } else { root = element }
         if let id = attributes["id"], ids[id] == nil { ids[id] = element }
         stack.append(element)
@@ -39,6 +57,11 @@ final class SVGResources: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName qName: String?) { _ = stack.popLast() }
     func parser(_ parser: XMLParser, foundCharacters string: String) { stack.last?.content.append(.text(string)) }
     func parser(_ parser: XMLParser, foundCDATA data: Data) { stack.last?.content.append(.text(String(decoding: data, as: UTF8.self))) }
+    func parser(_ parser: XMLParser, foundInternalEntityDeclarationWithName name: String, value: String?) { invalid = true; parser.abortParsing() }
+    func parser(_ parser: XMLParser, foundExternalEntityDeclarationWithName name: String, publicID: String?, systemID: String?) { invalid = true; parser.abortParsing() }
+    func parser(_ parser: XMLParser, foundSkippedEntity name: String) { invalid = true; parser.abortParsing() }
+    func parser(_ parser: XMLParser, didStartMappingPrefix prefix: String, toURI namespaceURI: String) { namespaces.begin(prefix: prefix, uri: namespaceURI) }
+    func parser(_ parser: XMLParser, didEndMappingPrefix prefix: String) { namespaces.end(prefix: prefix) }
 
     static func reference(_ paint: String) -> String? {
         let value = paint.trimmingCharacters(in: .whitespacesAndNewlines)

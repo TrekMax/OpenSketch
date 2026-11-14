@@ -187,6 +187,9 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var frame: CGRect
     /// Clockwise degrees in the canvas's downward-positive coordinate system.
     public var rotation: Double
+    /// Additional affine mapping retained for effect coordinate systems that
+    /// cannot be baked into axis-aligned parameters without changing pixels.
+    public var affineTransform: [Double]?
     public var isVisible: Bool
     public var isLocked: Bool
     public var clipsContent: Bool
@@ -228,7 +231,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, frame, rotation, isVisible, isLocked, clipsContent, style, text, fontName
         case fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID
-        case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice, filter, clip, mask, image, textBaseline
+        case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform
     }
 
     public init(from decoder: Decoder) throws {
@@ -236,6 +239,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         id = try c.decode(UUID.self, forKey: .id); name = try c.decode(String.self, forKey: .name)
         kind = try c.decode(NodeKind.self, forKey: .kind); frame = try c.decode(CGRect.self, forKey: .frame)
         rotation = try c.decodeIfPresent(Double.self, forKey: .rotation) ?? 0
+        affineTransform = try c.decodeIfPresent([Double].self, forKey: .affineTransform)
         isVisible = try c.decodeIfPresent(Bool.self, forKey: .isVisible) ?? true
         isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
         clipsContent = try c.decodeIfPresent(Bool.self, forKey: .clipsContent) ?? false
@@ -265,6 +269,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id); try c.encode(name, forKey: .name); try c.encode(kind, forKey: .kind)
         try c.encode(frame, forKey: .frame); try c.encode(rotation, forKey: .rotation)
+        try c.encodeIfPresent(affineTransform, forKey: .affineTransform)
         try c.encode(isVisible, forKey: .isVisible); try c.encode(isLocked, forKey: .isLocked)
         try c.encode(clipsContent, forKey: .clipsContent); try c.encode(style, forKey: .style)
         try c.encode(text, forKey: .text); try c.encode(fontName, forKey: .fontName)

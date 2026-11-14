@@ -4,7 +4,7 @@ extension AppController {
     @objc func exportDelivery(_ sender: Any?) {
         finishDocumentInput()
         let session = session
-        let snapshot = session.document, pageID = session.pageID, selection = session.selection
+        let snapshot = session.publishedDocument, pageID = session.pageID, selection = session.publishedSelection
         let panel = NSSavePanel(); panel.nameFieldStringValue = "Delivery.opskassets"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         showPluginManager(nil)
@@ -20,7 +20,7 @@ extension AppController {
 
     @objc func exportPrototype(_ sender: Any?) {
         finishDocumentInput()
-        let snapshot = session.document, pageID = session.pageID
+        let snapshot = session.publishedDocument, pageID = session.pageID
         let panel = NSSavePanel(); panel.allowedContentTypes = [.html]; panel.nameFieldStringValue = "Prototype.html"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {

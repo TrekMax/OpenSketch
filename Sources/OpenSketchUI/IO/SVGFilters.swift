@@ -47,9 +47,30 @@ extension SVGResources {
                 let pair = declaration.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
                 if pair.count == 2 { values[pair[0]] = pair[1] }
             }
-            guard (child.children.isEmpty || child.name == "feMerge"), values["color-interpolation-filters"] == nil else { return nil }
+            guard (child.children.isEmpty || ["feMerge", "feComponentTransfer"].contains(child.name)), values["color-interpolation-filters"] == nil else { return nil }
             var primitive = FilterPrimitive(kind: .offset, input: values["in"], input2: values["in2"], result: values["result"])
             switch child.name {
+            case "feComponentTransfer":
+                primitive.kind = .componentTransfer
+                var functions = Array(repeating: FilterTransfer(), count: 4)
+                for function in child.children {
+                    guard let index = ["feFuncR", "feFuncG", "feFuncB", "feFuncA"].firstIndex(of: function.name), function.children.isEmpty,
+                          let kind = FilterTransfer.Kind(rawValue: function.attributes["type"] ?? "identity") else { return nil }
+                    func scalar(_ key: String, _ fallback: Double) throws -> Double {
+                        guard let raw = function.attributes[key] else { return fallback }
+                        let numbers = try SVGCoordinates.numbers(raw)
+                        guard numbers.count == 1 else { throw SVGParseError.invalidNumber }; return numbers[0]
+                    }
+                    functions[index] = try FilterTransfer(kind: kind, table: SVGCoordinates.numbers(function.attributes["tableValues"] ?? ""),
+                        slope: scalar("slope", 1), intercept: scalar("intercept", 0), amplitude: scalar("amplitude", 1), exponent: scalar("exponent", 1), offset: scalar("offset", 0))
+                }
+                primitive.transfers = functions
+            case "feMorphology":
+                let radius = try SVGCoordinates.numbers(values["radius"] ?? "0")
+                guard (1...2).contains(radius.count) else { return nil }
+                primitive.kind = .morphology; primitive.mode = values["operator"] ?? "erode"
+                primitive.x = radius[0] * (primitiveBox ? box.width : 1)
+                primitive.y = radius.last! * (primitiveBox ? box.height : 1)
             case "feMerge":
                 guard child.children.allSatisfy({ $0.name == "feMergeNode" }) else { return nil }
                 primitive.kind = .merge; primitive.inputs = child.children.map { $0.attributes["in"] ?? primitives.last?.result ?? "SourceGraphic" }

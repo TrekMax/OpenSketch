@@ -24,7 +24,7 @@ import OpenSketchCore
             return bitmap.makeImage()
         }
         var source = node
-        source.frame.origin = .zero; source.rotation = 0; source.style.opacity = 1; source.mask = nil; source.clip = nil
+        source.frame.origin = .zero; source.rotation = 0; source.affineTransform = nil; source.style.opacity = 1; source.mask = nil; source.clip = nil
         guard let sourceCG = render([source]), let maskCG = render(mask.nodes) else { return false }
         let extent = CGRect(x: 0, y: 0, width: width, height: height)
         let maskImage = CIImage(cgImage: maskCG)

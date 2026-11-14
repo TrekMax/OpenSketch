@@ -213,10 +213,10 @@ import OpenSketchCore
         var text: String
         switch name {
         case "query_document":
-            let data = try DocumentCodec.encode(session.document)
+            let data = try DocumentCodec.encode(session.publishedDocument)
             let document = try JSONSerialization.jsonObject(with: data)
             text = String(decoding: try JSONSerialization.data(withJSONObject: ["document": document,
-                "pageID": session.pageID.uuidString, "selection": session.selection.map(\.uuidString)], options: [.sortedKeys]), as: UTF8.self)
+                "pageID": session.pageID.uuidString, "selection": session.publishedSelection.map(\.uuidString)], options: [.sortedKeys]), as: UTF8.self)
         case "propose_operations":
             guard let raw = args["plan"] else { throw EditorError.invalid("操作计划无效或已处理。") }
             let plan = try JSONDecoder().decode(PluginOperationPlan.self, from: JSONSerialization.data(withJSONObject: raw))
