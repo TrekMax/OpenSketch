@@ -62,10 +62,13 @@ import OpenSketchCore
     @Test func svgImportReadsScaleAndInlineStyle() throws {
         let svg = "<svg width=\"100\" height=\"80\"><rect x=\"4\" y=\"5\" width=\"20\" height=\"10\" transform=\"scale(2 3)\" style=\"fill:#ff0000;stroke:#0000ff;stroke-width:4\"/></svg>"
         let node = try #require(SVGImporter.document(data: Data(svg.utf8), name: "styled").pages[0].nodes.first)
-        #expect(node.frame == CGRect(x: 8, y: 15, width: 40, height: 30))
-        #expect(node.style.fill == RGBAColor(red: 1, green: 0, blue: 0))
-        #expect(node.style.stroke == RGBAColor(red: 0, green: 0, blue: 1))
-        #expect(node.style.strokeWidth == 4)
+        // Nonuniform SVG scaling transforms the stroke outline as well as the
+        // fill. A single unchanged strokeWidth cannot represent this result.
+        #expect(node.kind == .group && node.children.count == 2)
+        #expect(node.children[0].frame == CGRect(x: 8, y: 15, width: 40, height: 30))
+        #expect(node.children[0].style.fill == RGBAColor(red: 1, green: 0, blue: 0))
+        #expect(node.children[1].style.fill == RGBAColor(red: 0, green: 0, blue: 1))
+        #expect(node.children[1].frame == CGRect(x: 4, y: 9, width: 48, height: 42))
     }
 
     @Test func svgImportPreservesGroupsAndInheritedStyles() throws {

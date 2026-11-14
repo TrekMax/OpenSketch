@@ -1,4 +1,23 @@
 // Application-owned interface text. User document strings are never keys.
+"编辑蒙版内容" = "Edit Mask Content";
+"蒙版内容" = "Mask Content";
+"应用蒙版" = "Apply Mask";
+"编辑裁剪路径" = "Edit Clip Path";
+"裁剪路径" = "Clip Path";
+"应用裁剪" = "Apply Clip";
+"仅使用 Alpha" = "Alpha Only";
+"SVG 效果" = "SVG Effects";
+"裁剪" = "Clip";
+"解除" = "Release";
+"移除滤镜" = "Remove Filter";
+"添加模糊" = "Add Blur";
+"描边类型" = "Stroke Type";
+"径向渐变" = "Radial Gradient";
+"延展" = "Spread";
+"SVG 文字排版可能与原生文本框不同。" = "SVG text layout may differ from the native text box.";
+"SVG 保留当前外观，不保留组件与自动布局关联。" = "SVG preserves the current appearance, not component or automatic layout links.";
+"导出提示 (%d)" = "Export Notices (%d)";
+"导出报告" = "Export Report";
 "SVG 已导入，%@ 项兼容性提示" = "SVG imported with %@ compatibility notices";
 "SVG 提示 (%d)" = "SVG Notices (%d)";
 "SVG 导入报告" = "SVG Import Report";

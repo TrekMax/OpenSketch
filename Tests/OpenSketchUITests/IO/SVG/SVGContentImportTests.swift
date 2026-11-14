@@ -54,12 +54,12 @@ import OpenSketchCore
         #expect(result.diagnostics.allSatisfy { $0.line > 0 })
     }
 
-    @Test func tspanTextIsFlattenedWithAnExplicitWarning() throws {
+    @Test func tspanTextIsPreservedAsEditableRuns() throws {
         let result = try load(#"<svg><g><text id="label">Hello <tspan dx="10">世界</tspan>!</text><text>Other</text></g></svg>"#)
-        let texts = result.document.pages[0].nodes[0].children
-        #expect(texts[0].text == "Hello 世界!")
-        #expect(texts[1].text == "Other")
-        #expect(result.diagnostics.contains { $0.code == .flattenedText && $0.sourceID == "label" })
+        let texts = SceneGeometry.traversal(in: result.document.pages[0]).filter { $0.kind == .text }
+        #expect(texts.map(\.text).joined() == "Hello 世界!Other")
+        #expect(texts.last?.text == "Other")
+        #expect(result.diagnostics.isEmpty)
     }
 
     @Test func invalidPathIsReportedWithoutDroppingOtherValidShapes() throws {

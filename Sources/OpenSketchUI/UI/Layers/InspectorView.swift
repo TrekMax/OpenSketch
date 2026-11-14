@@ -22,6 +22,18 @@ struct InspectorView: View {
             VStack(alignment: .leading, spacing: 14) {
                 properties
                     .disabled(session.selected.map { !session.editable($0.id) } ?? false)
+                if session.clipEditingPath != nil {
+                    HStack {
+                        Button(L10n.text("应用裁剪")){session.finishClipEditing(apply:true)}
+                        Button(L10n.text("取消")){session.finishClipEditing(apply:false)}
+                    }.controlSize(.small)
+                }
+                if session.maskEditingGroup != nil {
+                    HStack {
+                        Button(L10n.text("应用蒙版")){session.finishMaskEditing(apply:true)}
+                        Button(L10n.text("取消")){session.finishMaskEditing(apply:false)}
+                    }.controlSize(.small)
+                }
                 EditorDivider()
                 DesignSystemInspector(session: session)
                 EditorDivider()
@@ -100,6 +112,7 @@ struct InspectorView: View {
                 if !session.editable(node.id) {
                     Text(L10n.text("图层或祖先已锁定 / 隐藏")).foregroundStyle(.secondary)
                 }
+                SVGEffectsInspector(session: session, node: node)
             } else {
                 Text(session.selection.isEmpty ? L10n.text("选择图层以编辑属性") : L10n.format("已选择 %d 个图层", session.selection.count))
                     .foregroundStyle(.secondary).padding(.top, 8)
@@ -162,10 +175,10 @@ struct InspectorView: View {
             HStack {
                 Text(title).fontWeight(.medium).foregroundStyle(.secondary)
                 Spacer()
-                Toggle(title, isOn: Binding(get: { color != nil }, set: { enabled in
+                Toggle(title, isOn: Binding(get: { color != nil || (stroke ? node.style.strokeGradient != nil : node.style.linearGradient != nil) }, set: { enabled in
                     session.update(node.id) {
-                        if stroke { $0.style.stroke = enabled ? .black : nil }
-                        else { $0.style.fill = enabled ? .white : nil }
+                        if stroke { $0.style.stroke = enabled ? .black : nil; if !enabled {$0.style.strokeGradient=nil} }
+                        else { $0.style.fill = enabled ? .white : nil; if !enabled {$0.style.linearGradient=nil} }
                     }
                 }))
                 .labelsHidden().toggleStyle(.switch)
@@ -181,52 +194,6 @@ struct InspectorView: View {
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(Color(nsColor: EditorPalette.inspectorControl), in: RoundedRectangle(cornerRadius: 6))
                 .accessibilityIdentifier("inspector.\(identifier)")
-            }
-            if !stroke {
-                Picker(L10n.text("填充类型"), selection: Binding(
-                    get: { node.style.linearGradient == nil ? 0 : 1 },
-                    set: { value in
-                        session.update(node.id) { styleNode in
-                            if value == 0 { styleNode.style.linearGradient = nil }
-                            else if styleNode.style.linearGradient == nil {
-                                let base = styleNode.style.fill ?? .black
-                                styleNode.style.linearGradient = LinearGradient(stops: [
-                                    GradientStop(position: 0, color: base),
-                                    GradientStop(position: 1, color: .white)
-                                ])
-                            }
-                        }
-                    }
-                )) {
-                    Text(L10n.text("纯色")).tag(0)
-                    Text(L10n.text("线性渐变")).tag(1)
-                }
-                .accessibilityIdentifier("inspector.fillType")
-                if let gradient = node.style.linearGradient {
-                    ForEach(Array(gradient.stops.indices), id: \.self) { index in
-                        HStack(spacing: 6) {
-                            ColorPicker("", selection: Binding(get: {
-                                Color(nsColor: gradient.stops[index].color.nsColor)
-                            }, set: { color in
-                                session.update(node.id) { $0.style.linearGradient?.stops[index].color = RGBAColor(NSColor(color)) }
-                            })).labelsHidden()
-                            TextField("0", value: Binding(get: {
-                                gradient.stops[index].position
-                            }, set: { value in
-                                session.update(node.id) { $0.style.linearGradient?.stops[index].position = min(1, max(0, value)) }
-                            }), format: .number)
-                            .frame(width: 48).textFieldStyle(.roundedBorder)
-                            if gradient.stops.count > 2 {
-                                Button { session.update(node.id) { $0.style.linearGradient?.stops.remove(at: index) } } label: {
-                                    Image(systemName: "minus.circle")
-                                }.buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    Button(L10n.text("添加渐变停止点")) {
-                        session.update(node.id) { $0.style.linearGradient?.stops.append(GradientStop(position: 0.5, color: .white)) }
-                    }.buttonStyle(.link)
-                }
             }
             if stroke { number(.strokeWidth, node: node) }
             if stroke, color != nil {

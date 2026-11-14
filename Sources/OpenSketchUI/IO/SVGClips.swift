@@ -55,6 +55,9 @@ extension SVGResources {
             }
             var result: CGPath
             switch element.name {
+            case "g":
+                result = CGMutablePath()
+                for child in element.children { result = result.union(try shape(child, reference: reference, inheritedRule: rule)) }
             case "rect":
                 let w = try length("width"), h = try length("height")
                 let rx = try length("rx", length("ry")), ry = try length("ry", rx)

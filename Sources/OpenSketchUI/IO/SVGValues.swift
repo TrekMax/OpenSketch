@@ -44,10 +44,7 @@ enum SVGValues {
         let text = source.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if text == "transparent" { return RGBAColor(red: 0, green: 0, blue: 0, alpha: 0) }
         if text.hasPrefix("hsl(") || text.hasPrefix("hsla(") { return hsl(text) }
-        let names = ["black": "000000", "white": "ffffff", "red": "ff0000", "green": "008000", "blue": "0000ff",
-                     "lime": "00ff00", "yellow": "ffff00", "gray": "808080", "grey": "808080", "silver": "c0c0c0",
-                     "maroon": "800000", "purple": "800080", "fuchsia": "ff00ff", "olive": "808000", "navy": "000080",
-                     "teal": "008080", "aqua": "00ffff", "orange": "ffa500", "rebeccapurple": "663399"]
+        let names = SVGNamedColors.values
         if text.hasPrefix("#") || names[text] != nil {
             var hex = names[text] ?? String(text.dropFirst())
             if hex.count == 3 || hex.count == 4 { hex = hex.map { "\($0)\($0)" }.joined() }

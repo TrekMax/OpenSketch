@@ -7,6 +7,12 @@ import OpenSketchCore
     private static let linear = CGColorSpace(name: CGColorSpace.linearSRGB)!
     private static let contexts = [false: CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb]),
                                    true: CIContext(options: [.workingColorSpace: linear, .outputColorSpace: srgb])]
+    private static let arithmetic = CIColorKernel(source: """
+    kernel vec4 arithmetic(__sample a, __sample b, vec4 k) {
+        vec4 result = clamp(k.x*a*b + k.y*a + k.z*b + vec4(k.w), 0.0, 1.0);
+        result.rgb = min(result.rgb, vec3(result.a)); return result;
+    }
+    """)
 
     static func draw(_ node: DesignNode, filter: NodeFilter, in destination: CGContext) -> Bool {
         guard (try? filter.validate()) != nil else { return false }
@@ -40,11 +46,38 @@ import OpenSketchCore
             let input = primitive.input.flatMap { named[$0] } ?? previous
             let image: CIImage
             switch primitive.kind {
+            case .composite:
+                let background=primitive.input2.flatMap{named[$0]} ?? previous
+                if primitive.mode == "arithmetic" {
+                    guard let v=primitive.values,v.count==4,let output=arithmetic?.apply(extent:extent,arguments:[input,background,CIVector(x:v[0],y:v[1],z:v[2],w:v[3])]) else{return false}
+                    image=output
+                } else {
+                    let name=["out":"CISourceOutCompositing","atop":"CISourceAtopCompositing","xor":"CIXorCompositing"][primitive.mode ?? ""] ?? "CISourceOverCompositing"
+                    image=input.applyingFilter(name,parameters:[kCIInputBackgroundImageKey:background])
+                }
+            case .merge:
+                var merged = CIImage(color: .clear).cropped(to: extent)
+                for name in primitive.inputs ?? [] { if let layer = named[name] { merged = layer.composited(over: merged) } }
+                image = merged
+            case .colorMatrix:
+                guard let v = primitive.values, v.count == 20 else { return false }
+                image = input.applyingFilter("CIColorMatrix", parameters: [
+                    "inputRVector": CIVector(x:v[0],y:v[1],z:v[2],w:v[3]), "inputGVector": CIVector(x:v[5],y:v[6],z:v[7],w:v[8]),
+                    "inputBVector": CIVector(x:v[10],y:v[11],z:v[12],w:v[13]), "inputAVector": CIVector(x:v[15],y:v[16],z:v[17],w:v[18]),
+                    "inputBiasVector": CIVector(x:v[4],y:v[9],z:v[14],w:v[19])])
+            case .blend:
+                let background = primitive.input2.flatMap { named[$0] } ?? previous
+                let filter = ["multiply":"CIMultiplyBlendMode","screen":"CIScreenBlendMode","darken":"CIDarkenBlendMode","lighten":"CILightenBlendMode"][primitive.mode ?? ""] ?? "CISourceOverCompositing"
+                image = input.applyingFilter(filter, parameters: [kCIInputBackgroundImageKey: background])
             case .blur:
                 if primitive.x == 0 && primitive.y == 0 { image = input }
                 else if primitive.x == primitive.y {
                     image = input.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: primitive.x * scale])
-                } else { return false }
+                } else {
+                    guard let inputCG=contexts[filter.linearRGB]?.createCGImage(input,from:extent,format:.RGBA8,colorSpace:srgb),
+                          let blurred=anisotropic(inputCG,sigmaX:primitive.x*scale,sigmaY:primitive.y*scale) else{return false}
+                    image=CIImage(cgImage:blurred)
+                }
             case .offset:
                 image = input.transformed(by: CGAffineTransform(translationX: primitive.x * scale, y: -primitive.y * scale))
             case .flood:
@@ -54,7 +87,8 @@ import OpenSketchCore
                 let background = primitive.input2.flatMap { named[$0] } ?? previous
                 image = input.applyingFilter("CISourceInCompositing", parameters: [kCIInputBackgroundImageKey: background])
             }
-            previous = image.cropped(to: extent)
+            let subregion=primitive.region.map{CGRect(x:($0.minX-region.minX)*scale,y:CGFloat(height)-($0.maxY-region.minY)*scale,width:$0.width*scale,height:$0.height*scale).intersection(extent)} ?? extent
+            previous = image.cropped(to: subregion)
             if let name = primitive.result { named[name] = previous }
         }
         guard let output = contexts[filter.linearRGB]?.createCGImage(previous, from: extent, format: .RGBA8, colorSpace: srgb) else { return false }
@@ -64,6 +98,42 @@ import OpenSketchCore
         destination.scaleBy(x: 1, y: -1)
         destination.draw(output, in: CGRect(origin: .zero, size: region.size))
         return true
+    }
+
+    private static func anisotropic(_ image: CGImage, sigmaX: Double, sigmaY: Double) -> CGImage? {
+        let width=image.width,height=image.height
+        guard let bitmap=CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,space:srgb,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return nil}
+        bitmap.draw(image,in:CGRect(x:0,y:0,width:width,height:height))
+        guard let data=bitmap.data else{return nil}
+        var pixels=Array(UnsafeBufferPointer(start:data.assumingMemoryBound(to:UInt8.self),count:width*height*4)).map(Float.init)
+        for (sigma,horizontal) in [(sigmaX,true),(sigmaY,false)] where sigma>0 {
+            // Three box convolutions approximate a Gaussian; sliding windows
+            // keep work linear in pixel count instead of blur radius.
+            let ideal=sqrt(4*sigma*sigma+1)
+            var lower=Int(floor(ideal));if lower.isMultiple(of:2){lower-=1};lower=max(1,lower)
+            let upper=lower+2
+            let m=Int(((12*sigma*sigma-3*Double(lower*lower)-12*Double(lower)-9)/(-4*Double(lower)-4)).rounded())
+            for pass in 0..<3 {
+                let radius=((pass<m ? lower:upper)-1)/2
+                if radius==0{continue}
+                var output=[Float](repeating:0,count:pixels.count)
+                let lines=horizontal ? height:width, count=horizontal ? width:height
+                for line in 0..<lines { for channel in 0..<4 {
+                    func index(_ p:Int)->Int{horizontal ? (line*width+p)*4+channel:(p*width+line)*4+channel}
+                    var sum:Float=0
+                    for p in 0...min(radius,count-1){sum+=pixels[index(p)]}
+                    for p in 0..<count {
+                        output[index(p)]=sum/Float(radius*2+1)
+                        if p-radius>=0{sum-=pixels[index(p-radius)]}
+                        if p+radius+1<count{sum+=pixels[index(p+radius+1)]}
+                    }
+                } }
+                pixels=output
+            }
+        }
+        let bytes=data.assumingMemoryBound(to:UInt8.self)
+        for i in pixels.indices{bytes[i]=UInt8(min(255,max(0,pixels[i].rounded())))}
+        return bitmap.makeImage()
     }
 
 }

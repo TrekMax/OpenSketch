@@ -40,7 +40,10 @@ extension AppController {
             }
             guard let url = destination(prepared) else { return }
             try pluginManagerModel.requireEnabled(pluginID)
-            try prepared.data().write(to: url, options: .atomic)
+            let result = try prepared.result()
+            guard let data = result.data else { throw EditorError.invalid("插件没有返回导出数据。") }
+            try data.write(to: url, options: .atomic)
+            session.exportDiagnostics = result.diagnostics
             pluginManagerModel.recordExport(pluginID: pluginID)
             session.setMessage(.format("已导出 %@", [.value(url.lastPathComponent)]))
         } catch {

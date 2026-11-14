@@ -40,7 +40,9 @@ import OpenSketchCore
     private static func shape(for node: DesignNode) -> String? {
         let rect = CGRect(origin: .zero, size: node.frame.size)
         if let image = node.image {
-            return "<image width=\"\(number(rect.width))\" height=\"\(number(rect.height))\" preserveAspectRatio=\"\(escape(image.preserveAspectRatio))\" href=\"data:\(image.mimeType);base64,\(image.data.base64EncodedString())\"/>"
+            let size=image.viewportSize ?? rect.size
+            let transform=image.transform.map{" transform=\"matrix(\($0.map{number($0)}.joined(separator:" ")))\""} ?? ""
+            return "<image width=\"\(number(size.width))\" height=\"\(number(size.height))\"\(transform) preserveAspectRatio=\"\(escape(image.preserveAspectRatio))\" href=\"data:\(image.mimeType);base64,\(image.data.base64EncodedString())\"/>"
         }
         switch node.kind {
         case .rectangle, .frame, .group:
@@ -50,13 +52,14 @@ import OpenSketchCore
         case .path:
             return "<path d=\"\(path(node.path))\"/>"
         case .text:
-            return "<text x=\"0\" y=\"\(number(node.fontSize))\" font-family=\"\(escape(node.fontName))\" font-size=\"\(number(node.fontSize))\">\(escape(node.text))</text>"
+            return "<text x=\"0\" y=\"\(number(node.textBaseline ?? node.fontSize))\" xml:space=\"preserve\" font-family=\"\(escape(node.fontName))\" font-size=\"\(number(node.fontSize))\">\(escape(node.text))</text>"
         }
     }
 
     private static func style(for node: DesignNode) -> String {
         var values = [String]()
         if node.style.evenOddFill == true { values.append("fill-rule:evenodd") }
+        if node.style.nonScalingStroke == true { values.append("vector-effect:non-scaling-stroke") }
         if node.style.linearGradient != nil { values.append("fill:url(#gradient-\(node.id.uuidString))") }
         else if let fill = node.style.fill { values.append("fill:\(color(fill))"); values.append("fill-opacity:\(number(fill.alpha))") }
         else { values.append("fill:none") }
@@ -112,7 +115,14 @@ import OpenSketchCore
                 let inputs = (primitive.input.map { " in=\"\(escape($0))\"" } ?? "")
                     + (primitive.input2.map { " in2=\"\(escape($0))\"" } ?? "")
                     + (primitive.result.map { " result=\"\(escape($0))\"" } ?? "")
+                    + (primitive.region.map { " x=\"\(number($0.minX))\" y=\"\(number($0.minY))\" width=\"\(number($0.width))\" height=\"\(number($0.height))\"" } ?? "")
                 switch primitive.kind {
+                case .composite:
+                    let coefficients=(primitive.values ?? []).enumerated().map{" k\($0.offset+1)=\"\(number($0.element))\""}.joined()
+                    return "<feComposite operator=\"\(escape(primitive.mode ?? "over"))\"\(coefficients)\(inputs)/>"
+                case .merge: return "<feMerge\(inputs)>\((primitive.inputs ?? []).map { "<feMergeNode in=\"\(escape($0))\"/>" }.joined())</feMerge>"
+                case .colorMatrix: return "<feColorMatrix type=\"matrix\" values=\"\((primitive.values ?? []).map { number($0) }.joined(separator: " "))\"\(inputs)/>"
+                case .blend: return "<feBlend mode=\"\(escape(primitive.mode ?? "normal"))\"\(inputs)/>"
                 case .blur: return "<feGaussianBlur stdDeviation=\"\(number(primitive.x)) \(number(primitive.y))\"\(inputs)/>"
                 case .offset: return "<feOffset dx=\"\(number(primitive.x))\" dy=\"\(number(primitive.y))\"\(inputs)/>"
                 case .flood: return "<feFlood flood-color=\"\(color(primitive.color))\" flood-opacity=\"\(number(primitive.color.alpha))\"\(inputs)/>"

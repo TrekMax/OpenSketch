@@ -180,12 +180,19 @@ public enum DocumentCodec {
                     try number(image.pixelSize.width, in: 1...16384, field: "imageSize")
                     try number(image.pixelSize.height, in: 1...16384, field: "imageSize")
                     try string(image.preserveAspectRatio)
+                    if let transform=image.transform {
+                        guard transform.count==6,transform.allSatisfy({$0.isFinite && abs($0)<=1e9}) else{throw DocumentCodecError.invalidContent("imageTransform")}
+                    }
+                    if let size=image.viewportSize {
+                        try number(size.width,in:0.1...1e7,field:"imageViewport");try number(size.height,in:0.1...1e7,field:"imageViewport")
+                    }
                 }
                 try point(node.frame.origin)
                 try number(node.frame.size.width, in: 0...1e7, field: "nodeSize")
                 try number(node.frame.size.height, in: 0...1e7, field: "nodeSize")
                 try number(node.rotation, in: -1e9...1e9, field: "rotation")
                 try number(node.fontSize, in: 0.1...1e5, field: "fontSize")
+                if let baseline = node.textBaseline { try number(baseline, in: -1e7...1e7, field: "textBaseline") }
                 try color(node.style.fill); try color(node.style.stroke)
                 try gradient(node.style.linearGradient)
                 try gradient(node.style.strokeGradient)

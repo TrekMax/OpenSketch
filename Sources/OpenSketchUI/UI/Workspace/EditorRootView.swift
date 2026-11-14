@@ -47,6 +47,7 @@ private struct DocumentEditorView: View {
                 if !session.svgImportDiagnostics.isEmpty {
                     SVGImportReportButton(diagnostics: session.svgImportDiagnostics)
                 }
+                if !session.exportDiagnostics.isEmpty { ExportReportButton(diagnostics: session.exportDiagnostics) }
                 Toggle(L10n.text("吸附"), isOn: Binding(get: { session.snapping }, set: { session.finishInput?(); session.snapping = $0 })).accessibilityIdentifier("view.snapping")
                 Toggle(L10n.text("网格"), isOn: $session.grid).accessibilityIdentifier("view.grid")
             }.padding(8)

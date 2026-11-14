@@ -86,7 +86,58 @@ enum SVGCoordinates {
         var world = SceneGeometry.localTransform(for: node).concatenating(transform)
         let sx = hypot(world.a, world.b), sy = hypot(world.c, world.d)
         let orthogonal = abs(world.a * world.c + world.b * world.d) <= 1e-9 * max(1, sx * sy)
+        if var image=node.image {
+            let size=image.viewportSize ?? original.frame.size
+            let values=image.transform ?? [1,0,0,1,0,0]
+            let full=CGAffineTransform(a:values[0],b:values[1],c:values[2],d:values[3],tx:values[4],ty:values[5]).concatenating(world)
+            let bounds=CGRect(origin:.zero,size:size).applying(full)
+            let local=full.concatenating(CGAffineTransform(translationX:-bounds.minX,y:-bounds.minY))
+            image.viewportSize=size;image.transform=[local.a,local.b,local.c,local.d,local.tx,local.ty]
+            node.image=image;node.frame=bounds;node.rotation=0
+            let mapping=world.concatenating(SceneGeometry.localTransform(for:node).inverted())
+            transformClip(&node,transform:mapping);try transformMask(&node,transform:mapping);try transformFilter(&node,transform:mapping)
+            return node
+        }
+        if (node.style.stroke != nil || node.style.strokeGradient != nil), node.style.strokeWidth > 0, node.style.nonScalingStroke != true {
+            if orthogonal && abs(sx - sy) < 1e-8 {
+                node.style.strokeWidth *= sx
+                node.style.dashArray = node.style.dashArray?.map { $0 * sx }
+                node.style.dashOffset = node.style.dashOffset.map { $0 * sx }
+            } else {
+                guard node.kind != .text, node.image == nil else { throw SVGParseError.invalidTransform }
+                let rect = CGRect(origin: .zero, size: node.frame.size)
+                let path: CGPath = switch node.kind {
+                case .path: SceneGeometry.cgPath(for: node.path)
+                case .ellipse: CGPath(ellipseIn: rect, transform: nil)
+                default: CGPath(roundedRect: rect, cornerWidth: node.style.cornerRadius, cornerHeight: node.style.cornerRadius, transform: nil)
+                }
+                let outline = SceneGeometry.strokeOutline(path, style: node.style)
+                guard let mapped = outline.copy(using: &world) else { throw SVGParseError.invalidTransform }
+                let geometry = try PathEditing.normalized(NodeClip.vectorPath(mapped))
+                var stroke = DesignNode(name: node.name + " Stroke", kind: .path, frame: geometry.frame,
+                                        style: NodeStyle(fill: node.style.stroke), path: geometry.path)
+                var originalStroke = original
+                originalStroke.style.linearGradient = original.style.strokeGradient; originalStroke.style.strokeGradient = nil
+                try transformGradients(&stroke, from: originalStroke, world: world)
+                var fill = original
+                fill.style.stroke = nil; fill.style.strokeGradient = nil; fill.style.opacity = 1
+                fill.clip = nil; fill.mask = nil; fill.filter = nil
+                var children: [DesignNode] = []
+                if fill.style.fill != nil || fill.style.linearGradient != nil { children.append(try applying(transform, to: fill)) }
+                children.append(stroke)
+                var group = DesignNode(id: original.id, name: original.name, kind: .group, style: NodeStyle(opacity: original.style.opacity), children: children)
+                if !children.isEmpty, children[0].id == group.id { group.children[0].id = UUID() }
+                group.clip = original.clip; group.mask = original.mask; group.filter = original.filter
+                transformClip(&group, transform: world); try transformMask(&group, transform: world); try transformFilter(&group, transform: world)
+                return group
+            }
+        }
         if node.kind != .path, orthogonal, world.a * world.d - world.b * world.c > 0 {
+            if node.kind == .text {
+                guard abs(sx - sy) < 1e-8 else { throw SVGParseError.invalidTransform }
+                node.fontSize *= sx
+                if let baseline = node.textBaseline { node.textBaseline = baseline * sy }
+            }
             let center = CGPoint(x: node.frame.width / 2, y: node.frame.height / 2).applying(world)
             node.frame.size = CGSize(width: node.frame.width * sx, height: node.frame.height * sy)
             node.frame.origin = CGPoint(x: center.x - node.frame.width / 2, y: center.y - node.frame.height / 2)
@@ -143,6 +194,7 @@ enum SVGCoordinates {
         guard abs(transform.b) < 1e-9, abs(transform.c) < 1e-9 else { throw SVGParseError.invalidTransform }
         filter.region = filter.region.applying(transform)
         for i in filter.primitives.indices {
+            if let region=filter.primitives[i].region{filter.primitives[i].region=region.applying(transform)}
             if filter.primitives[i].kind == .blur {
                 filter.primitives[i].x *= abs(transform.a); filter.primitives[i].y *= abs(transform.d)
             } else if filter.primitives[i].kind == .offset {

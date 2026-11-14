@@ -40,9 +40,12 @@ import OpenSketchCore
         #expect(color.blueComponent > 0.9)
     }
 
-    @Test func nonUniformFilteredTransformIsExplicitlyRejected() {
+    @Test func nonUniformFilteredTransformProducesAnisotropicBlur() throws {
         let source = ##"<svg><defs><filter id="f"><feGaussianBlur stdDeviation="2"/></filter></defs><rect width="20" height="20" filter="url(#f)" transform="scale(2 1)"/></svg>"##
-        #expect(throws: (any Error).self) { try SVGImporter.importDocument(data: Data(source.utf8), name: "Unsupported") }
+        let result = try SVGImporter.importDocument(data: Data(source.utf8), name: "Anisotropic")
+        #expect(result.diagnostics.isEmpty)
+        #expect(result.document.pages[0].nodes.first?.filter?.primitives.first?.x == 4)
+        #expect(result.document.pages[0].nodes.first?.filter?.primitives.first?.y == 2)
     }
 
     @Test func sourceAlphaOffsetFloodAndInCompositeReplaceSourceWithColoredShadow() throws {
@@ -85,7 +88,7 @@ import OpenSketchCore
 
     @Test func unsupportedOrInvalidFilterIsReportedAsWholeEffect() throws {
         for primitives in [#"<feGaussianBlur stdDeviation="-2"/>"#, #"<feOffset in="missing" dy="2"/>"#,
-                           #"<feGaussianBlur stdDeviation="2"/><feTurbulence/>"#, #"<feComposite operator="arithmetic"/>"#] {
+                           #"<feGaussianBlur stdDeviation="2"/><feTurbulence/>"#, #"<feComposite operator="unknown"/>"#] {
             let result = try load(primitives)
             #expect(result.diagnostics.contains { $0.feature == "filter" })
             let image = try bitmap(result.document.pages[0])

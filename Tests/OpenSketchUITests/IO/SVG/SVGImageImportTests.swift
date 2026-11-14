@@ -4,6 +4,20 @@ import OpenSketchCore
 @testable import OpenSketchUI
 
 @MainActor struct SVGImageImportTests {
+    @Test func embeddedImageReflectionAndSkewKeepPixelsAndRoundTrip() throws {
+        let data=try source()
+        for transform in ["translate(80 0) scale(-1 1)","skewX(30)"] {
+            let svg="<svg width=\"100\" height=\"100\"><image x=\"10\" y=\"20\" width=\"40\" height=\"20\" transform=\"\(transform)\" href=\"data:image/png;base64,\(data.base64EncodedString())\"/></svg>"
+            let result=try SVGImporter.importDocument(data:Data(svg.utf8),name:"Affine image")
+            #expect(result.diagnostics.isEmpty)
+            let exported=try SVGExporter.data(page:result.document.pages[0],bounds:CGRect(x:0,y:0,width:100,height:100))
+            let again=try SVGImporter.importDocument(data:exported,name:"Again")
+            #expect(again.diagnostics.isEmpty)
+            let first=try Exporter.png(page:result.document.pages[0],bounds:CGRect(x:0,y:0,width:100,height:100))
+            let second=try Exporter.png(page:again.document.pages[0],bounds:CGRect(x:0,y:0,width:100,height:100))
+            #expect(first == second)
+        }
+    }
     private func source() throws -> Data {
         let node = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 20, height: 10), style: NodeStyle(fill: RGBAColor(red: 1, green: 0, blue: 0)))
         return try Exporter.png(page: DesignPage(nodes: [node]), bounds: node.frame)

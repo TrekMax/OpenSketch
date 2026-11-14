@@ -9,12 +9,16 @@ import OpenSketchCore
     var filename: String { Exporter.filename(name: snapshot.name, format: options.format, scale: options.scale) }
 
     func data() throws -> Data {
+        let result = try result()
+        guard let data = result.data else { throw EditorError.invalid("插件没有返回导出数据。") }
+        return data
+    }
+
+    func result() throws -> PluginExportResult {
         let document = DesignDocument(name: snapshot.page.name, pages: [snapshot.page])
         let request = PluginExportRequest(snapshot: PluginDocumentSnapshot(document: document, pageID: snapshot.page.id),
                                           options: ["quality": String(options.jpegQuality)], outputExtension: options.format.rawValue)
-        let result = try BuiltInPluginExecutor.export(request, format: options.format, bounds: snapshot.bounds, scale: options.scale)
-        guard let data = result.data else { throw EditorError.invalid("插件没有返回导出数据。") }
-        return data
+        return try BuiltInPluginExecutor.export(request, format: options.format, bounds: snapshot.bounds, scale: options.scale)
     }
 }
 

@@ -1,4 +1,5 @@
 import AppKit
+import CoreText
 import OpenSketchCore
 
 @MainActor enum TextLayout {
@@ -14,7 +15,18 @@ import OpenSketchCore
         return (storage, manager, container)
     }
     static func measure(_ node: DesignNode) -> CGSize { let (storage, manager, container) = layout(node); return withExtendedLifetime(storage) { manager.usedRect(for: container).size } }
-    static func draw(_ node: DesignNode) { guard node.style.fill != nil else { return }; let (storage, manager, container) = layout(node); withExtendedLifetime(storage) { let range = manager.glyphRange(for: container); manager.drawBackground(forGlyphRange: range, at: .zero); manager.drawGlyphs(forGlyphRange: range, at: .zero) } }
+    static func draw(_ node: DesignNode) {
+        guard node.style.fill != nil else { return }
+        if let baseline = node.textBaseline, let context = NSGraphicsContext.current?.cgContext {
+            context.saveGState(); defer { context.restoreGState() }
+            context.translateBy(x: 0, y: baseline); context.scaleBy(x: 1, y: -1)
+            context.textMatrix = .identity; context.textPosition = .zero
+            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: node.text, attributes: attributes(node))), context)
+            return
+        }
+        let (storage, manager, container) = layout(node)
+        withExtendedLifetime(storage) { let range = manager.glyphRange(for: container); manager.drawBackground(forGlyphRange: range, at: .zero); manager.drawGlyphs(forGlyphRange: range, at: .zero) }
+    }
 }
 extension RGBAColor {
     var nsColor: NSColor { NSColor(srgbRed: red, green: green, blue: blue, alpha: alpha) }

@@ -38,11 +38,19 @@ public indirect enum NodeFilter: Codable, Equatable, Sendable {
         }
         var names: Set<String> = ["SourceGraphic", "SourceAlpha"]
         for primitive in primitives {
-            for input in [primitive.input, primitive.input2].compactMap({ $0 }) {
+            if let r=primitive.region {
+                guard [r.minX,r.minY,r.width,r.height].allSatisfy({$0.isFinite && abs($0)<=1e9}),r.width>=0,r.height>=0 else{throw DocumentCodecError.invalidContent("filterPrimitiveRegion")}
+            }
+            for input in [primitive.input, primitive.input2].compactMap({ $0 }) + (primitive.inputs ?? []) {
                 guard names.contains(input) else { throw DocumentCodecError.invalidContent("filterInput") }
             }
+            if let values = primitive.values {
+                guard values.count == (primitive.kind == .composite ? 4 : 20), values.allSatisfy({ $0.isFinite && abs($0) <= 1e6 }) else { throw DocumentCodecError.invalidContent("filterMatrix") }
+            }
+            if primitive.kind == .colorMatrix && primitive.values?.count != 20 { throw DocumentCodecError.invalidContent("filterMatrix") }
+            if let inputs = primitive.inputs, inputs.count > 32 { throw DocumentCodecError.limitExceeded("filterInputs") }
             guard [primitive.x, primitive.y].allSatisfy({ $0.isFinite && abs($0) <= 16384 }),
-                  primitive.kind != .blur || (primitive.x >= 0 && primitive.y >= 0 && abs(primitive.x - primitive.y) < 1e-9),
+                  primitive.kind != .blur || (primitive.x >= 0 && primitive.y >= 0 && primitive.x <= 256 && primitive.y <= 256),
                   [primitive.color.red, primitive.color.green, primitive.color.blue, primitive.color.alpha].allSatisfy({ $0.isFinite && (0...1).contains($0) }) else {
                 throw DocumentCodecError.invalidContent("filterValue")
             }
@@ -57,7 +65,11 @@ public indirect enum NodeFilter: Codable, Equatable, Sendable {
 }
 
 public struct FilterPrimitive: Codable, Equatable, Sendable {
-    public enum Kind: String, Codable, Sendable { case blur, offset, flood, compositeIn }
+    public enum Kind: String, Codable, Sendable { case blur, offset, flood, compositeIn, composite, merge, colorMatrix, blend }
+    public var inputs: [String]?
+    public var values: [Double]?
+    public var mode: String?
+    public var region: CGRect?
     public var kind: Kind
     public var input: String?
     public var input2: String?

@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import AppKit
 import OpenSketchCore
 
 /// Deliberately limited SVG importer for the first interoperability milestone.
@@ -56,7 +57,7 @@ import OpenSketchCore
         return SVGImportResult(document: document, diagnostics: parser.diagnostics)
     }
 
-    private final class Parser: NSObject, XMLParserDelegate {
+    @MainActor private final class Parser: NSObject, @preconcurrency XMLParserDelegate {
         let resources: SVGResources
         let css: SVGCSS
         init(resources: SVGResources) { self.resources = resources; self.css = SVGCSS(root: resources.root) }
@@ -77,12 +78,7 @@ import OpenSketchCore
         var diagnostics: [SVGImportDiagnostic] = []
         private var skippedDepth = 0
         private var hasRoot = false
-        private struct PendingText {
-            var node: DesignNode
-            var content = ""
-            var sourceID: String?
-        }
-        private var pendingText: PendingText?
+        private var pendingText: SVGTextBuilder?
         private var groups: [[DesignNode]] = []
         private var groupTransforms: [CGAffineTransform] = []
         private var groupOpacities: [Double] = []
@@ -90,16 +86,48 @@ import OpenSketchCore
         private var viewportStack: [(CGFloat?, CGFloat?, CGRect?, CGAffineTransform, CGRect, Bool)] = []
         private var svgLevels: [Bool] = []
         private var styleContexts: [[String: String]] = [[:]]
+        private var cssAncestors: [SVGCSS.Context] = []
+        private var cssSiblings: [[SVGCSS.Context]] = [[]]
+        private var cssElements: [(SVGResources.Element?, Int)] = []
+        private var rootFontSize = 24.0
 
         func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?, qualifiedName qName: String?, attributes: [String : String] = [:]) {
           do {
+            let previous = cssSiblings.last ?? []
+            let element: SVGResources.Element?
+            var isLast = true
+            if let (parent, index) = cssElements.last {
+                element = parent.flatMap { index < $0.children.count ? $0.children[index] : nil }
+                isLast = parent.map { index == $0.children.count - 1 } ?? false
+                cssElements[cssElements.count - 1].1 += 1
+            } else { element = resources.root }
+            cssElements.append((element, 0))
+            let attributes = css.applying(name: name, attributes: attributes, ancestors: cssAncestors, previous: previous, isLast: isLast)
+            let context = SVGCSS.Context(name: name, attributes: attributes, previous: previous, isLast: isLast)
+            cssSiblings[cssSiblings.count-1].append(context); cssSiblings.append([])
+            cssAncestors.append(context)
             if skippedDepth > 0 { skippedDepth += 1; return }
-            let attributes = css.applying(name: name, attributes: attributes)
             let definitions: Set<String> = ["defs", "symbol", "clipPath", "mask", "linearGradient", "radialGradient", "pattern", "marker", "filter", "metadata", "title", "desc", "style"]
             if definitions.contains(name) { skippedDepth = 1; return }
+            if attributes["display"] == "none" { skippedDepth = 1; return }
             if pendingText != nil {
-                if name == "tspan" {
-                    warn(.flattenedText, element: "text", sourceID: pendingText?.sourceID, feature: "tspan", line: parser.lineNumber)
+                if name == "tspan" || name == "textPath" {
+                    let parent = inheritedStyle(pendingText?.attributes ?? [:], parent: [:])
+                    let values = inheritedStyle(attributes, parent: parent)
+                    var spanAttributes = attributes
+                    spanAttributes.merge(values) { _, inherited in inherited }
+                    if let node = try makeNode(name: "text", attributes: spanAttributes, inherited: [:]) {
+                        var path: SVGTextPath?
+                        if name == "textPath" {
+                            let href = attributes["href"] ?? attributes["xlink:href"] ?? ""
+                            guard href.hasPrefix("#"), let element = resources.ids[String(href.dropFirst())], element.name == "path" else { throw SVGParseError.invalidPath }
+                            var parser = SVGPathParser(element.attributes["d"] ?? "")
+                            var resolved = try SVGTextPath(path: parser.parse(), transform: SVGCoordinates.transform(element.attributes["transform"]))
+                            resolved.startOffset = try SVGValues.length(attributes["startOffset"] ?? "0", reference: resolved.length)
+                            path = resolved
+                        }
+                        try pendingText?.begin(node: node, attributes: spanAttributes, path: path)
+                    }
                 } else {
                     warn(.unsupportedElement, element: name, sourceID: attributes["id"], feature: name, line: parser.lineNumber)
                     skippedDepth = 1
@@ -134,7 +162,7 @@ import OpenSketchCore
             if name == "use" {
                 let href = attributes["href"] ?? attributes["xlink:href"] ?? ""
                 if href.hasPrefix("#"), let target = resources.ids[String(href.dropFirst())],
-                    ["path", "rect", "circle", "ellipse", "line", "g", "use", "symbol", "svg"].contains(target.name),
+                    ["path", "rect", "circle", "ellipse", "line", "polygon", "polyline", "g", "use", "symbol", "svg"].contains(target.name),
                    references.count < 32, references.insert(href).inserted {
                     defer { references.remove(href) }
                     var wrapper = attributes
@@ -157,7 +185,7 @@ import OpenSketchCore
                 }
                 skippedDepth = 1; return
             }
-            guard ["svg", "g", "rect", "circle", "ellipse", "line", "path", "text"].contains(name) else {
+            guard ["svg", "g", "rect", "circle", "ellipse", "line", "polygon", "polyline", "path", "text"].contains(name) else {
                 warn(.unsupportedElement, element: name, sourceID: attributes["id"], feature: name, line: parser.lineNumber)
                 skippedDepth = 1; return
             }
@@ -187,6 +215,7 @@ import OpenSketchCore
                 hasRoot = true
                 svgLevels.append(false)
                 styleContexts[0] = inheritedStyle(attributes, parent: [:])
+                rootFontSize = Double(styleContexts[0]["font-size"] ?? "") ?? 24
                 rootTransform = try SVGCoordinates.transform(attributes["transform"])
                 rootOpacity = try SVGValues.opacity(merged(attributes)["opacity"])
                 rootFilter = merged(attributes)["filter"]
@@ -236,19 +265,23 @@ import OpenSketchCore
             applyFilter(to: &node, attributes: attributes, element: name, line: parser.lineNumber)
             applyClip(to: &node, attributes: attributes, element: name, line: parser.lineNumber)
             applyMask(to: &node, attributes: attributes, element: name, line: parser.lineNumber)
-            node = try SVGCoordinates.applying(SVGCoordinates.transform(attributes["transform"]), to: node)
-            if name == "text" { pendingText = PendingText(node: node, sourceID: attributes["id"]) }
-            else { append(node) }
+            let transform = try SVGCoordinates.transform(attributes["transform"])
+            if name == "text" {
+                var textAttributes = attributes
+                textAttributes.merge(values) { _, inherited in inherited }
+                pendingText = try SVGTextBuilder(node: node, attributes: textAttributes, transform: transform)
+            } else { append(try SVGCoordinates.applying(transform, to: node)) }
           } catch { failure = error; parser.abortParsing() }
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
-            if skippedDepth == 0 { pendingText?.content += string }
+            if skippedDepth == 0 { pendingText?.append(string) }
         }
         func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
-            if skippedDepth == 0 { pendingText?.content += String(decoding: CDATABlock, as: UTF8.self) }
+            if skippedDepth == 0 { pendingText?.append(String(decoding: CDATABlock, as: UTF8.self)) }
         }
         func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName qName: String?) {
+            defer { _ = cssAncestors.popLast(); _ = cssSiblings.popLast(); _ = cssElements.popLast() }
             if skippedDepth > 0 { skippedDepth -= 1; return }
             if name == "svg", let nested = svgLevels.popLast(), nested, let viewport = viewportStack.popLast(), let children = groups.popLast() {
                 let transform = groupTransforms.popLast() ?? .identity
@@ -263,9 +296,10 @@ import OpenSketchCore
                 } catch { failure = error; parser.abortParsing() }
                 return
             }
-            if name == "text", var pending = pendingText {
-                pending.node.text = pending.content
-                append(pending.node); pendingText = nil; return
+            if (name == "tspan" || name == "textPath"), let pending = pendingText { pending.end(); return }
+            if name == "text", let pending = pendingText {
+                do { append(try pending.finish()) } catch { failure = error; parser.abortParsing() }
+                pendingText = nil; return
             }
             if name == "g", let children = groups.popLast() {
                 _ = styleContexts.popLast()
@@ -363,10 +397,13 @@ import OpenSketchCore
 
         private func diagnose(_ name: String, attributes: [String: String], parser: XMLParser) {
             let values = merged(attributes)
-            for feature in ["text-anchor", "font-family", "rx", "ry"] where values[feature] != nil {
+            for feature in ["rx", "ry"] where values[feature] != nil {
                 // rx/ry are implemented for ellipses, but not rounded rectangles.
                 if ["ellipse", "rect"].contains(name) && ["rx", "ry"].contains(feature) { continue }
                 warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: feature, line: parser.lineNumber)
+            }
+            if let families = values["font-family"], resolveFont(families, size: 12) == nil {
+                warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: "font-family", line: parser.lineNumber)
             }
             for feature in ["fill", "stroke"] {
                 guard let paint = values[feature], paint != "none", paint != "inherit", paint.lowercased() != "currentcolor" else { continue }
@@ -384,12 +421,12 @@ import OpenSketchCore
         private func inheritedStyle(_ attributes: [String: String], parent: [String: String]) -> [String: String] {
             var result = parent
             let values = merged(attributes)
-            for key in ["fill", "stroke", "stroke-width", "color", "fill-opacity", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "fill-rule"] {
+            for key in ["fill", "stroke", "stroke-width", "color", "fill-opacity", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "fill-rule", "font-family", "text-anchor", "xml:space", "dominant-baseline", "alignment-baseline", "direction", "writing-mode"] {
                 if let value = values[key], value != "inherit" { result[key] = value }
             }
             if let raw = values["font-size"], raw != "inherit" {
                 let parentSize = Double(parent["font-size"] ?? "") ?? 24
-                if let size = try? SVGValues.length(raw, reference: parentSize, fontSize: parentSize) { result["font-size"] = String(size) }
+                if let size = try? relativeLength(raw, reference: parentSize, fontSize: parentSize, family: parent["font-family"]) { result["font-size"] = String(size) }
                 else { result["font-size"] = raw }
             }
             return result
@@ -409,9 +446,10 @@ import OpenSketchCore
                 case "font-size": reference = 24
                 default: reference = diagonal
                 }
-                return try SVGValues.length(raw, reference: reference, fontSize: fontSize)
+                return try relativeLength(raw, reference: reference, fontSize: fontSize, family: values["font-family"])
             }
-            let x = try length("x", in: attributes), y = try length("y", in: attributes)
+            let x = name == "text" ? (try? SVGCoordinates.numbers(attributes["x"] ?? "0").first) ?? 0 : try length("x", in: attributes)
+            let y = name == "text" ? (try? SVGCoordinates.numbers(attributes["y"] ?? "0").first) ?? 0 : try length("y", in: attributes)
             func paint(_ key: String, default fallback: String) throws -> RGBAColor? {
                 let raw = values[key] ?? fallback
                 if raw == "none" { return nil }
@@ -425,6 +463,7 @@ import OpenSketchCore
                                       opacity: SVGValues.opacity(merged(attributes)["opacity"]))
             style.strokeLineCap = StrokeLineCap(rawValue: values["stroke-linecap"] ?? "") ?? .butt
             style.strokeLineJoin = StrokeLineJoin(rawValue: values["stroke-linejoin"] ?? "") ?? .miter
+            style.nonScalingStroke = attributes["vector-effect"] == "non-scaling-stroke"
             if let rule = values["fill-rule"] {
                 guard ["evenodd", "nonzero"].contains(rule) else { throw SVGParseError.invalidDocument }
                 style.evenOddFill = rule == "evenodd"
@@ -448,8 +487,9 @@ import OpenSketchCore
                 guard rx >= 0, ry >= 0 else { throw SVGParseError.invalidNumber }
                 if rx == ry { node.style.cornerRadius = min(rx, min(node.frame.width, node.frame.height) / 2) }
                 else {
-                    warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: "unequal rx/ry", line: 1)
-                    node.style.cornerRadius = min(rx, ry, min(node.frame.width, node.frame.height) / 2)
+                    let path = CGPath(roundedRect: node.frame, cornerWidth: min(rx,node.frame.width/2), cornerHeight: min(ry,node.frame.height/2), transform: nil)
+                    let geometry = try PathEditing.normalized(NodeClip.vectorPath(path))
+                    node.kind = .path; node.path = geometry.path; node.frame = geometry.frame
                 }
                 return node
             case "circle":
@@ -468,8 +508,14 @@ import OpenSketchCore
                 guard let path = parsePath(attributes["d"] ?? "") else { return nil }
                 guard let geometry = try? PathEditing.normalized(path) else { return nil }
                 return DesignNode(name: "SVG Path", kind: .path, frame: geometry.frame, style: style, path: geometry.path)
+            case "polygon", "polyline":
+                let points = try SVGCoordinates.numbers(attributes["points"] ?? "")
+                guard points.count >= 4, points.count.isMultiple(of: 2) else { throw SVGParseError.invalidPath }
+                return try PathEditing.makeNode(name: "SVG \(name)", points: stride(from: 0, to: points.count, by: 2).map { CGPoint(x: points[$0], y: points[$0 + 1]) }, closed: name == "polygon", style: style)
             case "text":
-                return try DesignNode(name: "SVG Text", kind: .text, frame: CGRect(x: x, y: y, width: 300, height: 60), style: style, fontSize: length("font-size", in: values, default: 24))
+                return try DesignNode(name: "SVG Text", kind: .text, frame: CGRect(x: x, y: y, width: 300, height: 60), style: style,
+                                      fontName: resolveFont(values["font-family"] ?? "Helvetica Neue", size: fontSize)?.fontName ?? NSFont.systemFont(ofSize: fontSize).fontName,
+                                      fontSize: length("font-size", in: values, default: 24))
             default: return nil
             }
         }
@@ -481,6 +527,28 @@ import OpenSketchCore
                 if pair.count == 2 { result[pair[0].trimmingCharacters(in: .whitespaces)] = pair[1].trimmingCharacters(in: .whitespaces) }
             }
             return result
+        }
+
+        private func resolveFont(_ source: String, size: Double) -> NSFont? {
+            for raw in source.split(separator: ",") {
+                let name = raw.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
+                let mapped = ["sans-serif": "Helvetica", "serif": "Times", "monospace": "Menlo"][name] ?? name
+                if let font = NSFont(name: mapped, size: size) { return font }
+            }
+            return nil
+        }
+
+        private func relativeLength(_ raw: String, reference: Double, fontSize: Double, family: String?) throws -> Double {
+            let text=raw.trimmingCharacters(in:.whitespacesAndNewlines)
+            for unit in ["rem","ex","ch"] where text.hasSuffix(unit) {
+                var scanner=SVGNumberScanner(String(text.dropLast(unit.count)));let value=try scanner.number()
+                guard scanner.isAtEnd else{throw SVGParseError.invalidNumber}
+                let font=resolveFont(family ?? "Helvetica Neue",size:fontSize) ?? .systemFont(ofSize:fontSize)
+                let reference = unit == "rem" ? rootFontSize : unit == "ex" ? font.xHeight : ("0" as NSString).size(withAttributes:[.font:font]).width
+                let result=value*reference
+                guard result.isFinite,abs(result)<=1e9 else{throw SVGParseError.invalidNumber};return result
+            }
+            return try SVGValues.length(raw,reference:reference,fontSize:fontSize)
         }
 
         private func parsePath(_ value: String) -> VectorPath? {

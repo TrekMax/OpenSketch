@@ -19,6 +19,7 @@ import OpenSketchCore
         case .html: data = try M3PackageExporter.html(page: request.snapshot.document.pages.first { $0.id == request.snapshot.pageID } ?? request.snapshot.document.pages[0], bounds: bounds)
         case .assets: data = try M3PackageExporter.assets(page: request.snapshot.document.pages.first { $0.id == request.snapshot.pageID } ?? request.snapshot.document.pages[0])
         }
-        return PluginExportResult(data: data)
+        let page = request.snapshot.document.pages.first { $0.id == request.snapshot.pageID } ?? request.snapshot.document.pages[0]
+        return PluginExportResult(data: data, diagnostics: format == .svg || format == .html ? SVGExportDiagnostics.inspect(page) : [])
     }
 }

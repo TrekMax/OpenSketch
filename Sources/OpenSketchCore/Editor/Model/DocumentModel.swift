@@ -114,6 +114,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     public var dashArray: [Double]?
     public var dashOffset: Double?
     public var evenOddFill: Bool?
+    public var nonScalingStroke: Bool?
     public init(fill: RGBAColor? = nil, stroke: RGBAColor? = nil, strokeWidth: Double = 1,
                 opacity: Double = 1, cornerRadius: Double = 0) {
         self.fill = fill; self.linearGradient = nil; self.stroke = stroke; self.strokeWidth = strokeWidth
@@ -132,7 +133,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case fill, linearGradient, strokeGradient, stroke, strokeWidth, opacity, cornerRadius
-        case strokeLineCap, strokeLineJoin, miterLimit, dashArray, dashOffset, evenOddFill
+        case strokeLineCap, strokeLineJoin, miterLimit, dashArray, dashOffset, evenOddFill, nonScalingStroke
     }
 
     public init(from decoder: Decoder) throws {
@@ -150,6 +151,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
         dashArray = try container.decodeIfPresent([Double].self, forKey: .dashArray)
         dashOffset = try container.decodeIfPresent(Double.self, forKey: .dashOffset)
         evenOddFill = try container.decodeIfPresent(Bool.self, forKey: .evenOddFill)
+        nonScalingStroke = try container.decodeIfPresent(Bool.self, forKey: .nonScalingStroke)
     }
 }
 
@@ -193,6 +195,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var fontName: String
     public var fontSize: Double
     public var textAlignment: ParagraphAlignment
+    public var textBaseline: Double?
     public var path: VectorPath
     public var children: [DesignNode]
     public var booleanSource: BooleanSource?
@@ -225,7 +228,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, frame, rotation, isVisible, isLocked, clipsContent, style, text, fontName
         case fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID
-        case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice, filter, clip, mask, image
+        case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice, filter, clip, mask, image, textBaseline
     }
 
     public init(from decoder: Decoder) throws {
@@ -241,6 +244,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         fontName = try c.decodeIfPresent(String.self, forKey: .fontName) ?? "Helvetica Neue"
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 24
         textAlignment = try c.decodeIfPresent(ParagraphAlignment.self, forKey: .textAlignment) ?? .left
+        textBaseline = try c.decodeIfPresent(Double.self, forKey: .textBaseline)
         path = try c.decodeIfPresent(VectorPath.self, forKey: .path) ?? .init()
         children = try c.decodeIfPresent([DesignNode].self, forKey: .children) ?? []
         booleanSource = try c.decodeIfPresent(BooleanSource.self, forKey: .booleanSource)
@@ -265,6 +269,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         try c.encode(clipsContent, forKey: .clipsContent); try c.encode(style, forKey: .style)
         try c.encode(text, forKey: .text); try c.encode(fontName, forKey: .fontName)
         try c.encode(fontSize, forKey: .fontSize); try c.encode(textAlignment, forKey: .textAlignment)
+        try c.encodeIfPresent(textBaseline, forKey: .textBaseline)
         try c.encode(path, forKey: .path); try c.encodeIfPresent(booleanSource, forKey: .booleanSource)
         try c.encodeIfPresent(filter, forKey: .filter)
         try c.encodeIfPresent(clip, forKey: .clip)

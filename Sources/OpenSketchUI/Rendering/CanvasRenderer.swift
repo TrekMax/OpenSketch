@@ -52,8 +52,10 @@ import OpenSketchCore
         }
         if let image = node.image,
            let source = CGImageSourceCreateWithData(image.data as CFData, nil), let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil),
-           let mapping = try? SVGCoordinates.viewport(CGRect(origin: .zero, size: image.pixelSize), size: rect.size, aspect: image.preserveAspectRatio) {
-            c.saveGState(); c.clip(to: rect); c.concatenate(mapping)
+           let mapping = try? SVGCoordinates.viewport(CGRect(origin: .zero, size: image.pixelSize), size: image.viewportSize ?? rect.size, aspect: image.preserveAspectRatio) {
+            c.saveGState()
+            if let v=image.transform {c.concatenate(CGAffineTransform(a:v[0],b:v[1],c:v[2],d:v[3],tx:v[4],ty:v[5]))}
+            c.clip(to:CGRect(origin:.zero,size:image.viewportSize ?? rect.size)); c.concatenate(mapping)
             c.translateBy(x: 0, y: image.pixelSize.height); c.scaleBy(x: 1, y: -1)
             c.draw(cgImage, in: CGRect(origin: .zero, size: image.pixelSize)); c.restoreGState()
         } else if node.kind == .text { TextLayout.draw(node) }
