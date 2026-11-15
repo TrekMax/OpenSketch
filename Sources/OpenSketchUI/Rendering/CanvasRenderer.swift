@@ -146,7 +146,7 @@ import OpenSketchCore
                     if bounds.isNull || bounds.isEmpty { continue }
                     inheritedClip = bounds.intersection(clip ?? .infinite)
                 }
-                var b = localBounds(n).applying(world)
+                var b = n.kind == .group && n.filter == nil && n.mask == nil ? CGRect.null : localBounds(n).applying(world)
                 if let inheritedClip { b = b.intersection(inheritedClip) }; result = result.union(b)
                 let childClip = n.kind == .frame && n.clipsContent ? CGRect(origin: .zero, size: n.frame.size).applying(world).intersection(inheritedClip ?? .infinite) : inheritedClip
                 visit(n.children, parent: world, clip: childClip)

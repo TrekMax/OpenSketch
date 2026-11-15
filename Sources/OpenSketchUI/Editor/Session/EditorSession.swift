@@ -88,7 +88,20 @@ import OpenSketchCore
             reconcileEffectDrafts()
         } catch { setMessage(.format("文档数据无效：%@", [.error(error)])) }
     }
-    func update(_ id: UUID, _ body: (inout DesignNode) -> Void) { guard editable(id) else { return }; change { $0.updateNode(id: id, body) } }
+    func update(_ id: UUID, _ body: (inout DesignNode) -> Void) {
+        guard editable(id) else { return }
+        change { document in
+            guard let before = document.node(id: id) else { return }
+            document.updateNode(id: id, body)
+            guard before.isSVGContainer, let after = document.node(id: id),
+                  let base = before.svgContainerBaseSize, before.frame.size != after.frame.size,
+                  base.width > 0, base.height > 0 else { return }
+            var updated = after
+            let sx = after.frame.width / base.width, sy = after.frame.height / base.height
+            updated.affineTransform = [sx, 0, 0, sy, 0, 0]
+            document.updateNode(id: id) { $0 = updated }
+        }
+    }
     @discardableResult
     func applyPluginPlan(_ plan: PluginOperationPlan, plugin: PluginManifest, approved: Bool) -> Bool {
         finishInput?()
@@ -123,10 +136,23 @@ import OpenSketchCore
     func beginGesture() { gestureStart = document; history.begin(document: document) }
     func commitGesture() {
         if let before = gestureStart {
+            reconcileSVGContainerResizes(from: before)
             do { document = try StackLayoutEngine.reconciling(document, from: before) }
             catch { document = before }
         }
         history.commit(document: document); gestureStart = nil
+    }
+
+    private func reconcileSVGContainerResizes(from before: DesignDocument) {
+        let ids = document.pages.flatMap { SceneGeometry.traversal(in: $0) }.filter(\.isSVGContainer).map(\.id)
+        for id in ids {
+            guard let old = before.node(id: id), let current = document.node(id: id),
+                  let base = current.svgContainerBaseSize, base.width > 0, base.height > 0,
+                  old.frame.size != current.frame.size else { continue }
+            document.updateNode(id: id) { node in
+                node.affineTransform = [current.frame.width / base.width, 0, 0, current.frame.height / base.height, 0, 0]
+            }
+        }
     }
     func cancelGesture() { if let old = history.cancel() { document = old }; gestureStart = nil }
     @discardableResult func moveSelection(by delta: CGSize) -> Bool {
@@ -229,7 +255,7 @@ import OpenSketchCore
     func setZoom(_ value: CGFloat) {
         guard value.isFinite else { return }
         finishInput?()
-        let value = min(8, max(0.05, value))
+        let value = min(10, max(0.01, value))
         if let setCanvasZoom { setCanvasZoom(value) }
         else { zoom = value }
     }

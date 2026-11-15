@@ -161,7 +161,7 @@ import OpenSketchCore
         }
     }
 
-    @Test(arguments: [(CGFloat(-2), CGFloat(0.05)), (0.05, 0.05), (1, 1), (8, 8), (20, 8)])
+    @Test(arguments: [(CGFloat(-2), CGFloat(0.01)), (0.01, 0.01), (1, 1), (8, 8), (20, 10), (64, 10)])
     func absoluteZoomClampsWithoutHistory(input: CGFloat, expected: CGFloat) {
         let session = EditorSession()
         session.setZoom(input)

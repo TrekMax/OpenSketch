@@ -206,6 +206,8 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var clip: NodeClip?
     public var mask: NodeMask?
     public var image: EmbeddedImage?
+    public var isSVGContainer: Bool
+    public var svgContainerBaseSize: CGSize?
     public var componentDefinitionID: UUID?
     public var componentSourceID: UUID?
     public var prototypeLink: PrototypeLink?
@@ -221,6 +223,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
                 fontSize: Double = 24, textAlignment: ParagraphAlignment = .left,
                 path: VectorPath = VectorPath(), children: [DesignNode] = []) {
         self.id = id; self.name = name; self.kind = kind; self.frame = frame; self.rotation = rotation
+        self.affineTransform = nil; self.isSVGContainer = false; self.svgContainerBaseSize = nil
         self.isVisible = isVisible; self.isLocked = isLocked; self.clipsContent = clipsContent
         self.style = style ?? .default(for: kind); self.text = text; self.fontName = fontName
         self.fontSize = fontSize; self.textAlignment = textAlignment; self.path = path; self.children = children
@@ -231,7 +234,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, frame, rotation, isVisible, isLocked, clipsContent, style, text, fontName
         case fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID
-        case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform
+        case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform, isSVGContainer, svgContainerBaseSize
     }
 
     public init(from decoder: Decoder) throws {
@@ -256,6 +259,8 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         clip = try c.decodeIfPresent(NodeClip.self, forKey: .clip)
         mask = try c.decodeIfPresent(NodeMask.self, forKey: .mask)
         image = try c.decodeIfPresent(EmbeddedImage.self, forKey: .image)
+        isSVGContainer = try c.decodeIfPresent(Bool.self, forKey: .isSVGContainer) ?? false
+        svgContainerBaseSize = try c.decodeIfPresent(CGSize.self, forKey: .svgContainerBaseSize)
         componentDefinitionID = try c.decodeIfPresent(UUID.self, forKey: .componentDefinitionID)
         componentSourceID = try c.decodeIfPresent(UUID.self, forKey: .componentSourceID)
         prototypeLink = try c.decodeIfPresent(PrototypeLink.self, forKey: .prototypeLink)
@@ -280,6 +285,8 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(clip, forKey: .clip)
         try c.encodeIfPresent(mask, forKey: .mask)
         try c.encodeIfPresent(image, forKey: .image)
+        try c.encode(isSVGContainer, forKey: .isSVGContainer)
+        try c.encodeIfPresent(svgContainerBaseSize, forKey: .svgContainerBaseSize)
         try c.encodeIfPresent(componentDefinitionID, forKey: .componentDefinitionID)
         try c.encodeIfPresent(componentSourceID, forKey: .componentSourceID)
         try c.encodeIfPresent(sharedStyleID, forKey: .sharedStyleID)

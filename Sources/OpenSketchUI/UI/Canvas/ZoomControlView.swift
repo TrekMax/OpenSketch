@@ -78,7 +78,7 @@ private struct ZoomControlsHost: NSViewRepresentable {
         fit.target = self
         addZoomItem(title: L10n.text("实际尺寸（100%）"), value: 1, to: menu)
         menu.addItem(.separator())
-        for percent in [25, 50, 100, 200, 400, 800] {
+        for percent in [10, 25, 50, 100, 200, 400, 800, 1000] {
             addZoomItem(title: "\(percent)%", value: Double(percent) / 100, to: menu)
         }
         self.menu = menu
@@ -123,8 +123,8 @@ private struct ZoomControlsHost: NSViewRepresentable {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         cell = ZoomSliderCell()
-        minValue = log2(0.05)
-        maxValue = 3
+        minValue = log2(0.01)
+        maxValue = log2(10)
         isContinuous = true
         target = self
         action = #selector(valueChanged(_:))
@@ -165,7 +165,7 @@ private struct ZoomControlsHost: NSViewRepresentable {
         if self.documentID != documentID { setEditing(false) }
         self.documentID = documentID
         self.onChange = onChange
-        doubleValue = log2(Double(min(8, max(0.05, zoom))))
+        doubleValue = log2(Double(min(10, max(0.01, zoom))))
         updatePercentage()
     }
 

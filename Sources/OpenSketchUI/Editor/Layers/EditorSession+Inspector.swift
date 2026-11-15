@@ -18,7 +18,7 @@ enum InspectorNumberProperty: String, CaseIterable {
     var identifier: String { "inspector.\(rawValue)" }
     func canEdit(_ node: DesignNode) -> Bool {
         switch self {
-        case .width, .height: node.kind != .group
+        case .width, .height: node.kind != .group || node.isSVGContainer
         case .fontSize: node.kind == .text
         case .strokeWidth, .cornerRadius: node.kind != .group
         default: true

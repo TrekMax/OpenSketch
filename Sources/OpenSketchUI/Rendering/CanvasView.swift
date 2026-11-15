@@ -49,10 +49,33 @@ struct CanvasHost: NSViewRepresentable {
     private var pathDragTransform: CGAffineTransform?
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?.contains(where: { ($0 as? URL)?.pathExtension.lowercased() == "svg" }) == true else { return [] }
+        return .copy
+    }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { draggingEntered(sender) != [] }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard let url = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?.compactMap({ $0 as? URL }).first(where: { $0.pathExtension.lowercased() == "svg" }) else { return false }
+        do {
+            let data = try SVGImporter.readData(from: url)
+            let imported = try SVGImporter.importDocument(data: data, name: url.deletingPathExtension().lastPathComponent)
+            let page = imported.document.pages[0], bounds = CanvasRenderer.bounds(page: page)
+            let nodes = page.nodes.map { node -> DesignNode in var copy = node.cloned(); copy.frame.origin.x -= bounds.minX; copy.frame.origin.y -= bounds.minY; return copy }
+            var container = DesignNode(name: url.deletingPathExtension().lastPathComponent, kind: .group, frame: bounds, children: nodes)
+            container.isSVGContainer = true; container.svgContainerBaseSize = bounds.size
+            session.change { try? $0.insertNode(container, into: session.pageID) }
+            session.selection = [container.id]
+            session.svgImportDiagnostics = imported.diagnostics
+            session.svgImportPluginDiagnostics = imported.pluginDiagnostics
+            if !imported.diagnostics.isEmpty { session.setMessage(.format("SVG 已导入，%@ 项兼容性提示", [.value(String(imported.diagnostics.count))])) }
+            return true
+        } catch { session.setMessage(.format("SVG 导入失败：%@", [.error(error)])); return false }
+    }
     init(session: EditorSession) {
         self.session = session; super.init(frame: .zero)
         // Keep artwork, selection overlays and the inline editor inside the viewport.
         clipsToBounds = true
+        registerForDraggedTypes([.fileURL])
         setAccessibilityIdentifier("editor.canvas"); setAccessibilityLabel(L10n.text("设计画布"))
         session.finishInput = { [weak self] in
             self?.finishText(commit: true)
@@ -123,14 +146,18 @@ struct CanvasHost: NSViewRepresentable {
             c.setFillColor(EditorPalette.grid.cgColor)
             let step: CGFloat = 20
             let left = floor(-session.pan.x/session.zoom/step)*step, top = floor(-session.pan.y/session.zoom/step)*step
-            for x in stride(from: left, through: left+bounds.width/session.zoom+step, by: step) { for y in stride(from: top, through: top+bounds.height/session.zoom+step, by: step) { c.fill(CGRect(x: x, y: y, width: 1/session.zoom, height: 1/session.zoom)) } }
+            let columns = Int(ceil(bounds.width / session.zoom / step)) + 2
+            let rows = Int(ceil(bounds.height / session.zoom / step)) + 2
+            if columns * rows <= 50_000 {
+                for x in stride(from: left, through: left+bounds.width/session.zoom+step, by: step) { for y in stride(from: top, through: top+bounds.height/session.zoom+step, by: step) { c.fill(CGRect(x: x, y: y, width: 1/session.zoom, height: 1/session.zoom)) } }
+            }
         }
         CanvasRenderer.draw(page: session.page, in: c)
         for id in session.selection {
             guard let n = session.document.node(id: id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: session.page) else { continue }
             c.saveGState(); for clip in geometry.clips { c.addPath(clip); c.clip() }; c.concatenate(geometry.transform); c.setStrokeColor(EditorPalette.accent.cgColor); c.setLineWidth(1.5/session.zoom)
             let rect = CGRect(origin: .zero, size: n.frame.size); c.stroke(geometry.localBounds)
-            if n.kind != .group && n.rotation == 0 && session.editable(id) { let size = 8/session.zoom; c.setFillColor(NSColor.white.cgColor); let handle = CGRect(x: rect.maxX-size/2, y: rect.maxY-size/2, width: size, height: size); c.fill(handle); c.stroke(handle) }
+            if (n.kind != .group || n.isSVGContainer) && n.rotation == 0 && session.editable(id) { let size = 8/session.zoom; c.setFillColor(NSColor.white.cgColor); let handle = CGRect(x: rect.maxX-size/2, y: rect.maxY-size/2, width: size, height: size); c.fill(handle); c.stroke(handle) }
             c.restoreGState()
         }
         drawContainerDrag(in: c)
@@ -176,7 +203,7 @@ struct CanvasHost: NSViewRepresentable {
         session.finishInput?(); window?.makeFirstResponder(self)
         let p = point; start = p; creation = nil; creationTool = nil; resizing = nil
         if session.tool == .select {
-            if let n = session.selected, n.kind != .group, n.rotation == 0, session.editable(n.id), let transform = SceneGeometry.worldTransform(id: n.id, in: session.page) {
+            if let n = session.selected, (n.kind != .group || n.isSVGContainer), n.rotation == 0, session.editable(n.id), let transform = SceneGeometry.worldTransform(id: n.id, in: session.page) {
                 let corner = CGPoint(x: n.frame.width, y: n.frame.height).applying(transform)
                 if hypot(corner.x-p.x, corner.y-p.y) < 10/session.zoom { resizing = n.id; session.beginGesture(); return }
             }
@@ -617,7 +644,7 @@ struct CanvasHost: NSViewRepresentable {
         else { session.pan.x -= event.scrollingDeltaX; session.pan.y -= event.scrollingDeltaY }; needsDisplay = true
     }
     override func magnify(with event: NSEvent) { session.finishInput?(); zoom(to: session.zoom*(1+event.magnification), anchor: convert(event.locationInWindow, from: nil)) }
-    func zoom(to value: CGFloat, anchor: CGPoint) { session.finishInput?(); let z = min(8,max(0.05,value)); let ratio = z/session.zoom; session.pan = CGPoint(x: anchor.x-(anchor.x-session.pan.x)*ratio, y: anchor.y-(anchor.y-session.pan.y)*ratio); session.zoom = z; needsDisplay = true }
+    func zoom(to value: CGFloat, anchor: CGPoint) { session.finishInput?(); let z = min(10,max(0.01,value)); let ratio = z/session.zoom; session.pan = CGPoint(x: anchor.x-(anchor.x-session.pan.x)*ratio, y: anchor.y-(anchor.y-session.pan.y)*ratio); session.zoom = z; needsDisplay = true }
     func fit() { session.finishInput?(); let rect = CanvasRenderer.bounds(page: session.page); session.zoom = min(2,max(0.05,min((bounds.width-80)/rect.width,(bounds.height-80)/rect.height))); session.pan = CGPoint(x: bounds.midX-rect.midX*session.zoom,y: bounds.midY-rect.midY*session.zoom); needsDisplay = true }
     func beginText(_ id: UUID) {
         guard let n = session.document.node(id: id), session.editable(id) else { return }

@@ -49,7 +49,40 @@ extension AppController {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK else { return }
-        openURLs(panel.urls)
+        for url in panel.urls {
+            do { _ = try importSVGData(SVGImporter.readData(from: url), name: url.deletingPathExtension().lastPathComponent) }
+            catch { self.error(error) }
+        }
+    }
+
+    @discardableResult
+    func importSVGData(_ data: Data, name: String) throws -> Bool {
+        let imported = try SVGImporter.importDocument(data: data, name: name)
+        let session = self.session
+        let pageID = session.pageID
+        var candidate = session.publishedDocument
+        let page = imported.document.pages[0]
+        let contentBounds = CanvasRenderer.bounds(page: page)
+        let cloned = page.nodes.map { $0.cloned() }
+        let localChildren = cloned.map { node -> DesignNode in
+            guard let world = SceneGeometry.worldTransform(id: node.id, in: page) else { return node }
+            let local = world.concatenating(CGAffineTransform(translationX: -contentBounds.minX, y: -contentBounds.minY))
+            return SceneGeometry.settingLocalTransform(local, on: node)
+        }
+        var container = DesignNode(name: name, kind: .group, frame: contentBounds, children: localChildren)
+        container.isSVGContainer = true
+        container.svgContainerBaseSize = contentBounds.size
+        try candidate.insertNode(container, into: pageID)
+        let inserted: [UUID] = [container.id]
+        _ = try DocumentCodec.encode(candidate)
+        session.change { $0 = candidate }
+        session.selection = Set(inserted)
+        session.svgImportDiagnostics = imported.diagnostics
+        session.svgImportPluginDiagnostics = imported.pluginDiagnostics
+        if !imported.diagnostics.isEmpty {
+            session.setMessage(.format("SVG 已导入，%@ 项兼容性提示", [.value(String(imported.diagnostics.count))]))
+        }
+        return true
     }
 
     @discardableResult func openURL(_ url: URL) -> Bool {
