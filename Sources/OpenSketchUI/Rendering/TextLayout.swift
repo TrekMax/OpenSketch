@@ -8,9 +8,9 @@ import OpenSketchCore
         paragraph.alignment = switch node.textAlignment { case .left: .left; case .center: .center; case .right: .right; case .justified: .justified }
         return [.font: FontWeights.font(node), .foregroundColor: (node.style.fill ?? .black).nsColor, .paragraphStyle: paragraph]
     }
-    static func layout(_ node: DesignNode) -> (NSTextStorage, NSLayoutManager, NSTextContainer) {
+    static func layout(_ node: DesignNode, manager: NSLayoutManager = NSLayoutManager()) -> (NSTextStorage, NSLayoutManager, NSTextContainer) {
         let storage = NSTextStorage(string: node.text, attributes: attributes(node))
-        let manager = NSLayoutManager(); let container = NSTextContainer(size: node.frame.size)
+        let container = NSTextContainer(size: node.frame.size)
         container.lineFragmentPadding = 0; storage.addLayoutManager(manager); manager.addTextContainer(container); manager.ensureLayout(for: container)
         return (storage, manager, container)
     }

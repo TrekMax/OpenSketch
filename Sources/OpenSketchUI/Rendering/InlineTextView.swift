@@ -1,0 +1,58 @@
+import AppKit
+import OpenSketchCore
+
+/// The canvas paints the glyphs, including live changes, exactly once.
+/// TextKit provides selection, insertion point, IME and accessibility.
+private final class InputLayoutManager: NSLayoutManager {
+    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {}
+}
+
+@MainActor final class InlineTextView: NSTextView {
+    var commitEditing: (() -> Void)?
+    private func commitsEditing(_ event: NSEvent) -> Bool {
+        !hasMarkedText() && event.modifierFlags.contains(.command) && (event.keyCode == 36 || event.keyCode == 76)
+    }
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if commitsEditing(event) { commitEditing?(); return true }
+        return super.performKeyEquivalent(with: event)
+    }
+    override func keyDown(with event: NSEvent) {
+        if commitsEditing(event) { commitEditing?(); return }
+        super.keyDown(with: event)
+    }
+
+    static func make(for node: DesignNode, transform: CGAffineTransform) -> (InlineTextView, NSTextStorage) {
+        let (storage, _, container) = TextLayout.layout(node, manager: InputLayoutManager())
+        let size = node.frame.size
+        let view = InlineTextView(frame: CGRect(origin: .zero, size: size), textContainer: container)
+        view.isRichText = false
+        view.allowsUndo = true
+        view.drawsBackground = false
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.isHorizontallyResizable = false
+        view.isVerticallyResizable = false
+        view.isAutomaticQuoteSubstitutionEnabled = false
+        view.isAutomaticDashSubstitutionEnabled = false
+        view.usesAdaptiveColorMappingForDarkAppearance = false
+        view.selectedTextAttributes = [.backgroundColor: EditorPalette.accent.withAlphaComponent(0.25)]
+        view.insertionPointColor = (node.style.fill ?? .black).nsColor
+        view.typingAttributes = TextLayout.attributes(node)
+        container.widthTracksTextView = false
+        container.heightTracksTextView = false
+        view.place(size: size, transform: transform)
+        return (view, storage)
+    }
+
+    func place(size: CGSize, transform: CGAffineTransform) {
+        // TextKit stays in design points. Scaling the font and laying out
+        // again at viewport width changes fractional advances and wrap points.
+        let sx = hypot(transform.a, transform.b)
+        let sy = hypot(transform.c, transform.d)
+        frameRotation = 0
+        frame = CGRect(x: transform.tx, y: transform.ty, width: size.width * sx, height: size.height * sy)
+        bounds = CGRect(origin: .zero, size: size)
+        frameRotation = atan2(transform.b, transform.a) * 180 / .pi
+        textContainer?.size = size
+    }
+}

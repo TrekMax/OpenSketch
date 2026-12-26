@@ -12,20 +12,6 @@ struct CanvasHost: NSViewRepresentable {
         view.refreshLanguage(); view.refreshCanvas(); view.needsLayout = true
     }
 }
-@MainActor final class InlineTextView: NSTextView {
-    var commitEditing: (() -> Void)?
-    private func commitsEditing(_ event: NSEvent) -> Bool {
-        !hasMarkedText() && event.modifierFlags.contains(.command) && (event.keyCode == 36 || event.keyCode == 76)
-    }
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if commitsEditing(event) { commitEditing?(); return true }
-        return super.performKeyEquivalent(with: event)
-    }
-    override func keyDown(with event: NSEvent) {
-        if commitsEditing(event) { commitEditing?(); return }
-        super.keyDown(with: event)
-    }
-}
 @MainActor final class CanvasView: NSView, NSTextViewDelegate {
     let session: EditorSession
     var start: CGPoint?
@@ -35,6 +21,8 @@ struct CanvasHost: NSViewRepresentable {
     var resizing: UUID?
     var editor: NSTextView?
     var textID: UUID?
+    private var inputStorage: NSTextStorage?
+    private var textPreview: DesignPage?
     var precision: PrecisionInput?
     var guides: [SnapGuide] = []
     var containerDrag: ContainerDrag?
@@ -179,7 +167,7 @@ struct CanvasHost: NSViewRepresentable {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
-        let page = session.page
+        let page = textPreview ?? session.page
         renderCache.update(page)
         let key = CanvasArtwork.Key(page: page, bounds: bounds, pan: session.pan, zoom: session.zoom,
                                     grid: session.grid, scale: hypot(c.ctm.a, c.ctm.b), appearance: effectiveAppearance.name)
@@ -192,7 +180,7 @@ struct CanvasHost: NSViewRepresentable {
         c.scaleBy(x: session.zoom, y: session.zoom)
         if canHover { hover?.draw(in: c, zoom: session.zoom) }
         for id in session.selection {
-            guard let n = session.node(id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: session.page) else { continue }
+            guard let n = session.node(id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: page) else { continue }
             c.saveGState()
             for clip in geometry.clips { c.addPath(clip); c.clip() }
             c.setStrokeColor(EditorPalette.accent.cgColor)
@@ -202,7 +190,8 @@ struct CanvasHost: NSViewRepresentable {
             c.addPath(CGPath(rect: geometry.localBounds, transform: &transform))
             c.strokePath()
             if (n.kind != .group || n.isSVGContainer) && n.rotation == 0 && session.editable(id) {
-                let corner = CGPoint(x: n.localEditingSize.width, y: n.localEditingSize.height).applying(transform)
+                let handleSize = id == textID ? editor?.bounds.size ?? n.localEditingSize : n.localEditingSize
+                let corner = CGPoint(x: handleSize.width, y: handleSize.height).applying(transform)
                 let size = 8/session.zoom
                 let handle = CGRect(x: corner.x-size/2, y: corner.y-size/2, width: size, height: size)
                 c.setFillColor(NSColor.white.cgColor)
@@ -267,7 +256,7 @@ struct CanvasHost: NSViewRepresentable {
                 }
                 if event.clickCount == 2, session.node(hit)?.kind == .text {
                     session.selection = [hit]
-                    start = nil; beginText(hit); return
+                    start = nil; beginText(hit, at: convert(event.locationInWindow, from: nil)); return
                 }
                 if let selected = session.selected, selected.rotation != 0 { session.message = "旋转图层请通过检查器修改尺寸" }
             } else {
@@ -364,7 +353,7 @@ struct CanvasHost: NSViewRepresentable {
         start = nil; creation = nil; creationTool = nil; resizing = nil; penPoints = []
         penDragStart = nil; penSegmentIndex = nil
         if beginTextEditing, let id, session.node(id)?.kind == .text {
-            beginText(id)
+            beginText(id, selectingPlaceholder: true)
             if textID == id { textCreationTool = tool; return }
         }
         finishCreation(tool: tool)
@@ -711,24 +700,58 @@ struct CanvasHost: NSViewRepresentable {
     override func magnify(with event: NSEvent) { session.finishInput?(); zoom(to: session.zoom*(1+event.magnification), anchor: convert(event.locationInWindow, from: nil)) }
     func zoom(to value: CGFloat, anchor: CGPoint) { session.finishInput?(); let z = min(10,max(0.01,value)); let ratio = z/session.zoom; session.pan = CGPoint(x: anchor.x-(anchor.x-session.pan.x)*ratio, y: anchor.y-(anchor.y-session.pan.y)*ratio); session.zoom = z; needsDisplay = true }
     func fit() { session.finishInput?(); let rect = CanvasRenderer.bounds(page: session.page); session.zoom = min(2,max(0.05,min((bounds.width-80)/rect.width,(bounds.height-80)/rect.height))); session.pan = CGPoint(x: bounds.midX-rect.midX*session.zoom,y: bounds.midY-rect.midY*session.zoom); needsDisplay = true }
-    func beginText(_ id: UUID) {
-        guard editor == nil, let n = session.node(id), n.kind == .text, session.editable(id),
+    func beginText(_ id: UUID, at point: CGPoint? = nil, selectingPlaceholder: Bool = false) {
+        guard editor == nil, let node = session.node(id), node.kind == .text, session.editable(id),
               let world = SceneGeometry.worldTransform(id: id, in: session.page) else { return }
-        let box = CGRect(origin: .zero, size: n.frame.size).applying(world)
-        // Keep the editor readable even in a zoomed-out or rotated instance.
-        let fontScale = max(12 / max(0.1, n.fontSize), min(256 / max(0.1, n.fontSize), session.zoom * hypot(world.c, world.d)))
-        let frame = CGRect(x: box.minX * session.zoom + session.pan.x, y: box.minY * session.zoom + session.pan.y,
-                           width: max(80, box.width * session.zoom), height: max(40, box.height * session.zoom))
+        let viewport = CGAffineTransform(translationX: session.pan.x, y: session.pan.y)
+            .scaledBy(x: session.zoom, y: session.zoom)
+        let (view, storage) = InlineTextView.make(for: node, transform: world.concatenating(viewport))
         session.beginGesture()
         clearHover()
         textID = id
-        let view = InlineTextView(frame: frame)
+        inputStorage = storage
         view.commitEditing = { [weak self] in self?.finishText(commit: true) }
-        view.isRichText = false; view.allowsUndo = true; view.textContainerInset = .zero; view.textContainer?.lineFragmentPadding = 0; view.delegate = self
-        view.string = n.text; view.typingAttributes = TextLayout.attributes(n); view.font = FontWeights.font(n, scale: fontScale)
-        view.setAccessibilityIdentifier("editor.inlineText"); view.setAccessibilityLabel(L10n.text("编辑文字，Command Return 完成，Escape 取消"))
-        addSubview(view); editor = view; window?.makeFirstResponder(view); view.selectAll(nil); session.message = "Command Return 完成文字编辑 · Escape 取消"
+        view.delegate = self
+        view.setAccessibilityIdentifier("editor.inlineText")
+        view.setAccessibilityLabel(L10n.text("编辑文字，Command Return 完成，Escape 取消"))
+        addSubview(view)
+        editor = view
+        window?.makeFirstResponder(view)
+        if selectingPlaceholder { view.selectAll(nil) }
+        else {
+            let end = view.string.utf16.count
+            let index = point.map { view.characterIndexForInsertion(at: view.convert($0, from: self)) } ?? end
+            view.setSelectedRange(NSRange(location: min(index, end), length: 0))
+        }
+        session.message = "Command Return 完成文字编辑 · Escape 取消"
+        needsDisplay = true
     }
+
+    func textDidChange(_ notification: Notification) {
+        guard let editor, let id = textID, notification.object as? NSTextView === editor,
+              let node = session.node(id), let index = session.document.pages.firstIndex(where: { $0.id == session.pageID })
+        else { return }
+        // Keep the draft in its original stacking order. Masking, backdrop
+        // sampling, opacity and transforms stay identical to the committed layer.
+        var preview = node
+        if node.text == editor.string { textPreview = nil }
+        else {
+            preview.text = editor.string
+            FontWeights.fit(&preview)
+            var draft = session.document
+            draft.updateNode(id: id, onPageAt: index) { $0 = preview }
+            textPreview = draft.pages[index]
+        }
+        if editor.bounds.size != preview.frame.size || node.textBaseline != nil,
+           let view = editor as? InlineTextView,
+           let world = SceneGeometry.worldTransform(id: id, in: textPreview ?? session.page) {
+            let viewport = CGAffineTransform(translationX: session.pan.x, y: session.pan.y)
+                .scaledBy(x: session.zoom, y: session.zoom)
+            view.place(size: preview.frame.size, transform: world.concatenating(viewport))
+        }
+        needsDisplay = true
+    }
+
     func finishText(commit: Bool) {
         guard let editor, let id = textID else { return }
         let shouldRestoreCanvasFocus = window?.firstResponder === editor
@@ -736,7 +759,10 @@ struct CanvasHost: NSViewRepresentable {
             session.updateOnPage(id) { $0.text = editor.string; FontWeights.fit(&$0) }
             session.commitGesture()
         } else { session.cancelGesture() }
-        self.editor = nil; textID = nil; editor.removeFromSuperview()
+        self.editor = nil; textID = nil; textPreview = nil
+        editor.delegate = nil
+        editor.removeFromSuperview()
+        inputStorage = nil
         finishCreation(tool: textCreationTool); textCreationTool = nil
         // Another control may already own focus when it asks Canvas to commit.
         if shouldRestoreCanvasFocus { window?.makeFirstResponder(self) }
