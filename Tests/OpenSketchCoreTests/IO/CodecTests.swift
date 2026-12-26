@@ -74,6 +74,39 @@ private func temporaryPackage() -> URL {
     #expect(throws: (any Error).self) { try DocumentCodec.encode(document) }
 }
 
+@Test func embeddedImagesCanRoundTripBeyondSixteenMiB() throws {
+    // Two individually valid images become more than 16 MiB when encoded as Base64.
+    let image = EmbeddedImage(data: Data(repeating: 42, count: 6 * 1024 * 1024),
+                              mimeType: "image/png", pixelSize: CGSize(width: 1600, height: 1600))
+    let nodes = (0..<2).map { _ in
+        var node = DesignNode(kind: .rectangle)
+        node.image = image
+        return node
+    }
+    let original = DesignDocument(pages: [DesignPage(nodes: nodes)])
+    let url = temporaryPackage()
+    defer { try? FileManager.default.removeItem(at: url) }
+    try DocumentCodec.save(original, to: url)
+    let restored = try DocumentCodec.load(from: url)
+    let matches = restored == original
+    #expect(matches)
+}
+
+@Test func largeDocumentLimitIsIndependentOfSingleInputLimit() throws {
+    #expect(DocumentCodec.maximumDataBytes == 256 * 1024 * 1024)
+    #expect(DocumentCodec.maximumInputBytes == 16 * 1024 * 1024)
+    let image = EmbeddedImage(data: Data(repeating: 42, count: 8 * 1024 * 1024),
+                              mimeType: "image/png", pixelSize: CGSize(width: 2048, height: 2048))
+    let nodes = (0..<25).map { _ in
+        var node = DesignNode(kind: .rectangle)
+        node.image = image
+        return node
+    }
+    #expect(throws: DocumentCodecError.limitExceeded("dataBytes")) {
+        try DocumentCodec.encode(DesignDocument(pages: [DesignPage(nodes: nodes)]))
+    }
+}
+
 @Test func rejectsOversizedDataTreesAndText() throws {
     let valid = DesignDocument()
     #expect(try DocumentCodec.decode(DocumentCodec.encode(valid)) == valid)

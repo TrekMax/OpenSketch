@@ -13,7 +13,8 @@ struct SketchImport: Sendable {
 final class SketchImporter {
     private typealias Object = [String: Any]
     private let url: URL
-    private var budget = 48 * 1024 * 1024
+    // Count the original bytes of every referenced member, including repeated images.
+    private var budget = DocumentCodec.maximumDataBytes
     private var layerCount = 0
     private var imageCount = 0
     private var notices: [String] = []
@@ -24,14 +25,15 @@ final class SketchImporter {
 
     private func read(_ member: String, maximum: Int) throws -> Data {
         guard Date() < deadline else { throw EditorError.invalid("Sketch 文件读取超时") }
+        guard budget > 0 else { throw DocumentCodecError.limitExceeded("Sketch entry") }
         let data = try SketchFileInspector.read(url, member: member, limit: min(maximum, budget))
         budget -= data.count
         return data
     }
 
     private func object(_ member: String) throws -> Object {
-        let data = try read(member, maximum: DocumentCodec.maximumDataBytes)
-        try DocumentCodec.checkJSONEnvelope(data, maximumBytes: DocumentCodec.maximumDataBytes)
+        let data = try read(member, maximum: DocumentCodec.maximumInputBytes)
+        try DocumentCodec.checkJSONEnvelope(data, maximumBytes: DocumentCodec.maximumInputBytes)
         guard let json = try JSONSerialization.jsonObject(with: data) as? Object else { throw invalid }
         return json
     }

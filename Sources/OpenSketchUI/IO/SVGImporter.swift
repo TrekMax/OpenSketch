@@ -8,12 +8,12 @@ import OpenSketchCore
 @MainActor enum SVGImporter {
     static func readData(from url: URL) throws -> Data {
         let info = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
-        guard info.isRegularFile == true, let size = info.fileSize, size <= DocumentCodec.maximumDataBytes else { throw SVGParseError.limitExceeded }
+        guard info.isRegularFile == true, let size = info.fileSize, size <= DocumentCodec.maximumInputBytes else { throw SVGParseError.limitExceeded }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var result = Data()
         while let chunk = try handle.read(upToCount: 64 * 1024), !chunk.isEmpty {
-            guard result.count + chunk.count <= DocumentCodec.maximumDataBytes else { throw SVGParseError.limitExceeded }
+            guard result.count + chunk.count <= DocumentCodec.maximumInputBytes else { throw SVGParseError.limitExceeded }
             result.append(chunk)
         }
         return result

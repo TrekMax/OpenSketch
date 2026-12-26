@@ -44,6 +44,10 @@ import OpenSketchCore
         case DocumentCodecError.unsupportedFormat: return text("不支持此文档格式。", language: language)
         case DocumentCodecError.unsupportedVersion(let version):
             return format("此文档使用版本 %d，当前支持版本 %d。", version, DesignDocument.currentVersion, language: language)
+        case DocumentCodecError.limitExceeded("Sketch entry"):
+            return format("Sketch 解压内容超限。元数据最多 1 MiB，单个页面或文档 JSON 最多 16 MiB，单张图片最多 8 MiB，页面、文档和图片合计最多 %d MiB。请拆分文件或压缩图片。", DocumentCodec.maximumDataBytes / (1024 * 1024), language: language)
+        case DocumentCodecError.limitExceeded("dataBytes"):
+            return format("OpenSketch 文档编码后超过 %d MiB。请减少页面或压缩图片。", DocumentCodec.maximumDataBytes / (1024 * 1024), language: language)
         case DocumentCodecError.limitExceeded: return text("文档内容超出格式或大小限制", language: language)
         case DocumentCodecError.invalidContent, is DecodingError: return text("文档数据无效", language: language)
         case LayerEditError.invalidSelection: return text("请选择适用的图层", language: language)

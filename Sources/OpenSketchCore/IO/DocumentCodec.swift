@@ -5,7 +5,10 @@ public enum DocumentCodecError: Error, Equatable {
 }
 
 public enum DocumentCodec {
-    public static let maximumDataBytes = 16 * 1024 * 1024
+    /// Native document.json includes Base64-encoded bitmap data.
+    public static let maximumDataBytes = 256 * 1024 * 1024
+    /// A single foreign JSON member, SVG source or pasteboard payload.
+    package static let maximumInputBytes = 16 * 1024 * 1024
     public static let maximumNodeCount = 50_000
     public static let maximumDepth = 64
     public static let maximumPathCommands = 200_000
@@ -107,6 +110,7 @@ public enum DocumentCodec {
         var ids = Set<UUID>()
         var nodeCount = 0
         var commandCount = 0
+        var encodedImageBytes = 0
 
         func unique(_ id: UUID) throws {
             guard ids.insert(id).inserted else { throw DocumentCodecError.invalidContent("duplicateID") }
@@ -183,6 +187,9 @@ public enum DocumentCodec {
                     guard image.data.count <= 8 * 1024 * 1024, ["image/png", "image/jpeg"].contains(image.mimeType),
                           image.pixelSize.width > 0, image.pixelSize.height > 0,
                           image.pixelSize.width * image.pixelSize.height <= 16_000_000 else { throw DocumentCodecError.invalidContent("image") }
+                    // Reject repeated large images before JSONEncoder allocates their Base64 copies.
+                    encodedImageBytes += ((image.data.count + 2) / 3) * 4
+                    guard encodedImageBytes <= maximumDataBytes else { throw DocumentCodecError.limitExceeded("dataBytes") }
                     try number(image.pixelSize.width, in: 1...16384, field: "imageSize")
                     try number(image.pixelSize.height, in: 1...16384, field: "imageSize")
                     try string(image.preserveAspectRatio)

@@ -22,7 +22,7 @@ final class SVGResources: NSObject, XMLParserDelegate {
     private var namespaces = SVGNamespaces()
 
     static func read(_ data: Data) throws -> SVGResources {
-        guard data.count <= DocumentCodec.maximumDataBytes else { throw SVGParseError.limitExceeded }
+        guard data.count <= DocumentCodec.maximumInputBytes else { throw SVGParseError.limitExceeded }
         let result = SVGResources(), parser = XMLParser(data: data)
         parser.shouldResolveExternalEntities = false
         parser.shouldProcessNamespaces = true

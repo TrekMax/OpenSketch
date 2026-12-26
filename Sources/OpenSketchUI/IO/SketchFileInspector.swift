@@ -17,19 +17,35 @@ enum SketchFileInspector {
         process.standardOutput = pipe; process.standardError = FileHandle.nullDevice
         try process.run(); try? pipe.fileHandleForWriting.close()
         let fd = pipe.fileHandleForReading.fileDescriptor
-        let flags = fcntl(fd, F_GETFL); _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
-        defer { if process.isRunning { kill(process.processIdentifier, SIGKILL) }; process.waitUntilExit(); try? pipe.fileHandleForReading.close() }
-        var data = Data(), bytes = [UInt8](repeating: 0, count: 8192)
-        let deadline = Date().addingTimeInterval(3)
-        while true {
-            guard Date() < deadline else { throw EditorError.invalid("Sketch 文件读取超时") }
-            let count = Darwin.read(fd, &bytes, bytes.count)
-            if count > 0 { guard data.count + count <= limit else { throw DocumentCodecError.limitExceeded("Sketch entry") }; data.append(contentsOf: bytes.prefix(count)) }
-            else if count == 0 { break }
-            else if errno == EAGAIN { Thread.sleep(forTimeInterval: 0.005) }
-            else { throw EditorError.invalid("Sketch 文件读取失败") }
+        defer {
+            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            process.waitUntilExit()
+            try? pipe.fileHandleForReading.close()
         }
-        while process.isRunning { guard Date() < deadline else { throw EditorError.invalid("Sketch 文件读取超时") }; Thread.sleep(forTimeInterval: 0.005) }; process.waitUntilExit(); guard process.terminationStatus == 0 else { throw EditorError.invalid("Sketch 文件无效或缺少资源") }
+        var data = Data(), bytes = [UInt8](repeating: 0, count: 64 * 1024)
+        var input = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+        let deadline = ProcessInfo.processInfo.systemUptime + 3
+        // This is the pipe's only reader. Wait for data or EOF without sleeping
+        // between chunks, which can consume the timeout on large page JSON.
+        while true {
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            guard remaining > 0 else { throw EditorError.invalid("Sketch 文件读取超时") }
+            let ready = Darwin.poll(&input, 1, Int32(ceil(remaining * 1000)))
+            if ready < 0 && errno == EINTR { continue }
+            guard ready >= 0 else { throw EditorError.invalid("Sketch 文件读取失败") }
+            guard ready > 0 else { throw EditorError.invalid("Sketch 文件读取超时") }
+            let count = Darwin.read(fd, &bytes, bytes.count)
+            if count < 0 && errno == EINTR { continue }
+            guard count >= 0 else { throw EditorError.invalid("Sketch 文件读取失败") }
+            if count == 0 { break }
+            guard data.count + count <= limit else { throw DocumentCodecError.limitExceeded("Sketch entry") }
+            data.append(bytes, count: count)
+        }
+        while process.isRunning {
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw EditorError.invalid("Sketch 文件读取超时") }
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+        guard process.terminationStatus == 0 else { throw EditorError.invalid("Sketch 文件无效或缺少资源") }
         return data
     }
 }

@@ -315,7 +315,8 @@ init 将初始文档作为已保存快照。新建未命名空文档初始为干
 
 ```swift
 enum DocumentCodec {
-    static let maximumDataBytes: Int       // 16 MiB
+    static let maximumDataBytes: Int       // 256 MiB，原生 document.json
+    package static let maximumInputBytes: Int // 16 MiB，单个外部 JSON、SVG 或剪贴板输入
     static let maximumNodeCount: Int       // 50,000 (全部页面合计)
     static let maximumDepth: Int           // 64 (根节点深度 1)
     static let maximumPathCommands: Int    // 200,000 (全部节点合计)

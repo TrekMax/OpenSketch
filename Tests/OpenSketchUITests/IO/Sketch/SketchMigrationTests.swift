@@ -72,11 +72,43 @@ import OpenSketchCore
         #expect(app.workspace.currentID == id && app.workspace.documents.count == 1)
     }
 
+    @Test func memberReadsStopAtTheExactLimitAndExplainOversize() throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = try fixture()
+        let member = "pages/p1.json"
+        let bytes = try Data(contentsOf: dir.appendingPathComponent(member))
+        #expect(try SketchFileInspector.read(file, member: member, limit: bytes.count) == bytes)
+        #expect(throws: DocumentCodecError.limitExceeded("Sketch entry")) {
+            try SketchFileInspector.read(file, member: member, limit: bytes.count - 1)
+        }
+        let input = L10n.errorDescription(DocumentCodecError.limitExceeded("Sketch entry"), language: .simplifiedChinese)
+        let output = L10n.errorDescription(DocumentCodecError.limitExceeded("dataBytes"), language: .simplifiedChinese)
+        #expect(input.contains("Sketch") && input.contains("256 MiB"))
+        #expect(output.contains("256 MiB") && output != input)
+    }
+
     @Test func fileMenuOffersEditableImport() throws {
         _ = NSApplication.shared
         let app = AppController()
         app.makeMenus()
         #expect(app.applicationMenu?.items.flatMap { $0.submenu?.items ?? [] }.contains { $0.action == NSSelectorFromString("chooseSketch:") } == true)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_IOS26_KIT"] != nil))
+    func largeLibraryImportsAndReopensWithAllBitmaps() throws {
+        let path = try #require(ProcessInfo.processInfo.environment["OPENSKETCH_IOS26_KIT"])
+        let result = try SketchImporter(URL(fileURLWithPath: path)).load()
+        #expect(result.version == 182)
+        #expect(result.document.pages.count == 33)
+        let nodes = result.document.pages.flatMap { SceneGeometry.traversal(in: $0) }
+        #expect(nodes.filter { $0.image != nil }.count == 145)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let copy = dir.appendingPathComponent("imported.opensketch")
+        try DocumentCodec.save(result.document, to: copy)
+        let reopened = try DocumentCodec.load(from: copy)
+        let matches = reopened == result.document
+        #expect(matches)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_LOCAL_SKETCH"] == "1"))

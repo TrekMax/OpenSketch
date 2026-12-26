@@ -225,7 +225,7 @@ import OpenSketchCore
         NSPasteboard.general.clearContents(); NSPasteboard.general.setData(data, forType: .init("org.opensketch.nodes"))
     }
     func paste() {
-        guard let data = NSPasteboard.general.data(forType: .init("org.opensketch.nodes")), data.count <= DocumentCodec.maximumDataBytes,
+        guard let data = NSPasteboard.general.data(forType: .init("org.opensketch.nodes")), data.count <= DocumentCodec.maximumInputBytes,
               let nodes = try? JSONDecoder().decode([DesignNode].self, from: data) else { return }
         let cloned = nodes.map { $0.cloned() }
         let probe = DesignDocument(pages: [DesignPage(nodes: cloned)])

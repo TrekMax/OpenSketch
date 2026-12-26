@@ -451,6 +451,8 @@
 "迁移报告" = "Migration Report";
 "Sketch 迁移报告" = "Sketch Migration Report";
 "请使用 .opensketch 格式另存。" = "Save a copy in .opensketch format.";
+"Sketch 解压内容超限。元数据最多 1 MiB，单个页面或文档 JSON 最多 16 MiB，单张图片最多 8 MiB，页面、文档和图片合计最多 %d MiB。请拆分文件或压缩图片。" = "Sketch import limit exceeded. Metadata is limited to 1 MiB, each page or document JSON to 16 MiB, each image to 8 MiB, and pages, document and images together to %d MiB. Split the file or compress its images.";
+"OpenSketch 文档编码后超过 %d MiB。请减少页面或压缩图片。" = "The encoded OpenSketch document exceeds %d MiB. Remove pages or compress images.";
 "Sketch 文件读取超时" = "Sketch read timed out.";
 "Sketch 文件读取失败" = "Could not read the Sketch file.";
 "Sketch 文件无效或缺少资源" = "Invalid Sketch file or missing resource.";

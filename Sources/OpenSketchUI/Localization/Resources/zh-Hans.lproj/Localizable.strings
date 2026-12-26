@@ -451,6 +451,8 @@
 "迁移报告" = "迁移报告";
 "Sketch 迁移报告" = "Sketch 迁移报告";
 "请使用 .opensketch 格式另存。" = "请使用 .opensketch 格式另存。";
+"Sketch 解压内容超限。元数据最多 1 MiB，单个页面或文档 JSON 最多 16 MiB，单张图片最多 8 MiB，页面、文档和图片合计最多 %d MiB。请拆分文件或压缩图片。" = "Sketch 解压内容超限。元数据最多 1 MiB，单个页面或文档 JSON 最多 16 MiB，单张图片最多 8 MiB，页面、文档和图片合计最多 %d MiB。请拆分文件或压缩图片。";
+"OpenSketch 文档编码后超过 %d MiB。请减少页面或压缩图片。" = "OpenSketch 文档编码后超过 %d MiB。请减少页面或压缩图片。";
 "Sketch 文件读取超时" = "Sketch 文件读取超时";
 "Sketch 文件读取失败" = "Sketch 文件读取失败";
 "Sketch 文件无效或缺少资源" = "Sketch 文件无效或缺少资源";

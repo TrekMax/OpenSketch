@@ -13,7 +13,7 @@ import OpenSketchCore
         try data.write(to: file)
         #expect(try SVGImporter.readData(from: file) == data)
         let handle = try FileHandle(forWritingTo: file)
-        try handle.truncate(atOffset: UInt64(DocumentCodec.maximumDataBytes + 1)); try handle.close()
+        try handle.truncate(atOffset: UInt64(16 * 1024 * 1024 + 1)); try handle.close()
         #expect(throws: (any Error).self) { try SVGImporter.readData(from: file) }
     }
     @Test func textExpansionBudgetFailsBeforePublishingHugeCharacterArrays() {
