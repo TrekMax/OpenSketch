@@ -17,7 +17,7 @@ import OpenSketchCore
         for shadow in node.style.shadows ?? [] where !shadow.inner {
             bounds = bounds.union(shadow.bounds(for: path.boundingBoxOfPath))
         }
-        if node.style.stroke != nil || node.style.strokeGradient != nil, node.style.strokeWidth > 0 { bounds = bounds.union(path.copy(strokingWithWidth: node.style.strokeWidth, lineCap: node.style.strokeLineCap.cg, lineJoin: node.style.strokeLineJoin.cg, miterLimit: CGFloat(node.style.miterLimit)).boundingBoxOfPath) }
+        if node.style.stroke != nil || node.style.strokeGradient != nil, node.style.strokeWidth > 0 { bounds = bounds.union(SceneGeometry.strokeOutline(path, style: node.style).boundingBoxOfPath) }
         return bounds
     }
     static func selectionGeometry(id: UUID, page: DesignPage) -> SelectionGeometry? {
@@ -62,16 +62,32 @@ import OpenSketchCore
         let path: CGPath = switch node.kind {
         case .ellipse: CGPath(ellipseIn: rect, transform: nil)
         case .path: SceneGeometry.cgPath(for: node.path)
-        case .text: TextLayout.outline(node)
+        case .text:
+            node.style.backdrops != nil || node.style.shadows != nil || node.style.fillPattern != nil ||
+                node.style.lowerFills != nil || node.style.linearGradient != nil || node.style.stroke != nil ||
+                node.style.strokeGradient != nil ? TextLayout.outline(node) : CGMutablePath()
         default: CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         }
         let silhouette = node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path
         for shadow in node.style.shadows ?? [] where !shadow.inner {
             MaterialRenderer.shadow(shadow, path: silhouette, in: c)
         }
+        var tinted = false
         if let effects = node.style.backdrops, let background {
-            MaterialRenderer.backdrop(effects, path: silhouette, source: background, in: c)
+            let simple = node.image == nil && node.style.lowerFills == nil && node.style.linearGradient == nil &&
+                node.style.fillPattern == nil && node.style.stroke == nil && node.style.strokeGradient == nil
+            tinted = MaterialRenderer.backdrop(effects, path: silhouette, source: background, in: c,
+                tint: simple ? node.style.fill : nil, blend: node.style.fillBlend ?? .normal)
         }
+        if !tinted { drawPaints(node, rect: rect, path: path, in: c) }
+        if node.kind == .frame && node.clipsContent { c.clip(to: rect) }
+        for child in node.children { draw(child, in: c, visible: visible) }
+        for shadow in node.style.shadows ?? [] where shadow.inner {
+            MaterialRenderer.shadow(shadow, path: silhouette, in: c)
+        }
+    }
+
+    private static func drawPaints(_ node: DesignNode, rect: CGRect, path: CGPath, in c: CGContext) {
         if let image = node.image,
            let source = CGImageSourceCreateWithData(image.data as CFData, nil), let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil),
            let mapping = try? SVGCoordinates.viewport(CGRect(origin: .zero, size: image.pixelSize), size: image.viewportSize ?? rect.size, aspect: image.preserveAspectRatio) {
@@ -80,7 +96,10 @@ import OpenSketchCore
             c.clip(to:CGRect(origin:.zero,size:image.viewportSize ?? rect.size)); c.concatenate(mapping)
             c.translateBy(x: 0, y: image.pixelSize.height); c.scaleBy(x: 1, y: -1)
             c.draw(cgImage, in: CGRect(origin: .zero, size: image.pixelSize)); c.restoreGState()
-        } else if node.kind == .text && node.style.fillPattern == nil && node.style.lowerFills == nil && node.style.linearGradient == nil && node.style.stroke == nil && node.style.strokeGradient == nil { TextLayout.draw(node) }
+        } else if node.kind == .text && node.style.fillPattern == nil && node.style.lowerFills == nil && node.style.linearGradient == nil && node.style.stroke == nil && node.style.strokeGradient == nil {
+            if let blend = node.style.fillBlend { c.setBlendMode(modes[blend.rawValue]) }
+            TextLayout.draw(node)
+        }
         else {
             func paint(_ layer: FillLayer) {
                 c.saveGState()
@@ -116,12 +135,8 @@ import OpenSketchCore
                 c.setFillColor(stroke.nsColor.cgColor); c.addPath(SceneGeometry.strokeOutline(path, style: node.style)); c.fillPath()
             }
         }
-        if node.kind == .frame && node.clipsContent { c.clip(to: rect) }
-        for child in node.children { draw(child, in: c, visible: visible) }
-        for shadow in node.style.shadows ?? [] where shadow.inner {
-            MaterialRenderer.shadow(shadow, path: silhouette, in: c)
-        }
     }
+
     private static func drawGradient(_ gradient: OpenSketchCore.LinearGradient, clippedTo path: CGPath, rect: CGRect, in c: CGContext) {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
         let colors = gradient.stops.compactMap { stop in
@@ -192,7 +207,10 @@ import OpenSketchCore
                     if bounds.isNull || bounds.isEmpty { continue }
                     inheritedClip = bounds.intersection(clip ?? .infinite)
                 }
-                var b = n.kind == .group && n.filter == nil && n.mask == nil ? CGRect.null : localBounds(n).applying(world)
+                let emptyGroup = n.kind == .group && n.filter == nil && n.mask == nil &&
+                    n.style.fill == nil && n.style.fillPattern == nil && n.style.linearGradient == nil &&
+                    n.style.lowerFills == nil && n.style.shadows == nil && n.style.backdrops == nil && n.style.stroke == nil
+                var b = emptyGroup ? CGRect.null : localBounds(n).applying(world)
                 if let inheritedClip { b = b.intersection(inheritedClip) }; result = result.union(b)
                 let childClip = n.kind == .frame && n.clipsContent ? CGRect(origin: .zero, size: n.frame.size).applying(world).intersection(inheritedClip ?? .infinite) : inheritedClip
                 visit(n.children, parent: world, clip: childClip)
@@ -202,6 +220,3 @@ import OpenSketchCore
         return result.isNull || result.isEmpty ? CGRect(origin: .zero, size: page.size) : result.integral
     }
 }
-
-private extension StrokeLineCap { var cg: CGLineCap { switch self { case .butt: .butt; case .round: .round; case .square: .square } } }
-private extension StrokeLineJoin { var cg: CGLineJoin { switch self { case .miter: .miter; case .round: .round; case .bevel: .bevel } } }

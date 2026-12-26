@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 import OpenSketchCore
 
 @MainActor enum SVGExporter {
@@ -58,6 +59,24 @@ import OpenSketchCore
                 paint.style.strokeGradient = nil
                 output += styled(paint, prefix: "paint-\(index)-")
             }
+        }
+        // SVG strokes are centered. An explicit band preserves inside and
+        // outside alignment, including the original corner radii and dashes.
+        if let position = node.style.strokePosition, position != .center,
+           let stroke = node.style.stroke, node.style.strokeGradient == nil, node.style.strokeWidth > 0 {
+            let rect = CGRect(origin: .zero, size: node.frame.size)
+            let radius = min(node.style.cornerRadius, min(rect.width, rect.height) / 2)
+            let geometry: CGPath = switch node.kind {
+            case .ellipse: CGPath(ellipseIn: rect, transform: nil)
+            case .path: SceneGeometry.cgPath(for: node.path)
+            case .text: TextLayout.outline(node)
+            default: CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            }
+            var content = node
+            content.style.stroke = nil
+            let band = SceneGeometry.strokeOutline(geometry, style: node.style)
+            return output + styled(content, prefix: "gradient-") +
+                "<path d=\"\(path(NodeClip.vectorPath(band)))\" fill=\"\(color(stroke))\" fill-opacity=\"\(number(stroke.alpha))\"/>"
         }
         return output + styled(node, prefix: "gradient-")
     }

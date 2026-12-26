@@ -48,6 +48,17 @@ import OpenSketchCore
         #expect(rgba(pic,40,40)[3] >= 250)
     }
 
+    @Test func extraSamplingControlsWhetherOutsideColorEntersLens() throws {
+        for margin in [0, 16] {
+            let blur: Layer = ["type":3,"radius":8,"extraSamplingRegion":margin,"isEnabled":true]
+            let pic = try render([box("red",0,0,80,["fills":[["color":red]]]),
+                                  box("blue",40,0,80,["fills":[["color":blue]]]),
+                                  box("lens",20,20,20,["blurs":[blur]])])
+            let blueValue = rgba(pic,39,30)[2]
+            #expect(margin == 0 ? blueValue == 0 : blueValue > 50)
+        }
+    }
+
     @Test func offCenterBackdropKeepsOrientationAndDesaturates() throws {
         let effect: Layer = ["type":3,"radius":2,"saturation":0,"brightness":1,"isEnabled":true]
         let image = try render([box("red",0,0,80,["fills":[["color":red]]]),

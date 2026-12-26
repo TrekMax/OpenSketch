@@ -17,8 +17,27 @@ import OpenSketchCore
     static func measure(_ node: DesignNode) -> CGSize { let (storage, manager, container) = layout(node); return withExtendedLifetime(storage) { manager.usedRect(for: container).size } }
     static func outline(_ node: DesignNode) -> CGPath {
         let result = CGMutablePath()
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: node.text, attributes: attributes(node)))
-        let baseline = node.textBaseline ?? node.fontSize
+        if let baseline = node.textBaseline {
+            append(NSAttributedString(string: node.text, attributes: attributes(node)),
+                   at: CGPoint(x: 0, y: baseline), snap: false, to: result)
+        } else {
+            // Use the same line fragments and baselines as the editable text,
+            // including paragraph alignment and explicit or soft line breaks.
+            let (storage, manager, container) = layout(node)
+            let range = manager.glyphRange(for: container)
+            manager.enumerateLineFragments(forGlyphRange: range) { rect, _, _, glyphs, _ in
+                guard glyphs.length > 0 else { return }
+                let offset = manager.location(forGlyphAt: glyphs.location)
+                let chars = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+                append(storage.attributedSubstring(from: chars),
+                       at: CGPoint(x: rect.minX + offset.x, y: rect.minY + offset.y), snap: node.style.backdrops != nil, to: result)
+            }
+        }
+        return result
+    }
+
+    private static func append(_ string: NSAttributedString, at origin: CGPoint, snap: Bool, to result: CGMutablePath) {
+        let line = CTLineCreateWithAttributedString(string)
         for run in CTLineGetGlyphRuns(line) as! [CTRun] {
             let count = CTRunGetGlyphCount(run)
             var glyphs = [CGGlyph](repeating: 0, count: count), positions = [CGPoint](repeating: .zero, count: count)
@@ -29,11 +48,13 @@ import OpenSketchCore
             let ctFont = font as! CTFont
             for i in 0..<count {
                 guard let path = CTFontCreatePathForGlyph(ctFont, glyphs[i], nil) else { continue }
-                var transform = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: positions[i].x, ty: baseline - positions[i].y)
+                // Sketch's backdrop stencil snaps glyph origins to the layout
+                // grid. Ordinary text and SVG retain fractional advances.
+                let x = origin.x + positions[i].x
+                var transform = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: snap ? floor(x) : x, ty: origin.y - positions[i].y)
                 if let local = path.copy(using: &transform) { result.addPath(local) }
             }
         }
-        return result
     }
     static func draw(_ node: DesignNode) {
         guard node.style.fill != nil else { return }

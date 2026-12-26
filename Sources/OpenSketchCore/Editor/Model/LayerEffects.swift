@@ -27,13 +27,15 @@ public struct BackdropEffect: Codable, Equatable, Sendable {
     public var radius: Double
     public var saturation: Double
     public var brightness: Double
+    public var extraSamplingRegion: Double?
     public var glass: Bool
     public var distortion: Double
     public var depth: Double
     public var lighting: Bool
 
     public init(radius: Double, saturation: Double, brightness: Double, glass: Bool,
-                distortion: Double, depth: Double, lighting: Bool) {
+                distortion: Double, depth: Double, lighting: Bool, extraSamplingRegion: Double? = nil) {
+        self.extraSamplingRegion = extraSamplingRegion
         self.radius = radius
         self.saturation = saturation
         self.brightness = brightness

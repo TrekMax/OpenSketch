@@ -342,7 +342,10 @@ final class SketchImporter {
                 c.alpha *= (layer["contextSettings"] as? Object)?["opacity"] as? Double ?? 1
                 paint.stroke = c
                 paint.strokeWidth = layer["thickness"] as? Double ?? 1
-                if layer["position"] as? Int != 0 { note(name, "border.position") }
+                if let raw = layer["position"] as? Int, raw != 0 {
+                    paint.strokePosition = StrokePosition(rawValue: raw)
+                    if paint.strokePosition == nil { note(name, "border.position") }
+                }
             } else { note(name, key) }
         }
         let points = item["points"] as? [Object] ?? []
@@ -380,7 +383,9 @@ final class SketchImporter {
             }
             result.fontName = font?["name"] as? String ?? "Helvetica Neue"
             result.fontSize = font?["size"] as? Double ?? 14
-            result.style.fill = color(attrs?["MSAttributedStringColorAttribute"]) ?? paint.fill ?? .black
+            if paint.fill == nil && paint.linearGradient == nil && paint.fillPattern == nil {
+                result.style.fill = color(attrs?["MSAttributedStringColorAttribute"]) ?? .black
+            }
             if runs.count > 1 { note(name, "richText") }
         } else if kind == .path {
             result.path = try path(points, size: frame.size, closed: item["isClosed"] as? Bool ?? false)
@@ -430,7 +435,8 @@ final class SketchImporter {
                 backdrops.append(BackdropEffect(radius: radius, saturation: layer["saturation"] as? Double ?? 1,
                     brightness: layer["brightness"] as? Double ?? 1, glass: kind == 4,
                     distortion: layer["distortion"] as? Double ?? 0.6, depth: layer["depth"] as? Double ?? 0.5,
-                    lighting: layer["skipLightingEffects"] as? Bool != true))
+                    lighting: layer["skipLightingEffects"] as? Bool != true,
+                    extraSamplingRegion: layer["extraSamplingRegion"] as? Double))
                 if kind == 4 { note(node.name, "glass.approximation") }
             default: note(node.name, "blur.type")
             }

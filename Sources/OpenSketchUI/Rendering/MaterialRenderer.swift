@@ -74,28 +74,39 @@ import OpenSketchCore
         c.fill(rect)
     }
 
-    static func backdrop(_ effects: [BackdropEffect], path: CGPath, source: CGImage, in c: CGContext) {
+    static func backdrop(_ effects: [BackdropEffect], path: CGPath, source: CGImage, in c: CGContext,
+                         tint: RGBAColor?, blend: FillBlend) -> Bool {
         let transform = c.ctm
         let scale = max(hypot(transform.a, transform.b), hypot(transform.c, transform.d))
-        let margin = min(2048, effects.reduce(0.0) { $0 + $1.radius * scale * 1.5 })
+        let margin = (effects.compactMap(\.extraSamplingRegion).max() ?? 0) * scale
         let target = path.boundingBoxOfPath.applying(transform)
         let extent = CGRect(x: 0, y: 0, width: source.width, height: source.height)
         let region = target.insetBy(dx: -margin, dy: -margin).integral.intersection(extent)
         guard !region.isNull, target.intersects(extent),
               let crop = source.cropping(to: CGRect(x: region.minX, y: extent.height - region.maxY,
                                                     width: region.width, height: region.height)),
-              let surface = bitmap(region.size, scale: 1) else { return }
+              let surface = bitmap(region.size, scale: 1) else { return false }
         let bounds = CGRect(x: 0, y: 0, width: surface.width, height: surface.height)
         surface.draw(crop, in: bounds)
         for effect in effects {
-            guard blur(surface, radius: effect.radius * scale * bounds.width / region.width) != nil else { return }
+            // A backdrop's radius approximates sigma, unlike a shadow's
+            // diameter. Calibrate the three box widths against Sketch previews.
+            let radius = (5.0 / 3) * effect.radius * scale * bounds.width / region.width
+            guard blur(surface, radius: radius) != nil else { return false }
             if effect.saturation != 1 || effect.brightness != 1 { adjust(surface, effect) }
         }
-        guard let result = surface.makeImage() else { return }
+        if let tint {
+            surface.setBlendMode(CanvasRenderer.modes[blend.rawValue])
+            surface.setFillColor(tint.nsColor.cgColor)
+            surface.fill(bounds)
+        }
+        guard let result = surface.makeImage() else { return false }
         c.saveGState()
         defer { c.restoreGState() }
         c.addPath(path)
         c.clip()
+        // Clip the composited paint once. Clipping the tint and the backdrop
+        // separately doubles the coverage on antialiased glyph edges.
         c.concatenate(transform.inverted())
         let lens = effects.last(where: { $0.glass })
         let zoom = min(0.18, max(-0.18, (lens?.depth ?? 0) * (lens?.distortion ?? 0) * 0.12))
@@ -110,6 +121,7 @@ import OpenSketchCore
             c.addPath(path)
             c.strokePath()
         }
+        return tint != nil
     }
 
     private static func adjust(_ surface: CGContext, _ effect: BackdropEffect) {

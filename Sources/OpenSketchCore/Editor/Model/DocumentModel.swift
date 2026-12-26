@@ -115,6 +115,7 @@ public struct RadialGradientGeometry: Codable, Equatable, Sendable {
     }
 }
 
+public enum StrokePosition: Int, Codable, Sendable { case center, inside, outside }
 public enum StrokeLineCap: String, Codable, CaseIterable, Sendable { case butt, round, square }
 public enum StrokeLineJoin: String, Codable, CaseIterable, Sendable { case miter, round, bevel }
 
@@ -170,6 +171,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     public var fillPattern: ImagePattern?
     public var shadows: [LayerShadow]?
     public var backdrops: [BackdropEffect]?
+    public var strokePosition: StrokePosition?
     public var lowerFills: [FillLayer]?
     public var fillBlend: FillBlend?
     public var compositeBlend: FillBlend?
@@ -207,6 +209,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
         case fillPattern
         case shadows
         case backdrops
+        case strokePosition
         case lowerFills, fillBlend, compositeBlend, fill, linearGradient, strokeGradient, stroke, strokeWidth, opacity, cornerRadius
         case strokeLineCap, strokeLineJoin, miterLimit, dashArray, dashOffset, evenOddFill, nonScalingStroke
     }
@@ -216,6 +219,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
         fillPattern = try container.decodeIfPresent(ImagePattern.self, forKey: .fillPattern)
         shadows = try container.decodeIfPresent([LayerShadow].self, forKey: .shadows)
         backdrops = try container.decodeIfPresent([BackdropEffect].self, forKey: .backdrops)
+        strokePosition = try container.decodeIfPresent(StrokePosition.self, forKey: .strokePosition)
         lowerFills = try container.decodeIfPresent([FillLayer].self, forKey: .lowerFills)
         compositeBlend = try container.decodeIfPresent(FillBlend.self, forKey: .compositeBlend)
         fillBlend = try container.decodeIfPresent(FillBlend.self, forKey: .fillBlend)
@@ -274,7 +278,16 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var isVisible: Bool
     public var isLocked: Bool
     public var clipsContent: Bool
-    public var style: NodeStyle
+    // Keep recursive node frames small. The wrapper is value-semantic and
+    // does not add a key or wrapper to the on-disk style representation.
+    private indirect enum StyleStorage: Equatable, Sendable {
+        case value(NodeStyle)
+    }
+    private var storedStyle: StyleStorage
+    public var style: NodeStyle {
+        get { switch storedStyle { case .value(let style): return style } }
+        set { storedStyle = .value(newValue) }
+    }
     public var text: String
     public var fontName: String
     public var fontWeight: Int?
@@ -307,7 +320,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         self.id = id; self.name = name; self.kind = kind; self.frame = frame; self.rotation = rotation
         self.affineTransform = nil; self.isSVGContainer = false; self.svgContainerBaseSize = nil
         self.isVisible = isVisible; self.isLocked = isLocked; self.clipsContent = clipsContent
-        self.style = style ?? .default(for: kind); self.text = text; self.fontName = fontName
+        self.storedStyle = .value(style ?? .default(for: kind)); self.text = text; self.fontName = fontName
         self.fontSize = fontSize; self.textAlignment = textAlignment; self.path = path; self.children = children
         self.booleanSource = nil
         self.componentDefinitionID = nil; self.sharedStyleID = nil; self.stackLayout = nil; self.constraints = nil
@@ -319,8 +332,25 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform, isSVGContainer, svgContainerBaseSize
     }
 
+    private static func decodeStyle(_ c: KeyedDecodingContainer<CodingKeys>, kind: NodeKind) throws -> StyleStorage {
+        .value(try c.decodeIfPresent(NodeStyle.self, forKey: .style) ?? .default(for: kind))
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        // Reject over-depth trees before decoding the next style or descendant.
+        // Page roots start at nodes[], component roots at root, and masks
+        // insert extra container keys that are not themselves design nodes.
+        let keys = c.codingPath
+        if keys.count >= DocumentCodec.maximumDepth {
+            let depth = keys.reduce(0) { count, key in
+                switch key.stringValue {
+                case "nodes", "children", "operands", "root": return count + 1
+                default: return count
+                }
+            }
+            guard depth <= DocumentCodec.maximumDepth else { throw DocumentCodecError.limitExceeded("nodeDepth") }
+        }
         id = try c.decode(UUID.self, forKey: .id); name = try c.decode(String.self, forKey: .name)
         kind = try c.decode(NodeKind.self, forKey: .kind); frame = try c.decode(CGRect.self, forKey: .frame)
         rotation = try c.decodeIfPresent(Double.self, forKey: .rotation) ?? 0
@@ -328,7 +358,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         isVisible = try c.decodeIfPresent(Bool.self, forKey: .isVisible) ?? true
         isLocked = try c.decodeIfPresent(Bool.self, forKey: .isLocked) ?? false
         clipsContent = try c.decodeIfPresent(Bool.self, forKey: .clipsContent) ?? false
-        style = try c.decodeIfPresent(NodeStyle.self, forKey: .style) ?? .default(for: kind)
+        storedStyle = try Self.decodeStyle(c, kind: kind)
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
         fontName = try c.decodeIfPresent(String.self, forKey: .fontName) ?? "Helvetica Neue"
         fontWeight = try c.decodeIfPresent(Int.self, forKey: .fontWeight)

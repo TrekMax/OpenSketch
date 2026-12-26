@@ -227,3 +227,41 @@ private func temporaryPackage() -> URL {
         try DocumentCodec.encode(DesignDocument(pages: [DesignPage(nodes: [node])]))
     }
 }
+
+// The 65-level rejection case above caught stack exhaustion after adding image paints.
+// Its valid neighbour must still round-trip with the full style and independent copies.
+@Test func maximumDepthPreservesMaterialValuesAndCopyIsolation() throws {
+    var node = DesignNode(kind: .rectangle)
+    let shadow = LayerShadow(inner: true, offset: CGSize(width: 1, height: 2),
+                             blur: 3, spread: 0, color: .black, blend: .normal)
+    node.style.shadows = [shadow]
+    for _ in 1..<DocumentCodec.maximumDepth {
+        var group = DesignNode(kind: .group, children: [node])
+        group.style.shadows = [shadow]
+        node = group
+    }
+    let source = DesignDocument(pages: [DesignPage(nodes: [node])])
+    let bytes = try DocumentCodec.encode(source)
+    let copy = try DocumentCodec.decode(bytes)
+    var current = try #require(copy.pages.first?.nodes.first)
+    for _ in 1..<DocumentCodec.maximumDepth {
+        #expect(current.style.shadows?.first?.blur == 3)
+        current = try #require(current.children.first)
+    }
+    current.style.shadows?[0].blur = 20
+    #expect(current.style.shadows?.first?.blur == 20)
+    #expect(SceneGeometry.traversal(in: source.pages[0]).last?.style.shadows?.first?.blur == 3)
+}
+
+@Test func decodingStopsAtDepthBoundaryBeforeInspectingInvalidDescendant() throws {
+    let shell = String(decoding: try JSONEncoder().encode(DesignNode(kind: .group)), as: UTF8.self)
+    var nested = "{}"
+    for _ in 0..<DocumentCodec.maximumDepth {
+        nested = shell.replacingOccurrences(of: "\"children\":[]", with: "\"children\":[\(nested)]")
+    }
+    let blank = String(decoding: try JSONEncoder().encode(DesignDocument()), as: UTF8.self)
+    let json = blank.replacingOccurrences(of: "\"nodes\":[]", with: "\"nodes\":[\(nested)]")
+    #expect(throws: DocumentCodecError.limitExceeded("nodeDepth")) {
+        try DocumentCodec.decode(Data(json.utf8))
+    }
+}

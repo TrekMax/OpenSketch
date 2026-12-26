@@ -10,7 +10,7 @@ enum SketchFileInspector {
     }
 
     static func read(_ url: URL, member: String, limit: Int) throws -> Data {
-        guard limit > 0, member.range(of: #"^(meta\.json|document\.json|pages/[A-Za-z0-9_-]+\.json|images/[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?)$"#, options: .regularExpression) != nil,
+        guard limit > 0, member.range(of: #"^(previews/preview\.png|meta\.json|document\.json|pages/[A-Za-z0-9_-]+\.json|images/[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?)$"#, options: .regularExpression) != nil,
               !member.contains("\n") else { throw DocumentCodecError.invalidContent("Sketch reference") }
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip"); process.arguments = ["-p", url.path, member]

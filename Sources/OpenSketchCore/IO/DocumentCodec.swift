@@ -275,6 +275,7 @@ public enum DocumentCodec {
             }
             for effect in style.backdrops ?? [] {
                 try number(effect.radius, in: 0...1024, field: "backdropRadius")
+                try number(effect.extraSamplingRegion ?? 0, in: 0...16384, field: "backdropSampling")
                 for value in [effect.saturation, effect.brightness, effect.distortion, effect.depth] {
                     try number(value, in: -16...16, field: "backdropParameter")
                 }

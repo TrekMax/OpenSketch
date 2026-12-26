@@ -114,6 +114,13 @@ public enum SceneGeometry {
         let dashed = style.dashArray.map { path.copy(dashingWithPhase: style.dashOffset ?? 0, lengths: $0.map { CGFloat($0) }) } ?? path
         let cap: CGLineCap = switch style.strokeLineCap { case .butt: .butt; case .round: .round; case .square: .square }
         let join: CGLineJoin = switch style.strokeLineJoin { case .miter: .miter; case .round: .round; case .bevel: .bevel }
-        return dashed.copy(strokingWithWidth: style.strokeWidth, lineCap: cap, lineJoin: join, miterLimit: style.miterLimit)
+        let position = style.strokePosition ?? .center
+        let width = style.strokeWidth * (position == .center ? 1 : 2)
+        let stroke = dashed.copy(strokingWithWidth: width, lineCap: cap, lineJoin: join, miterLimit: style.miterLimit)
+        switch position {
+        case .center: return stroke
+        case .inside: return stroke.intersection(path, using: style.evenOddFill == true ? .evenOdd : .winding)
+        case .outside: return stroke.subtracting(path, using: style.evenOddFill == true ? .evenOdd : .winding)
+        }
     }
 }
