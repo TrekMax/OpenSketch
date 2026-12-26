@@ -24,6 +24,33 @@ struct ReleasePackagingTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_RELEASE"] == "1"))
+    func packagingRejectsSignedReleaseLinkedAgainstLegacySDK() throws {
+        let root = try TestPaths.repositoryRoot()
+        let temp = root.appendingPathComponent("build/\(UUID().uuidString)")
+        let files = FileManager.default
+        defer { try? files.removeItem(at: temp) }
+        try files.createDirectory(at: temp.appendingPathComponent("build"), withIntermediateDirectories: true)
+        for path in ["scripts", "Resources", "LICENSE", "THIRD_PARTY_NOTICES.md", "build/OpenSketch.app"] {
+            try files.copyItem(at: root.appendingPathComponent(path), to: temp.appendingPathComponent(path))
+        }
+        // Reproduce the old SwiftPM output in a disposable copy, keeping the deployment target at 15.
+        let app = "build/OpenSketch.app"
+        let executable = app + "/Contents/MacOS/OpenSketch"
+        let legacy = try execute("/usr/bin/vtool", ["-set-build-version", "macos", "15.0", "15.0",
+            "-replace", "-output", "legacy", executable], root: temp)
+        try #require(legacy.0 == 0, "\(legacy.1)")
+        try files.removeItem(at: temp.appendingPathComponent(executable))
+        try files.moveItem(at: temp.appendingPathComponent("legacy"), to: temp.appendingPathComponent(executable))
+        let sign = try execute("/usr/bin/codesign", ["--force", "--sign", "-", app], root: temp)
+        try #require(sign.0 == 0, "\(sign.1)")
+        let result = try execute("/bin/bash", ["scripts/package-release.sh", "local"], root: temp)
+        #expect(result.0 != 0)
+        #expect(result.1.contains("Liquid Glass"), "\(result.1)")
+        let outputs = try files.subpathsOfDirectory(atPath: temp.path)
+        #expect(!outputs.contains { $0.hasSuffix(".zip") })
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_RELEASE"] == "1"))
     func localArchiveInstallsAndRefusesToReplaceExistingApplication() throws {
         let root = try TestPaths.repositoryRoot()
         let temp = root.appendingPathComponent("build/\(UUID().uuidString)")
@@ -42,6 +69,14 @@ struct ReleasePackagingTests {
         let app = dest.appendingPathComponent("OpenSketch.app")
         let installed = try #require(Bundle(url: app))
         #expect(installed.object(forInfoDictionaryKey: "OpenSketchConfiguration") as? String == "release")
+        let executable = try #require(installed.executableURL)
+        let metadata = try execute("/usr/bin/vtool", ["-show-build", executable.path], root: root)
+        try #require(metadata.0 == 0, "\(metadata.1)")
+        let fields = metadata.1.split(separator: "\n").map { $0.split(separator: " ") }
+        let sdks = fields.filter { $0.first == "sdk" }
+        #expect(!sdks.isEmpty)
+        #expect(sdks.allSatisfy { $0.count == 2 && (Int($0[1].prefix(while: \.isNumber)) ?? 0) >= 26 })
+        #expect(fields.contains(["minos", "15.0"]))
         let resources = try #require(installed.url(forResource: "OpenSketch_OpenSketchUI", withExtension: "bundle"))
         let catalogs = try FileManager.default.subpathsOfDirectory(atPath: resources.path)
             .filter { $0.hasSuffix("/Localizable.strings") }

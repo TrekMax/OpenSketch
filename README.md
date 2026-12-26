@@ -16,7 +16,7 @@
 
 ## 构建与运行
 
-需要 macOS 15+、支持 Swift 6 的 Xcode/系统工具链，无第三方包依赖。在仓库根目录执行：
+应用最低支持 macOS 15。构建应用包需要 Swift 6 和 macOS 26 或更新的 SDK，以保留 [Liquid Glass 工具栏](https://developer.apple.com/videos/play/wwdc2025/310/)。项目无第三方包依赖。在仓库根目录执行以下命令。
 
 ```sh
 swift test
@@ -26,7 +26,9 @@ codesign --verify --deep --strict build/OpenSketch.app
 open build/OpenSketch.app
 ```
 
-`scripts/build.sh debug` 构建调试包；产物固定写入 `build/OpenSketch.app`，使用本地 ad-hoc 签名，不会自动安装到 `/Applications`。更多构建、验收和限制见[项目完成进度](docs/development/2026-11-09-project-status.md)。
+`scripts/build.sh debug` 构建调试包。两种配置都将产物写入 `build/OpenSketch.app`，使用本地 ad-hoc 签名，不会自动安装到 `/Applications`。更多构建、验收和限制见[项目完成进度](docs/development/2026-11-09-project-status.md)。
+
+构建脚本从当前工具链选择 macOS SDK，并在替换应用包前检查可执行文件的 SDK 和最低系统版本。遇到 SDK 版本错误时，用 `xcrun --sdk macosx --show-sdk-version` 检查当前选择。安装了多个 Xcode 时，可通过 `DEVELOPER_DIR` 为本次构建指定版本。直接运行 `swift build` 不包含这些检查。
 
 运行 `scripts/package-release.sh local` 可为已构建的 Release 应用生成本地 ZIP 与 SHA-256 文件。使用 `scripts/install-local.sh <ZIP路径>` 安装到用户的 Applications 目录，已有同名应用时会停止。只安装自己构建的可信包。生产签名和公证流程见 [M5 开发记录](docs/development/2026-12-26-m5.md)。
 

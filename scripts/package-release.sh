@@ -27,6 +27,8 @@ plutil -lint "$plist"
     echo "Run scripts/build.sh release before packaging" >&2; exit 1;
 }
 [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == org.opensketch.app ]]
+source "$repo/scripts/macos-sdk.sh"
+verify_macos_sdk "$app/Contents/MacOS/OpenSketch" "$(plutil -extract LSMinimumSystemVersion raw "$repo/Resources/Info.plist")"
 version="$(plutil -extract CFBundleShortVersionString raw "$plist")"
 [[ "$version" == "$(plutil -extract CFBundleShortVersionString raw "$repo/Resources/Info.plist")" ]]
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]

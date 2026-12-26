@@ -4,14 +4,27 @@ repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
 configuration="${1:-debug}"
 case "$configuration" in debug|release) ;; *) echo 'Usage: build.sh [debug|release]' >&2; exit 2;; esac
 cd "$repo_dir"
-swift build -c "$configuration" --product OpenSketch
-binary_dir="$(swift build -c "$configuration" --show-bin-path)"
+source "$repo_dir/scripts/macos-sdk.sh"
+sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
+sdk_version="$(xcrun --sdk macosx --show-sdk-version)"
+deployment="$(plutil -extract LSMinimumSystemVersion raw Resources/Info.plist)"
+if [[ ! "$sdk_version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || (( ${sdk_version%%.*} < liquid_glass_sdk_major )); then
+    echo "Liquid Glass requires macOS SDK $liquid_glass_sdk_major+ (found $sdk_version). Check DEVELOPER_DIR or xcode-select." >&2
+    exit 1
+fi
+# Swift Build can pass the deployment target as both minOS and SDK even with --sdk.
+# Supply the two actual versions separately at link time, then verify the Mach-O.
+build_args=(-c "$configuration" --sdk "$sdk_path"
+    -Xlinker -platform_version -Xlinker macos -Xlinker "$deployment" -Xlinker "$sdk_version")
+swift build "${build_args[@]}" --product OpenSketch
+binary_dir="$(swift build "${build_args[@]}" --show-bin-path)"
 mkdir -p "$repo_dir/build"
 stage="$(mktemp -d "$repo_dir/build/.assemble.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 bundle_dir="$stage/OpenSketch.app"
 mkdir -p "$bundle_dir/Contents/MacOS" "$bundle_dir/Contents/Resources"
 cp "$binary_dir/OpenSketch" "$bundle_dir/Contents/MacOS/OpenSketch"
+verify_macos_sdk "$bundle_dir/Contents/MacOS/OpenSketch" "$deployment" "$sdk_version"
 cp "$repo_dir/Resources/Info.plist" "$bundle_dir/Contents/Info.plist"
 plutil -insert OpenSketchConfiguration -string "$configuration" "$bundle_dir/Contents/Info.plist"
 cp "$repo_dir/Resources/AppIcon/AppIcon.icns" "$bundle_dir/Contents/Resources/AppIcon.icns"
