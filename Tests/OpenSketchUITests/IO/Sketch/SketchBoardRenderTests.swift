@@ -12,6 +12,8 @@ import OpenSketchCore
         let kit = URL(fileURLWithPath: try #require(env["OPENSKETCH_IOS26_KIT"]))
         let output = URL(fileURLWithPath: try #require(env["OPENSKETCH_BOARD_OUTPUT"]))
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+        let selection = Set((env["OPENSKETCH_BOARD_IDS"] ?? "").split(separator: ",").map { $0.uppercased() })
+        var rendered = Set<String>()
         let doc: DesignDocument
         if let path = env["OPENSKETCH_BOARD_SNAPSHOT"] {
             doc = try DocumentCodec.decode(Data(contentsOf: URL(fileURLWithPath: path)))
@@ -37,13 +39,16 @@ import OpenSketchCore
                 try autoreleasepool {
                     let key = try #require(layer["do_objectID"] as? String)
                     let id = try #require(UUID(uuidString: key))
+                    guard selection.isEmpty || selection.contains(id.uuidString) else { return }
                     let frame = try #require(layer["frame"] as? Object)
                     func number(_ key: String) throws -> Double { try #require(frame[key] as? Double) }
                     let box = try CGRect(x: number("x"), y: number("y"), width: number("width"), height: number("height"))
                     let data = try Exporter.png(page: DesignPage(nodes: [node]), bounds: box)
+                    rendered.insert(id.uuidString)
                     try data.write(to: output.appendingPathComponent(id.uuidString + ".png"), options: .atomic)
                 }
             }
         }
+        if !selection.isEmpty { #expect(rendered == selection) }
     }
 }

@@ -4,6 +4,47 @@ import OpenSketchCore
 enum SketchLayout {
     typealias Object = SketchLayer.Object
 
+    /// A four-edge pinned freeform group can carry an inset background and
+    /// a fixed-size pointer. Scale neither the insets nor the corner paths.
+    /// Leave nested layouts and unsupported pins to the affine fallback.
+    static func resizedPlate(_ node: DesignNode, source: SketchLayer,
+                             from old: CGSize, to size: CGSize) -> DesignNode? {
+        guard source.type == "group", node.rotation == 0, node.affineTransform == nil,
+              source.item["horizontalPins"] as? Int == 5, source.item["verticalPins"] as? Int == 5,
+              let layout = source.item["groupLayout"] as? Object,
+              (layout["_class"] as? String)?.hasSuffix("FreeformGroupLayout") == true,
+              !node.children.isEmpty, node.children.count == source.children.count else { return nil }
+        let dx = size.width - old.width, dy = size.height - old.height
+        var result = node
+        result.frame.size.width += dx
+        result.frame.size.height += dy
+        guard result.frame.width > 0, result.frame.height > 0 else { return nil }
+        result.constraints = NodeConstraints(pinLeft: true, pinRight: true, pinTop: true,
+                                             pinBottom: true, fixedWidth: false, fixedHeight: false)
+        var stretches = false
+        for i in node.children.indices {
+            var part = node.children[i]
+            let item = source.children[i].item
+            guard part.children.isEmpty, [.rectangle, .ellipse, .path].contains(part.kind),
+                  let h = item["horizontalPins"] as? Int, let v = item["verticalPins"] as? Int,
+                  [0,1,4,5].contains(h), [0,1,4,5].contains(v) else { return nil }
+            if h == 5 || v == 5 {
+                guard part.kind != .path, part.rotation == 0, part.affineTransform == nil else { return nil }
+                stretches = true
+            }
+            if h == 5 { part.frame.size.width += dx }
+            else if h != 1 { part.frame.origin.x += h == 4 ? dx : dx / 2 }
+            if v == 5 { part.frame.size.height += dy }
+            else if v != 1 { part.frame.origin.y += v == 4 ? dy : dy / 2 }
+            guard part.frame.width > 0, part.frame.height > 0 else { return nil }
+            part.constraints = NodeConstraints(pinLeft: h & 1 != 0, pinRight: h & 4 != 0,
+                                               pinTop: v & 1 != 0, pinBottom: v & 4 != 0,
+                                               fixedWidth: h != 5, fixedHeight: v != 5)
+            result.children[i] = part
+        }
+        return stretches ? result : nil
+    }
+
     /// Inferred layouts have no explicit padding or gap. Recover these from
     /// the master geometry, before applying text and visibility overrides.
     static func apply(to node: inout DesignNode, source: SketchLayer, instance: Bool, reflow: Bool) -> Bool {

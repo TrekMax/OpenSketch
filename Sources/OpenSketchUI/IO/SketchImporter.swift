@@ -165,7 +165,7 @@ final class SketchImporter {
                             }
                         }
                         if !SketchLayout.apply(to: &node, source: source, instance: true, reflow: overrides.affectsLayout) {
-                            scaleChildren(&node, from: base.frame.size)
+                            scaleChildren(&node, from: base.frame.size, source: source)
                         }
                     }
                     if !buildingDefinitions { expandedInstances += 1 }
@@ -208,7 +208,7 @@ final class SketchImporter {
         return node
     }
 
-    private func scaleChildren(_ node: inout DesignNode, from size: CGSize) {
+    private func scaleChildren(_ node: inout DesignNode, from size: CGSize, source: SketchLayer) {
         guard size.width > 0, size.height > 0, node.frame.width > 0, node.frame.height > 0 else {
             if node.frame.isEmpty { node.isVisible = false }
             symbolNote(node.name, "symbolSize")
@@ -230,6 +230,12 @@ final class SketchImporter {
                 continue
             }
             guard size != node.frame.size else { continue }
+            if source.children.indices.contains(i),
+               let pinned = SketchLayout.resizedPlate(child, source: source.children[i],
+                                                      from: size, to: node.frame.size) {
+                node.children[i] = pinned
+                continue
+            }
             let transform = SceneGeometry.localTransform(for: child).concatenating(scale)
             node.children[i] = SceneGeometry.settingLocalTransform(transform, on: child)
         }
