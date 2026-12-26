@@ -10,6 +10,7 @@ enum SVGEffectEdit {
 extension EditorSession {
     var effectDraftIDs: Set<UUID> { Set([clipEditingPath, maskEditingGroup].compactMap { $0 }) }
     func effectDraftRoot(of id: UUID) -> UUID? {
+        guard !effectDraftIDs.isEmpty else { return nil }
         var current: UUID? = id
         while let next = current {
             if effectDraftIDs.contains(next) { return next }

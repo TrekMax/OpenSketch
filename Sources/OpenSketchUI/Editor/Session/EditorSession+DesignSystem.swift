@@ -7,7 +7,6 @@ extension EditorSession {
         do {
             var candidate = document
             try edit(&candidate)
-            _ = try DocumentCodec.encode(candidate)
             change { $0 = candidate }
             reconcilePage()
         } catch { setMessage(.format("文档数据无效：%@", [.error(error)])) }

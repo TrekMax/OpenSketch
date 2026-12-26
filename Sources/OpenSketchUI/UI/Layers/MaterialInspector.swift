@@ -37,7 +37,7 @@ extension InspectorView {
     private func effectBinding<T>(_ node: DesignNode, _ key: WritableKeyPath<NodeStyle, [T]?>,
                                   _ index: Int, _ fallback: T) -> Binding<T> {
         Binding(get: {
-            guard let items = session.document.node(id: node.id)?.style[keyPath: key],
+            guard let items = session.node(node.id)?.style[keyPath: key],
                   items.indices.contains(index) else { return fallback }
             return items[index]
         }, set: { value in

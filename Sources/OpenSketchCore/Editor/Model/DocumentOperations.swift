@@ -33,10 +33,32 @@ extension DesignDocument {
 
     @discardableResult
     public mutating func updateNode(id: UUID, _ update: (inout DesignNode) -> Void) -> Bool {
-        for index in pages.indices {
-            if Self.update(id: id, in: &pages[index].nodes, update) { return true }
-        }
+        for page in pages.indices where updateNode(id: id, onPageAt: page, update) { return true }
         return false
+    }
+
+    /// Find the target before taking any mutable borrows. Searching via
+    /// inout would copy every earlier sibling's children into the undo snapshot.
+    @discardableResult
+    package mutating func updateNode(id: UUID, onPageAt page: Int, _ update: (inout DesignNode) -> Void) -> Bool {
+        var path: [Int] = []
+        func locate(_ nodes: [DesignNode]) -> Bool {
+            for i in nodes.indices {
+                if nodes[i].id == id || (!nodes[i].children.isEmpty && locate(nodes[i].children)) {
+                    path.append(i)
+                    return true
+                }
+            }
+            return false
+        }
+        func apply(_ nodes: inout [DesignNode]) {
+            guard let i = path.popLast() else { return }
+            if path.isEmpty { update(&nodes[i]) }
+            else { apply(&nodes[i].children) }
+        }
+        guard pages.indices.contains(page), locate(pages[page].nodes) else { return false }
+        apply(&pages[page].nodes)
+        return true
     }
 
     /// Inserts at the given bottom-to-top index (nil appends). Failure leaves self unchanged.

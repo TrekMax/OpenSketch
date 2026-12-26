@@ -5,29 +5,51 @@ public enum StackLayoutEngine {
     /// Apply pinning only to children whose parent changed size, then solve
     /// stacks in the same candidate transaction as the initiating edit.
     public static func reconciling(_ document: DesignDocument, from previous: DesignDocument) throws -> DesignDocument {
+        var validation: DocumentCodec.EditValidation?
+        return try reconciling(document, from: previous, validation: &validation)
+    }
+
+    package static func reconciling(_ document: DesignDocument, from previous: DesignDocument,
+                                    validation: inout DocumentCodec.EditValidation?) throws -> DesignDocument {
         var result = document
-        var sizes: [UUID: CGSize] = [:]
-        for page in previous.pages {
-            for node in SceneGeometry.traversal(in: page) { sizes[node.id] = node.frame.size }
+        for i in result.pages.indices {
+            let old = previous.pages.first { $0.id == result.pages[i].id }
+            guard old?.nodes != result.pages[i].nodes else { continue }
+            reconcile(&result.pages[i].nodes, previous: old?.nodes ?? [])
         }
-        func visit(_ nodes: inout [DesignNode]) {
-            for i in nodes.indices {
-                if nodes[i].stackLayout == nil, let old = sizes[nodes[i].id], old != nodes[i].frame.size {
-                    let dx = nodes[i].frame.width - old.width, dy = nodes[i].frame.height - old.height
-                    for j in nodes[i].children.indices {
-                        guard let c = nodes[i].children[j].constraints else { continue }
-                        if c.pinLeft && c.pinRight && !c.fixedWidth { nodes[i].children[j].frame.size.width = max(1, nodes[i].children[j].frame.width + dx) }
-                        else if c.pinRight && !c.pinLeft { nodes[i].children[j].frame.origin.x += dx }
-                        if c.pinTop && c.pinBottom && !c.fixedHeight { nodes[i].children[j].frame.size.height = max(1, nodes[i].children[j].frame.height + dy) }
-                        else if c.pinBottom && !c.pinTop { nodes[i].children[j].frame.origin.y += dy }
-                    }
+        validation = try validation?.checking(result) ?? DocumentCodec.EditValidation(validating: result)
+        return result
+    }
+
+    private static func reconcile(_ nodes: inout [DesignNode], previous: [DesignNode]) {
+        let reordered = nodes.count != previous.count || !zip(nodes, previous).allSatisfy { $0.id == $1.id }
+        var indices: [UUID: Int] = [:]
+        if reordered { for i in previous.indices { indices[previous[i].id] = i } }
+        for i in nodes.indices {
+            let old = reordered ? indices[nodes[i].id].map { previous[$0] } : previous[i]
+            guard old != nodes[i] else { continue }
+            if nodes[i].stackLayout == nil, let size = old?.frame.size, size != nodes[i].frame.size {
+                let dx = nodes[i].frame.width - size.width, dy = nodes[i].frame.height - size.height
+                for j in nodes[i].children.indices {
+                    guard let c = nodes[i].children[j].constraints else { continue }
+                    if c.pinLeft && c.pinRight && !c.fixedWidth { nodes[i].children[j].frame.size.width = max(1, nodes[i].children[j].frame.width + dx) }
+                    else if c.pinRight && !c.pinLeft { nodes[i].children[j].frame.origin.x += dx }
+                    if c.pinTop && c.pinBottom && !c.fixedHeight { nodes[i].children[j].frame.size.height = max(1, nodes[i].children[j].frame.height + dy) }
+                    else if c.pinBottom && !c.pinTop { nodes[i].children[j].frame.origin.y += dy }
                 }
-                visit(&nodes[i].children)
+            }
+            let children = old?.children ?? []
+            if children != nodes[i].children { reconcile(&nodes[i].children, previous: children) }
+            guard nodes[i].stackLayout != nil else { continue }
+            if old?.stackLayout != nodes[i].stackLayout || old?.frame.size != nodes[i].frame.size ||
+                children.count != nodes[i].children.count || !zip(children, nodes[i].children).allSatisfy({
+                    $0.id == $1.id && $0.frame == $1.frame && $0.isVisible == $1.isVisible && $0.constraints == $1.constraints
+                }) {
+                arrange(&nodes[i])
             }
         }
-        for i in result.pages.indices { visit(&result.pages[i].nodes) }
-        return try applying(result)
     }
+
     public static func applying(_ document: DesignDocument, pageID: UUID? = nil) throws -> DesignDocument {
         var result = document
         for index in result.pages.indices where pageID == nil || result.pages[index].id == pageID {

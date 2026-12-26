@@ -74,15 +74,14 @@ struct InspectorNumberEdit {
 
 extension EditorSession {
     func setInspectorNumber(_ property: InspectorNumberProperty, nodeID: UUID, value: Double) {
-        guard let value = property.normalized(value), let node = document.node(id: nodeID),
+        guard let value = property.normalized(value), let node = self.node(nodeID),
               property.canEdit(node), editable(nodeID) else { return }
         update(nodeID) { property.write(value, to: &$0) }
     }
 
     @discardableResult func beginInspectorEdit(_ property: InspectorNumberProperty, nodeID: UUID) -> UUID? {
         finishInput?()
-        guard selection == [nodeID], let node = document.node(id: nodeID),
-              SceneGeometry.traversal(in: page).contains(where: { $0.id == nodeID }),
+        guard selection == [nodeID], let node = self.node(nodeID),
               property.canEdit(node), editable(nodeID) else { return nil }
         let edit = InspectorNumberEdit(documentID: document.id, pageID: pageID, nodeID: nodeID,
                                        property: property, initialNode: node, initialDocument: document)
@@ -96,7 +95,7 @@ extension EditorSession {
         if translation == 0 {
             // Restore the exact stored scalar, including unnormalized rotations,
             // valid zero sizes and opacity precision lost in percent conversion.
-            document.updateNode(id: edit.nodeID) { edit.property.restore(from: edit.initialNode, to: &$0) }
+            updateOnPage(edit.nodeID) { edit.property.restore(from: edit.initialNode, to: &$0) }
             return
         }
         let step = modifiers.contains(.option) ? 0.1 : modifiers.contains(.shift) ? 10.0 : 1.0
@@ -106,7 +105,7 @@ extension EditorSession {
     private func validInspectorEdit(_ token: UUID) -> InspectorNumberEdit? {
         guard let edit = inspectorEdit, edit.token == token else { return nil }
         guard edit.documentID == document.id, edit.pageID == pageID, selection == [edit.nodeID],
-              let node = document.node(id: edit.nodeID), editable(edit.nodeID), edit.property.canEdit(node) else {
+              let node = self.node(edit.nodeID), editable(edit.nodeID), edit.property.canEdit(node) else {
             finishInspectorEdit(token)
             return nil
         }
@@ -115,7 +114,7 @@ extension EditorSession {
 
     func updateInspectorNumber(_ token: UUID, value: Double) {
         guard let edit = validInspectorEdit(token), let value = edit.property.normalized(value) else { return }
-        document.updateNode(id: edit.nodeID) { edit.property.write(value, to: &$0) }
+        updateOnPage(edit.nodeID) { edit.property.write(value, to: &$0) }
     }
 
     func finishInspectorEdit(_ token: UUID, cancel: Bool = false) {
@@ -125,7 +124,7 @@ extension EditorSession {
         if cancel {
             if let original = history.cancel(), original.id == document.id { document = original }
         } else {
-            do { document = try StackLayoutEngine.reconciling(document, from: edit.initialDocument) }
+            do { document = try StackLayoutEngine.reconciling(document, from: edit.initialDocument, validation: &editValidation) }
             catch { document = edit.initialDocument }
             history.commit(document: document)
         }

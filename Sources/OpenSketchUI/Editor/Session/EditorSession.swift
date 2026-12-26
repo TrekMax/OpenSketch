@@ -4,6 +4,7 @@ import OpenSketchCore
 
 @MainActor @Observable final class EditorSession {
     var document: DesignDocument
+    @ObservationIgnored var editValidation: DocumentCodec.EditValidation?
     var history: DocumentHistory
     var pageID: UUID {
         willSet { if newValue != pageID { sidebarLayerDrag = nil; finishInspectorInput(); discardEffectDrafts() } }
@@ -65,34 +66,63 @@ import OpenSketchCore
     var page: DesignPage { document.pages.first { $0.id == pageID } ?? document.pages[0] }
     var isDirty: Bool { history.isDirty(publishedDocument) }
     var canUndo: Bool { history.canUndo || canUndoInspectorEdit || (canUndoPendingNudge?() ?? false) }
-    var selected: DesignNode? { selection.count == 1 ? selection.first.flatMap { document.node(id: $0) } : nil }
-    func editable(_ id: UUID) -> Bool {
-        var next: UUID? = id
-        while let current = next { guard let n = document.node(id: current), !n.isLocked, n.isVisible else { return false }; next = document.parentID(of: current) }
-        return true
+    // Selection, menu validation and inspector fields share one page index.
+    // Value snapshots keep this cache valid through undo, drag and page changes.
+    @ObservationIgnored private var indexedPage: DesignPage?
+    @ObservationIgnored private var entries: [UUID: (node: DesignNode, parent: UUID?)] = [:]
+    func node(_ id: UUID) -> DesignNode? {
+        let current = page
+        if indexedPage != current {
+            entries.removeAll(keepingCapacity: true)
+            func visit(_ nodes: [DesignNode], parent: UUID?) {
+                for node in nodes {
+                    entries[node.id] = (node, parent)
+                    if !node.children.isEmpty { visit(node.children, parent: node.id) }
+                }
+            }
+            visit(current.nodes, parent: nil)
+            indexedPage = current
+        }
+        return entries[id]?.node
     }
-    var roots: [UUID] { SceneGeometry.traversal(in: page).map(\.id).filter { id in
-        guard selection.contains(id) else { return false }
-        guard editable(id) else { return false }
-        var p = document.parentID(of: id)
-        while let ancestor = p { if selection.contains(ancestor) { return false }; p = document.parentID(of: ancestor) }
-        return true
-    } }
+    func ancestors(of id: UUID) -> [DesignNode] {
+        guard node(id) != nil else { return [] }
+        var result: [DesignNode] = []
+        var current = id
+        while let parent = entries[current]?.parent, let entry = entries[parent], result.count < DocumentCodec.maximumDepth {
+            result.append(entry.node)
+            current = parent
+        }
+        return result
+    }
+    var selected: DesignNode? { selection.count == 1 ? selection.first.flatMap { node($0) } : nil }
+    func editable(_ id: UUID) -> Bool {
+        guard let item = node(id), !item.isLocked, item.isVisible else { return false }
+        return ancestors(of: id).allSatisfy { !$0.isLocked && $0.isVisible }
+    }
+    var roots: [UUID] {
+        if selection.count == 1, let id = selection.first { return editable(id) ? [id] : [] }
+        guard !selection.isEmpty else { return [] }
+        return SceneGeometry.traversal(in: page).map(\.id).filter { id in
+            selection.contains(id) && editable(id) && !ancestors(of: id).contains { selection.contains($0.id) }
+        }
+    }
     func change(_ body: (inout DesignDocument) -> Void) {
         finishInput?()
         let before = document
         var candidate = before
         body(&candidate)
         do {
-            candidate = try StackLayoutEngine.reconciling(candidate, from: before)
+            guard candidate != before else { return }
+            candidate = try StackLayoutEngine.reconciling(candidate, from: before, validation: &editValidation)
             history.begin(document: before); document = candidate; history.commit(document: document)
             reconcileEffectDrafts()
         } catch { setMessage(.format("文档数据无效：%@", [.error(error)])) }
     }
     func update(_ id: UUID, _ body: (inout DesignNode) -> Void) {
-        guard editable(id) else { return }
+        guard editable(id), let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
         change { document in
-            document.updateNode(id: id) { node in
+            document.updateNode(id: id, onPageAt: index) { node in
                 let size = node.frame.size
                 let previous = node
                 body(&node)
@@ -135,18 +165,22 @@ import OpenSketchCore
             _ = history.commit(document: document)
         } catch { _ = history.cancel(); message = "自动布局失败" }
     }
+    func updateOnPage(_ id: UUID, _ change: (inout DesignNode) -> Void) {
+        guard let index = document.pages.firstIndex(where: { $0.id == pageID }) else { return }
+        document.updateNode(id: id, onPageAt: index, change)
+    }
     func beginGesture() { gestureStart = document; history.begin(document: document) }
     func commitGesture() {
-        if let before = gestureStart {
+        if let before = gestureStart, before != document {
             reconcileSVGContainerResizes(from: before)
-            do { document = try StackLayoutEngine.reconciling(document, from: before) }
+            do { document = try StackLayoutEngine.reconciling(document, from: before, validation: &editValidation) }
             catch { document = before }
         }
         history.commit(document: document); gestureStart = nil
     }
 
     private func reconcileSVGContainerResizes(from before: DesignDocument) {
-        let ids = document.pages.flatMap { SceneGeometry.traversal(in: $0) }.filter(\.isSVGContainer).map(\.id)
+        let ids = document.pages.filter { page in !before.pages.contains(page) }.flatMap { SceneGeometry.traversal(in: $0) }.filter(\.isSVGContainer).map(\.id)
         for id in ids {
             guard before.node(id: id)?.frame.size != document.node(id: id)?.frame.size else { continue }
             document.updateNode(id: id) { $0.syncSVGScale() }
@@ -258,7 +292,7 @@ import OpenSketchCore
         else { zoom = value }
     }
     func addPage() { finishInput?(); let p = DesignPage(name: L10n.format("页面 %d", document.pages.count + 1)); change { $0.pages.append(p) }; pageID = p.id; selection = [] }
-    func replace(_ d: DesignDocument, url: URL? = nil) { finishInput?(); discardEffectDrafts(); sketchReport = ""; svgImportDiagnostics = []; svgImportPluginDiagnostics = []; exportDiagnostics = []; document = d; history = DocumentHistory(document: d); pageID = d.pages[0].id; selectedPageIDs = [pageID]; selection = []; self.url = url; pan = CGPoint(x: 60, y: 60); zoom = 1 }
+    func replace(_ d: DesignDocument, url: URL? = nil) { finishInput?(); discardEffectDrafts(); editValidation = nil; sketchReport = ""; svgImportDiagnostics = []; svgImportPluginDiagnostics = []; exportDiagnostics = []; document = d; history = DocumentHistory(document: d); pageID = d.pages[0].id; selectedPageIDs = [pageID]; selection = []; self.url = url; pan = CGPoint(x: 60, y: 60); zoom = 1 }
     static func exampleDocument() throws -> DesignDocument {
         guard let url = L10n.resourceBundle.url(forResource: "AppIcon", withExtension: "svg") else {
             throw CocoaError(.fileNoSuchFile)

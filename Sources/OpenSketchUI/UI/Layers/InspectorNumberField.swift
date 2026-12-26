@@ -64,7 +64,7 @@ struct InspectorNumberField: NSViewRepresentable {
             if field.currentEditor() != nil { window?.makeFirstResponder(nil) }
             self.session = session; self.nodeID = nodeID; self.property = property
         }
-        guard let node = session.document.node(id: nodeID) else { return }
+        guard let node = session.node(nodeID) else { return }
         let editable = property.canEdit(node) && session.editable(nodeID)
         field.isEditable = editable; field.isSelectable = true
         field.textColor = editable ? .labelColor : .secondaryLabelColor
@@ -79,7 +79,7 @@ struct InspectorNumberField: NSViewRepresentable {
         needsLayout = true
     }
     private func refreshValue() {
-        guard let session, let nodeID, let node = session.document.node(id: nodeID) else { return }
+        guard let session, let nodeID, let node = session.node(nodeID) else { return }
         field.stringValue = formatter.string(from: NSNumber(value: property.value(in: node))) ?? ""
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }

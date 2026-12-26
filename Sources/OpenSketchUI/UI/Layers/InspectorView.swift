@@ -18,7 +18,7 @@ struct InspectorView: View {
         Text(title).font(.system(size: 11, weight: .semibold)).padding(.top, 10)
     }
     private func textBinding(_ node: DesignNode, _ keyPath: WritableKeyPath<DesignNode, String>) -> Binding<String> {
-        Binding(get: { (session.document.node(id: node.id) ?? node)[keyPath: keyPath] },
+        Binding(get: { (session.node(node.id) ?? node)[keyPath: keyPath] },
                 set: { value in session.update(node.id) { $0[keyPath: keyPath] = value } })
     }
 

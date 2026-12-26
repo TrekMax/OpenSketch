@@ -274,7 +274,7 @@ import OpenSketchCore
         #expect(!session.history.canUndo)
     }
 
-    @Test func groupedTextDoubleClickSelectsTextForInspectorFallback() throws {
+    @Test func groupedTextDoubleClickEditsInPlaceAndCancelsWithoutUndo() throws {
         let text = DesignNode(kind: .text, frame: CGRect(x: 10, y: 10, width: 100, height: 40), text: "检查器中的文字")
         let group = DesignNode(kind: .group, frame: CGRect(x: 20, y: 20, width: 160, height: 100), children: [text])
         let session = EditorSession(document: DesignDocument(pages: [DesignPage(nodes: [group])]))
@@ -292,9 +292,11 @@ import OpenSketchCore
         #expect(session.selection == [text.id])
         #expect(session.selected?.kind == .text)
         #expect(session.selected?.text == "检查器中的文字")
-        #expect(fixture.canvas.editor == nil)
-        #expect(fixture.canvas.textID == nil)
-        #expect(session.message.localizedCaseInsensitiveContains(L10n.text("检查器")))
+        let editor = try #require(fixture.canvas.editor)
+        #expect(fixture.canvas.textID == text.id)
+        #expect(fixture.window.firstResponder === editor)
+        editor.string = "Edited"
+        fixture.canvas.finishText(commit: false)
         #expect(session.document == original)
         #expect(!session.history.canUndo)
         #expect(!session.history.isEditing)

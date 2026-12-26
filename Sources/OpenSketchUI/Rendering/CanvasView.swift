@@ -170,7 +170,7 @@ struct CanvasHost: NSViewRepresentable {
         let visible: (UUID) -> Bool = { [renderCache] id in renderCache.includes(id, in: viewport) }
         for node in page.nodes { CanvasRenderer.draw(node, in: c, visible: visible) }
         for id in session.selection {
-            guard let n = session.document.node(id: id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: session.page) else { continue }
+            guard let n = session.node(id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: session.page) else { continue }
             c.saveGState()
             for clip in geometry.clips { c.addPath(clip); c.clip() }
             c.setStrokeColor(EditorPalette.accent.cgColor)
@@ -210,7 +210,7 @@ struct CanvasHost: NSViewRepresentable {
             return
         }
         if let id = pathEditingID {
-            if let node = session.document.node(id: id),
+            if let node = session.node(id),
                let transform = SceneGeometry.worldTransform(id: id, in: session.page),
                let reference = nearestPathPoint(in: node, to: point, transform: transform) {
                 if event.modifierFlags.contains(.shift) {
@@ -232,7 +232,7 @@ struct CanvasHost: NSViewRepresentable {
         session.finishInput?(); window?.makeFirstResponder(self)
         let p = point; start = p; creation = nil; creationTool = nil; resizing = nil
         if session.tool == .select {
-            if let n = session.selected, (n.kind != .group || n.isSVGContainer), n.rotation == 0, session.editable(n.id), let transform = SceneGeometry.worldTransform(id: n.id, in: session.page) {
+            if event.clickCount < 2, let n = session.selected, (n.kind != .group || n.isSVGContainer), n.rotation == 0, session.editable(n.id), let transform = SceneGeometry.worldTransform(id: n.id, in: session.page) {
                 let corner = CGPoint(x: n.localEditingSize.width, y: n.localEditingSize.height).applying(transform)
                 if hypot(corner.x-p.x, corner.y-p.y) < 10/session.zoom { resizing = n.id; session.beginGesture(); return }
             }
@@ -240,11 +240,11 @@ struct CanvasHost: NSViewRepresentable {
                 let target = session.canvasSelectionTarget(hit, direct: event.modifierFlags.contains(.option))
                 if event.modifierFlags.contains(.shift) { if session.selection.contains(target) { session.selection.remove(target) } else { session.selection.insert(target) } }
                 else if !session.selection.contains(target) { session.selection = [target] }
-                if event.clickCount == 2, session.document.node(id: hit)?.kind == .path {
+                if event.clickCount == 2, session.node(hit)?.kind == .path {
                     beginPathEditing(hit, at: p, insert: event.modifierFlags.contains(.option))
                     return
                 }
-                if event.clickCount == 2, session.document.node(id: hit)?.kind == .text {
+                if event.clickCount == 2, session.node(hit)?.kind == .text {
                     session.selection = [hit]
                     start = nil; beginText(hit); return
                 }
@@ -265,7 +265,7 @@ struct CanvasHost: NSViewRepresentable {
     override func mouseDragged(with event: NSEvent) {
         let p = world(event)
         if creationTool == .pen, let id = creation, let start = penDragStart,
-           let segment = penSegmentIndex, let node = session.document.node(id: id),
+           let segment = penSegmentIndex, let node = session.node(id),
            let transform = SceneGeometry.worldTransform(id: id, in: session.page),
            let end = pathPoint(PathPointReference(commandIndex: segment), in: node) {
             let inverse = transform.inverted()
@@ -342,7 +342,7 @@ struct CanvasHost: NSViewRepresentable {
         clearContainerDrag()
         start = nil; creation = nil; creationTool = nil; resizing = nil; penPoints = []
         penDragStart = nil; penSegmentIndex = nil
-        if beginTextEditing, let id, session.document.node(id: id)?.kind == .text {
+        if beginTextEditing, let id, session.node(id)?.kind == .text {
             beginText(id)
             if textID == id { textCreationTool = tool; return }
         }
@@ -409,6 +409,12 @@ struct CanvasHost: NSViewRepresentable {
             }
         }
         if (event.keyCode == 36 || event.keyCode == 76), pathEditingID == nil,
+           let selected = session.selected, selected.kind == .text {
+            session.finishInput?()
+            beginText(selected.id)
+            return
+        }
+        if (event.keyCode == 36 || event.keyCode == 76), pathEditingID == nil,
            let selected = session.selected, selected.kind == .path {
             beginPathEditing(selected.id)
             return
@@ -456,7 +462,7 @@ struct CanvasHost: NSViewRepresentable {
         if insert { session.beginGesture() }
         session.selection = [id]
         if let point,
-           let node = session.document.node(id: id),
+           let node = session.node(id),
            let transform = SceneGeometry.worldTransform(id: id, in: session.page) {
             pathDragNode = node
             pathDragTransform = transform
@@ -506,7 +512,7 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     private func togglePathClosed(id: UUID? = nil) {
-        guard let id = id ?? pathEditingID, let node = session.document.node(id: id) else { return }
+        guard let id = id ?? pathEditingID, let node = session.node(id) else { return }
         do {
             session.beginGesture()
             let path = try PathEditing.togglingClosed(node.path)
@@ -519,7 +525,7 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     private func reversePath(id: UUID? = nil) {
-        guard let id = id ?? pathEditingID, let node = session.document.node(id: id) else { return }
+        guard let id = id ?? pathEditingID, let node = session.node(id) else { return }
         do {
             session.beginGesture()
             let path = try PathEditing.reversed(node.path)
@@ -532,7 +538,7 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     private func deleteSelectedPathPoints() {
-        guard let id = pathEditingID, let node = session.document.node(id: id) else { return }
+        guard let id = pathEditingID, let node = session.node(id) else { return }
         let indices = Set(pathSelectedPoints.filter { $0.role == .destination }.map(\.commandIndex))
         guard !indices.isEmpty else { return }
         do {
@@ -604,7 +610,7 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     private func drawPathEditingOverlay(in context: CGContext) {
-        guard let id = pathEditingID, let node = session.document.node(id: id),
+        guard let id = pathEditingID, let node = session.node(id),
               let transform = SceneGeometry.worldTransform(id: id, in: session.page) else { return }
         context.saveGState()
         context.concatenate(transform)
@@ -684,21 +690,29 @@ struct CanvasHost: NSViewRepresentable {
     func zoom(to value: CGFloat, anchor: CGPoint) { session.finishInput?(); let z = min(10,max(0.01,value)); let ratio = z/session.zoom; session.pan = CGPoint(x: anchor.x-(anchor.x-session.pan.x)*ratio, y: anchor.y-(anchor.y-session.pan.y)*ratio); session.zoom = z; needsDisplay = true }
     func fit() { session.finishInput?(); let rect = CanvasRenderer.bounds(page: session.page); session.zoom = min(2,max(0.05,min((bounds.width-80)/rect.width,(bounds.height-80)/rect.height))); session.pan = CGPoint(x: bounds.midX-rect.midX*session.zoom,y: bounds.midY-rect.midY*session.zoom); needsDisplay = true }
     func beginText(_ id: UUID) {
-        guard let n = session.document.node(id: id), session.editable(id) else { return }
-        guard n.rotation == 0, session.document.parentID(of: id) == nil else { session.message = "嵌套或旋转文字请在右侧检查器编辑内容"; return }
-        session.beginGesture(); textID = id
-        let view = InlineTextView(frame: CGRect(x: n.frame.minX*session.zoom+session.pan.x, y: n.frame.minY*session.zoom+session.pan.y, width: max(80,n.frame.width*session.zoom), height: max(40,n.frame.height*session.zoom)))
+        guard editor == nil, let n = session.node(id), n.kind == .text, session.editable(id),
+              let world = SceneGeometry.worldTransform(id: id, in: session.page) else { return }
+        let box = CGRect(origin: .zero, size: n.frame.size).applying(world)
+        // Keep the editor readable even in a zoomed-out or rotated instance.
+        let fontScale = max(12 / max(0.1, n.fontSize), min(256 / max(0.1, n.fontSize), session.zoom * hypot(world.c, world.d)))
+        let frame = CGRect(x: box.minX * session.zoom + session.pan.x, y: box.minY * session.zoom + session.pan.y,
+                           width: max(80, box.width * session.zoom), height: max(40, box.height * session.zoom))
+        session.beginGesture()
+        textID = id
+        let view = InlineTextView(frame: frame)
         view.commitEditing = { [weak self] in self?.finishText(commit: true) }
         view.isRichText = false; view.allowsUndo = true; view.textContainerInset = .zero; view.textContainer?.lineFragmentPadding = 0; view.delegate = self
-        view.string = n.text; view.typingAttributes = TextLayout.attributes(n); view.font = FontWeights.font(n, scale: session.zoom)
+        view.string = n.text; view.typingAttributes = TextLayout.attributes(n); view.font = FontWeights.font(n, scale: fontScale)
         view.setAccessibilityIdentifier("editor.inlineText"); view.setAccessibilityLabel(L10n.text("编辑文字，Command Return 完成，Escape 取消"))
         addSubview(view); editor = view; window?.makeFirstResponder(view); view.selectAll(nil); session.message = "Command Return 完成文字编辑 · Escape 取消"
     }
     func finishText(commit: Bool) {
         guard let editor, let id = textID else { return }
         let shouldRestoreCanvasFocus = window?.firstResponder === editor
-        if commit { session.document.updateNode(id: id) { $0.text = editor.string; FontWeights.fit(&$0) }; session.commitGesture() }
-        else { session.cancelGesture() }
+        if commit, session.editable(id), session.node(id)?.text != editor.string {
+            session.updateOnPage(id) { $0.text = editor.string; FontWeights.fit(&$0) }
+            session.commitGesture()
+        } else { session.cancelGesture() }
         self.editor = nil; textID = nil; editor.removeFromSuperview()
         finishCreation(tool: textCreationTool); textCreationTool = nil
         // Another control may already own focus when it asks Canvas to commit.

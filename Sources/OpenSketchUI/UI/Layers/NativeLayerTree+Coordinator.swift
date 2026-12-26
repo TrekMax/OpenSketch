@@ -65,6 +65,19 @@ extension NativeLayerTree {
             guard let tree else { return }
             synchronizing = true
             defer { synchronizing = false }
+            if let old = page, old.id == session.page.id, old != session.page {
+                // Preserve expansion, scrolling and field editors for scalar edits.
+                func refresh(_ before: [DesignNode], _ after: [DesignNode]) -> Bool {
+                    guard before.count == after.count else { return false }
+                    for i in after.indices where before[i] != after[i] {
+                        guard before[i].id == after[i].id, before[i].kind == after[i].kind,
+                              refresh(before[i].children, after[i].children) else { return false }
+                        items[after[i].id]?.node = after[i]
+                    }
+                    return true
+                }
+                if refresh(old.nodes, session.page.nodes) { page = session.page }
+            }
             if page != session.page {
                 let previous = items
                 var next: [UUID: LayerTreeItem] = [:]
@@ -90,13 +103,16 @@ extension NativeLayerTree {
                 expand(roots)
                 tree.needsDisplay = true
             }
-            let selected = IndexSet((0..<tree.numberOfRows).filter {
-                guard let id = (tree.item(atRow: $0) as? LayerTreeItem)?.id else { return false }
-                return session.selection.contains(id)
+            let selected = IndexSet(session.selection.compactMap { id -> Int? in
+                guard let item = items[id] else { return nil }
+                let row = tree.row(forItem: item)
+                return row >= 0 ? row : nil
             })
             if tree.selectedRowIndexes != selected { tree.selectRowIndexes(selected, byExtendingSelection: false) }
             // Do not reload on selection or draft typing: native tracking and the field editor stay alive.
-            for row in 0..<tree.numberOfRows {
+            let rows = tree.rows(in: tree.visibleRect)
+            guard rows.location != NSNotFound else { return }
+            for row in rows.location..<NSMaxRange(rows) {
                 if tree.item(atRow: row) as? LayerTreeItem === footer,
                    let label = tree.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSTextField {
                     label.stringValue = L10n.text("↳  移到页面根层级")

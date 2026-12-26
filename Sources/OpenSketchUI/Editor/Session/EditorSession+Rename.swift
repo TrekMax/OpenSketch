@@ -85,7 +85,7 @@ extension EditorSession {
         case .layer(_, let nodeID):
             candidate.updateNode(id: nodeID) { $0.name = name }
         }
-        do { _ = try DocumentCodec.encode(candidate) }
+        do { editValidation = try editValidation?.checking(candidate) ?? DocumentCodec.EditValidation(validating: candidate) }
         catch { throw EditorError.invalid("无法重命名：文档数据无效或超出格式大小限制。") }
         history.begin(document: document)
         document = candidate

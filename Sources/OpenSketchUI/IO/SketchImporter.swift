@@ -5,6 +5,7 @@ import OpenSketchCore
 
 struct SketchImport: Sendable {
     let document: DesignDocument
+    let validation: DocumentCodec.EditValidation
     let version: Int
     let notices: [String]
     let references: Int
@@ -84,8 +85,8 @@ final class SketchImporter {
         }
         notices = importantNotices + symbolNotices + notices
         if notices.count > 200 { notices = Array(notices.prefix(200)) + ["…"] }
-        _ = try DocumentCodec.encode(result)
-        return SketchImport(document: result, version: metadata.version, notices: notices,
+        let validation = try DocumentCodec.EditValidation(validating: result)
+        return SketchImport(document: result, validation: validation, version: metadata.version, notices: notices,
                             references: symbols.references, expandedInstances: expandedInstances)
     }
 
@@ -516,6 +517,7 @@ extension AppController {
     private func presentSketch(_ imported: SketchImport) {
         finishDocumentInput()
         workspace.openCopy(imported.document, title: imported.document.name)
+        session.editValidation = imported.validation
         var header = L10n.format("Sketch 格式 %d · %d 页", imported.version, imported.document.pages.count)
         if imported.references > 0 || !imported.document.componentDefinitions.isEmpty {
             header += "\n" + L10n.format("组件母版 %d · 源实例 %d · 展开实例 %d",

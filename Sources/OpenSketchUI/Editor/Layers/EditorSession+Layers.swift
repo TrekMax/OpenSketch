@@ -7,12 +7,19 @@ extension EditorSession {
     }
 
     func canPerform(_ command: LayerCommand, selection: Set<UUID>) -> Bool {
-        guard canChangeEffectStructure(selection) else { return false }
+        guard !selection.isEmpty, canChangeEffectStructure(selection) else { return false }
+        switch command {
+        case .align, .group, .boolean: if selection.count < 2 { return false }
+        case .distribute: if selection.count < 3 { return false }
+        case .ungroup:
+            if selection.count == 1, let id = selection.first, node(id)?.kind != .group { return false }
+        case .booleanRestore:
+            guard selection.count == 1, let id = selection.first, let item = node(id) else { return false }
+            return item.kind == .path && item.booleanSource != nil
+        default: break
+        }
         if case .boolean(let operation) = command {
             return BooleanLayerEditing.canApply(operation, to: document, pageID: pageID, selection: selection)
-        }
-        if command == .booleanRestore {
-            return BooleanRestoration.canRestore(document, pageID: pageID, selection: selection)
         }
         return LayerEditing.canApply(command, to: document, pageID: pageID, selection: selection)
     }
@@ -67,13 +74,7 @@ extension EditorSession {
 
     func canvasSelectionTarget(_ hit: UUID, direct: Bool) -> UUID {
         guard !direct else { return hit }
-        var target = hit
-        var parent = document.parentID(of: hit)
-        while let id = parent {
-            if document.node(id: id)?.kind == .group { target = id }
-            parent = document.parentID(of: id)
-        }
-        return target
+        return ancestors(of: hit).last(where: { $0.kind == .group })?.id ?? hit
     }
 
     func selectLayer(_ id: UUID, event: NSEvent?, fallbackModifiers: NSEvent.ModifierFlags) {
