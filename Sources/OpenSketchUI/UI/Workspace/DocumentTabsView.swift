@@ -80,15 +80,16 @@ struct DocumentTabsView: View {
             .padding(.horizontal, gap)
             .scrollIndicators(.hidden)
             .onChange(of: workspace.currentID, initial: true) { _, id in
-                proxy.scrollTo(id, anchor: .trailing)
+                // Without an anchor, SwiftUI scrolls only enough to expose the full tab.
+                proxy.scrollTo(id)
             }
             .onChange(of: workspace.documents.map(\.id)) { _, _ in
-                proxy.scrollTo(workspace.currentID, anchor: .trailing)
+                proxy.scrollTo(workspace.currentID)
             }
             .onChange(of: width) { _, _ in
                 // AppKit updates the scroll view's clip bounds on the next layout pass.
                 DispatchQueue.main.async {
-                    proxy.scrollTo(workspace.currentID, anchor: .trailing)
+                    proxy.scrollTo(workspace.currentID)
                 }
             }
         }

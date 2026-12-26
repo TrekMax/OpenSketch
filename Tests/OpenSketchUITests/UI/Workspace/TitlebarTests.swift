@@ -4,22 +4,15 @@ import Testing
 
 @MainActor struct TitlebarTests {
     @Test func toolbarFitsTheOpenDocumentsAndReturnsSpaceWhenClosing() async throws {
-        _ = NSApplication.shared
-        let controller = AppController()
-        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 1280, height: 800),
-                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let controller = makeControllerWithToolbar()
+        let window = try #require(controller.window)
         defer { window.close() }
-        controller.window = window
-        window.delegate = controller
-        controller.configureEditorToolbar()
         window.appearance = NSAppearance(named: .aqua)
         let toolbar = try #require(window.toolbar)
         #expect(window.toolbarStyle == .unified)
         let tabs = try #require(toolbar.items.first { $0.itemIdentifier.rawValue == "document.tabs" }?.view)
         func layout() async -> CGFloat {
-            try? await Task.sleep(for: .milliseconds(80))
-            window.layoutIfNeeded()
+            await settleLayout(in: window)
             return tabs.frame.width
         }
         func preview(_ name: String) throws {
@@ -49,14 +42,18 @@ import Testing
         window.setContentSize(NSSize(width: 980, height: 720))
         let narrow = await layout()
         try preview("narrow")
-        func scrollView(in view: NSView) -> NSScrollView? {
-            if let scroll = view as? NSScrollView { return scroll }
-            return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
-        }
         let scroll = try #require(scrollView(in: tabs))
         let content = try #require(scroll.documentView)
         // The last document is active. Its close button must remain fully visible.
         #expect(abs(scroll.documentVisibleRect.maxX - content.bounds.maxX) <= 1)
+        // With the last two tabs visible, switching between them must not move either target.
+        let endOffset = scroll.documentVisibleRect.minX
+        controller.selectDocument(controller.workspace.documents[8].id)
+        _ = await layout()
+        #expect(abs(scroll.documentVisibleRect.minX - endOffset) <= 1)
+        controller.selectDocument(controller.workspace.documents[9].id)
+        _ = await layout()
+        #expect(abs(scroll.documentVisibleRect.minX - endOffset) <= 1)
         #expect(narrow < wide)
         #expect(narrow >= 2 * 140)
         let zoom = try #require(toolbar.items.first { $0.itemIdentifier.rawValue == "view.zoomSlider" }?.view)
@@ -96,6 +93,60 @@ import Testing
         #expect(controller.closeDocuments(others))
         let finalWidth = await layout()
         #expect(finalWidth == single)
+    }
+
+    @Test func overflowingTabsScrollOnlyToTheNearestEdge() async throws {
+        let controller = makeControllerWithToolbar()
+        let window = try #require(controller.window)
+        defer { window.close() }
+        for _ in 0..<9 { controller.workspace.newDocument() }
+        let ids = controller.workspace.documents.map(\.id)
+        await settleLayout(in: window)
+        let tabs = try #require(controller.documentTabsHost)
+        let scroll = try #require(scrollView(in: tabs))
+        let content = try #require(scroll.documentView)
+        let pitch = (content.bounds.width + 4) / CGFloat(ids.count)
+
+        // Moving from 6–10 to the fifth tab should leave 5–9 visible.
+        controller.selectDocument(ids[4])
+        await settleLayout(in: window)
+        #expect(abs(scroll.documentVisibleRect.minX - 4 * pitch) <= 1)
+        let offset = scroll.documentVisibleRect.minX
+        controller.selectDocument(ids[6])
+        await settleLayout(in: window)
+        #expect(abs(scroll.documentVisibleRect.minX - offset) <= 1)
+        #expect(controller.closeDocuments([ids[8]]))
+        await settleLayout(in: window)
+        #expect(abs(scroll.documentVisibleRect.minX - offset) <= 1)
+
+        // From the beginning, the sixth tab should just clear the right edge.
+        controller.selectDocument(ids[0])
+        await settleLayout(in: window)
+        controller.selectDocument(ids[5])
+        await settleLayout(in: window)
+        #expect(abs(scroll.documentVisibleRect.maxX - (6 * pitch - 4)) <= 1)
+    }
+
+    private func makeControllerWithToolbar() -> AppController {
+        _ = NSApplication.shared
+        let controller = AppController()
+        let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 1280, height: 800),
+                              styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        controller.window = window
+        window.delegate = controller
+        controller.configureEditorToolbar()
+        return controller
+    }
+
+    private func settleLayout(in window: NSWindow) async {
+        try? await Task.sleep(for: .milliseconds(80))
+        window.layoutIfNeeded()
+    }
+
+    private func scrollView(in view: NSView) -> NSScrollView? {
+        if let scroll = view as? NSScrollView { return scroll }
+        return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
     }
 
     @Test func toolbarSeparatesDocumentNavigationAndZoomFromUnrelatedCommands() throws {
