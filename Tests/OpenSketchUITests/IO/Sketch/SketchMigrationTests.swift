@@ -104,6 +104,14 @@ import OpenSketchCore
         #expect(result.document.componentDefinitions.count == 1460)
         let photos = nodes.compactMap(\.image)
         let linked = nodes.filter { $0.componentDefinitionID != nil }
+        let patterns = nodes.reduce(0) { count, node in
+            count + (node.style.fillPattern == nil ? 0 : 1) + (node.style.lowerFills?.compactMap(\.pattern).count ?? 0)
+        }
+        let shadows = nodes.compactMap { $0.style.shadows?.count }.reduce(0, +)
+        let backdrops = nodes.flatMap { $0.style.backdrops ?? [] }
+        let lenses = backdrops.filter(\.glass).count
+        print("UI Kit: \(patterns) patterns, \(shadows) shadows, \(backdrops.count) backdrops including \(lenses) glass")
+        #expect(patterns >= 55 && shadows >= 980 && backdrops.count >= 491 && lenses >= 100)
         let stacks = nodes.filter { $0.stackLayout != nil }.count
         let layered = nodes.filter { $0.style.lowerFills != nil }.count
         let weighted = nodes.filter { $0.fontWeight != nil }.count

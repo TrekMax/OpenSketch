@@ -263,6 +263,22 @@ public enum DocumentCodec {
             try validateImage(pattern.image)
         }
         func validatePaints(_ style: NodeStyle) throws {
+            guard (style.shadows?.count ?? 0) <= 32, (style.backdrops?.count ?? 0) <= 8 else {
+                throw DocumentCodecError.limitExceeded("effects")
+            }
+            for shadow in style.shadows ?? [] {
+                try color(shadow.color)
+                try number(shadow.blur, in: 0...1024, field: "shadowBlur")
+                try number(shadow.spread, in: -1024...1024, field: "shadowSpread")
+                try number(shadow.offset.width, in: -16384...16384, field: "shadowX")
+                try number(shadow.offset.height, in: -16384...16384, field: "shadowY")
+            }
+            for effect in style.backdrops ?? [] {
+                try number(effect.radius, in: 0...1024, field: "backdropRadius")
+                for value in [effect.saturation, effect.brightness, effect.distortion, effect.depth] {
+                    try number(value, in: -16...16, field: "backdropParameter")
+                }
+            }
             try validatePattern(style.fillPattern)
             guard let fills = style.lowerFills else { return }
             guard fills.count < 64 else { throw DocumentCodecError.limitExceeded("fills") }

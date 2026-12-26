@@ -135,6 +135,11 @@ final class SketchImporter {
                 if instance {
                     if source.base == nil { source.base = try baseNode(source.item) }
                     if let base = source.base {
+                        if node.style.shadows == nil { node.style.shadows = base.style.shadows }
+                        if node.style.backdrops == nil { node.style.backdrops = base.style.backdrops }
+                        if node.filter == nil, let filter = base.filter {
+                            node.filter = layerBlur(filter.primitives, size: node.frame.size, name: node.name)
+                        }
                         if node.style.fill == nil && node.style.linearGradient == nil && node.style.fillPattern == nil {
                             paintSource = source.item
                             if source.item["includeBackgroundColorInInstance"] as? Bool == true ||
@@ -329,11 +334,11 @@ final class SketchImporter {
         var paint = NodeStyle(opacity: context?["opacity"] as? Double ?? 1)
         if item["hasBackgroundColor"] as? Bool == true { paint.fill = color(item["backgroundColor"]) }
         install(try fills(item, overrides: [:], name: name), on: &paint)
-        for key in ["borders", "shadows", "innerShadows"] {
-            let enabled = (style[key] as? [Object] ?? []).filter { $0["isEnabled"] as? Bool != false }
-            guard let layer = enabled.last else { continue }
+        let key = "borders"
+        if let enabled = (style[key] as? [Object])?.filter({ $0["isEnabled"] as? Bool != false }),
+           let layer = enabled.last {
             if enabled.count > 1 { note(name, key) }
-            if key == "borders", (layer["fillType"] as? Int ?? 0) == 0, var c = color(layer["color"]) {
+            if (layer["fillType"] as? Int ?? 0) == 0, var c = color(layer["color"]) {
                 c.alpha *= (layer["contextSettings"] as? Object)?["opacity"] as? Double ?? 1
                 paint.stroke = c
                 paint.strokeWidth = layer["thickness"] as? Double ?? 1
@@ -350,10 +355,11 @@ final class SketchImporter {
             paint.compositeBlend = FillBlend(rawValue: mode)
             if paint.compositeBlend == nil { note(name, "blendMode") }
         }
-        if (style["blur"] as? Object)?["isEnabled"] as? Bool == true { note(name, "blur") }
+
         var result = DesignNode(name: name, kind: kind, frame: frame, rotation: -(item["rotation"] as? Double ?? 0),
             isVisible: item["isVisible"] as? Bool ?? true, isLocked: item["isLocked"] as? Bool ?? false,
             clipsContent: type == "artboard" || (kind == .frame && item["clippingBehavior"] as? Int == 1), style: paint)
+        try installEffects(style, on: &result)
         let flipX = item["isFlippedHorizontal"] as? Bool == true
         let flipY = item["isFlippedVertical"] as? Bool == true
         if flipX || flipY { result.affineTransform = [flipX ? -1 : 1, 0, 0, flipY ? -1 : 1, flipX ? w : 0, flipY ? h : 0] }
@@ -384,6 +390,53 @@ final class SketchImporter {
             result.image = image
         }
         return result
+    }
+
+    private func layerBlur(_ steps: [FilterPrimitive], size: CGSize, name: String) -> NodeFilter? {
+        let margin = ceil(3 * sqrt(steps.reduce(0) { $0 + $1.x * $1.x }))
+        let rect = CGRect(origin: .zero, size: size).insetBy(dx: -margin, dy: -margin)
+        let filter = NodeFilter(region: rect, primitives: steps, linearRGB: false)
+        guard (try? filter.validate()) != nil else { note(name, "blur.region"); return nil }
+        return filter
+    }
+
+    private func installEffects(_ style: Object, on node: inout DesignNode) throws {
+        var shadows: [LayerShadow] = []
+        for key in ["shadows", "innerShadows"] {
+            for layer in style[key] as? [Object] ?? [] where layer["isEnabled"] as? Bool != false {
+                guard shadows.count < 32 else { throw DocumentCodecError.limitExceeded("shadows") }
+                guard var tint = color(layer["color"]) else { note(node.name, key); continue }
+                let context = layer["contextSettings"] as? Object
+                tint.alpha *= context?["opacity"] as? Double ?? 1
+                let blend = FillBlend(rawValue: context?["blendMode"] as? Int ?? 0)
+                if blend == nil { note(node.name, "shadow.blendMode") }
+                shadows.append(LayerShadow(inner: key == "innerShadows" || layer["isInnerShadow"] as? Bool == true,
+                    offset: CGSize(width: layer["offsetX"] as? Double ?? 0, height: layer["offsetY"] as? Double ?? 0),
+                    blur: layer["blurRadius"] as? Double ?? 0, spread: layer["spread"] as? Double ?? 0,
+                    color: tint, blend: blend ?? .normal))
+            }
+        }
+        if !shadows.isEmpty { node.style.shadows = shadows }
+        var steps: [FilterPrimitive] = [], backdrops: [BackdropEffect] = []
+        let legacy = (style["blur"] as? Object).map { [$0] } ?? []
+        for layer in style["blurs"] as? [Object] ?? legacy where layer["isEnabled"] as? Bool == true {
+            guard steps.count + backdrops.count < 8 else { throw DocumentCodecError.limitExceeded("blurs") }
+            let kind = layer["type"] as? Int ?? 0
+            let radius = layer["radius"] as? Double ?? 0
+            if layer["isProgressive"] as? Bool == true { note(node.name, "blur.progressive") }
+            switch kind {
+            case 0: steps.append(FilterPrimitive(kind: .blur, x: radius / 2, y: radius / 2))
+            case 3, 4:
+                backdrops.append(BackdropEffect(radius: radius, saturation: layer["saturation"] as? Double ?? 1,
+                    brightness: layer["brightness"] as? Double ?? 1, glass: kind == 4,
+                    distortion: layer["distortion"] as? Double ?? 0.6, depth: layer["depth"] as? Double ?? 0.5,
+                    lighting: layer["skipLightingEffects"] as? Bool != true))
+                if kind == 4 { note(node.name, "glass.approximation") }
+            default: note(node.name, "blur.type")
+            }
+        }
+        if !steps.isEmpty { node.filter = layerBlur(steps, size: node.frame.size, name: node.name) }
+        if !backdrops.isEmpty { node.style.backdrops = backdrops }
     }
 
     private func bitmap(_ ref: String) throws -> EmbeddedImage? {

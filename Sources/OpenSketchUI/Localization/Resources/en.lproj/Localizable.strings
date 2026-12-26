@@ -479,3 +479,15 @@
 "拉伸" = "Stretch";
 "平铺比例" = "Tile scale";
 "不透明度" = "Opacity";
+"内阴影" = "Inner shadow";
+"外阴影" = "Drop shadow";
+"阴影颜色" = "Shadow color";
+"模糊半径" = "Blur radius";
+"扩展" = "Spread";
+"玻璃材质" = "Glass";
+"背景模糊" = "Background blur";
+"饱和度" = "Saturation";
+"亮度" = "Brightness";
+"深度" = "Depth";
+"畸变" = "Distortion";
+"边缘高光" = "Edge lighting";

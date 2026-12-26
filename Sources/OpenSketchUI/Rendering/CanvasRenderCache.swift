@@ -4,6 +4,7 @@ import OpenSketchCore
 /// World-space paint bounds for one canvas. Export and effect intermediates
 /// always render the complete subtree in their own coordinate systems.
 @MainActor final class CanvasRenderCache {
+    private var hasBackdrops = false
     private var previous: DesignPage?
     private var bounds: [UUID: CGRect] = [:]
 
@@ -11,8 +12,9 @@ import OpenSketchCore
     @discardableResult func update(_ page: DesignPage) -> CGRect? {
         if previous == page { return .null }
         defer { previous = page }
-        guard let old = previous, old.id == page.id, old.nodes.count == page.nodes.count,
+        guard !hasBackdrops, let old = previous, old.id == page.id, old.nodes.count == page.nodes.count,
               old.nodes.indices.allSatisfy({ old.nodes[$0].id == page.nodes[$0].id }) else {
+            hasBackdrops = false
             bounds.removeAll(keepingCapacity: true)
             for node in page.nodes { _ = measure(node, parent: .identity) }
             return nil
@@ -34,6 +36,8 @@ import OpenSketchCore
     private func measure(_ node: DesignNode, parent: CGAffineTransform) -> CGRect {
         guard node.isVisible else { bounds[node.id] = .null; return .null }
         let world = SceneGeometry.localTransform(for: node).concatenating(parent)
+        // A changed sibling can alter this material beyond its own paint bounds.
+        if node.style.backdrops != nil { hasBackdrops = true }
         // Text can overhang its layout box. An embedded image may have its own transform.
         var box = node.kind == .text || node.image != nil ? CGRect.infinite :
             CanvasRenderer.localBounds(node).applying(world)

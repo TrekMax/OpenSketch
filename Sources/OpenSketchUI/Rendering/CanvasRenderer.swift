@@ -14,6 +14,9 @@ import OpenSketchCore
         if let filter = node.filter { return filter.region }
         let path = node.kind == .path ? SceneGeometry.cgPath(for: node.path) : CGPath(rect: CGRect(origin: .zero, size: node.localEditingSize), transform: nil)
         var bounds = path.boundingBoxOfPath
+        for shadow in node.style.shadows ?? [] where !shadow.inner {
+            bounds = bounds.union(shadow.bounds(for: path.boundingBoxOfPath))
+        }
         if node.style.stroke != nil || node.style.strokeGradient != nil, node.style.strokeWidth > 0 { bounds = bounds.union(path.copy(strokingWithWidth: node.style.strokeWidth, lineCap: node.style.strokeLineCap.cg, lineJoin: node.style.strokeLineJoin.cg, miterLimit: CGFloat(node.style.miterLimit)).boundingBoxOfPath) }
         return bounds
     }
@@ -31,7 +34,7 @@ import OpenSketchCore
         }
         return visit(page.nodes, parent: .identity, clips: [])
     }
-    private static let modes: [CGBlendMode] = [.normal, .darken, .multiply, .colorBurn, .lighten, .screen, .colorDodge,
+    static let modes: [CGBlendMode] = [.normal, .darken, .multiply, .colorBurn, .lighten, .screen, .colorDodge,
         .overlay, .softLight, .hardLight, .difference, .exclusion, .hue, .saturation, .color, .luminosity,
         .plusDarker, .plusLighter]
 
@@ -45,7 +48,13 @@ import OpenSketchCore
             c.addPath(SceneGeometry.cgPath(for: clip.path)); c.clip()
         }
         if let blend = node.style.compositeBlend { c.setBlendMode(modes[blend.rawValue]) }
-        c.beginTransparencyLayer(auxiliaryInfo: nil); defer { c.endTransparencyLayer() }
+        // Read the completed siblings before isolating this node. Plain
+        // containers must not hide their children from backdrop sampling.
+        let background = node.style.backdrops == nil ? nil : c.makeImage()
+        let isolate = node.children.isEmpty || node.style.opacity != 1 || node.style.compositeBlend != nil ||
+            node.mask != nil || node.filter != nil
+        if isolate { c.beginTransparencyLayer(auxiliaryInfo: nil) }
+        defer { if isolate { c.endTransparencyLayer() } }
         if let mask = node.mask, MaskRenderer.draw(node, mask: mask, in: c) { return }
         if let filter = node.filter, FilterRenderer.draw(node, filter: filter, in: c) { return }
         let rect = CGRect(origin: .zero, size: node.frame.size)
@@ -55,6 +64,13 @@ import OpenSketchCore
         case .path: SceneGeometry.cgPath(for: node.path)
         case .text: TextLayout.outline(node)
         default: CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        }
+        let silhouette = node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path
+        for shadow in node.style.shadows ?? [] where !shadow.inner {
+            MaterialRenderer.shadow(shadow, path: silhouette, in: c)
+        }
+        if let effects = node.style.backdrops, let background {
+            MaterialRenderer.backdrop(effects, path: silhouette, source: background, in: c)
         }
         if let image = node.image,
            let source = CGImageSourceCreateWithData(image.data as CFData, nil), let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil),
@@ -102,6 +118,9 @@ import OpenSketchCore
         }
         if node.kind == .frame && node.clipsContent { c.clip(to: rect) }
         for child in node.children { draw(child, in: c, visible: visible) }
+        for shadow in node.style.shadows ?? [] where shadow.inner {
+            MaterialRenderer.shadow(shadow, path: silhouette, in: c)
+        }
     }
     private static func drawGradient(_ gradient: OpenSketchCore.LinearGradient, clippedTo path: CGPath, rect: CGRect, in c: CGContext) {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }

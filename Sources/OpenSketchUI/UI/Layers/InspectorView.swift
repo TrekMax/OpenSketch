@@ -99,6 +99,7 @@ struct InspectorView: View {
                     lowerPaints(node)
                     paintSection(node: node, stroke: true)
                 }
+                materialControls(node)
                 if node.kind == .text {
                     sectionTitle(L10n.text("文字"))
                     TextField(L10n.text("文字内容"), text: textBinding(node, \.text), axis: .vertical)

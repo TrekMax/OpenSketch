@@ -168,6 +168,8 @@ public struct FillLayer: Codable, Equatable, Sendable {
 public struct NodeStyle: Codable, Equatable, Sendable {
     // Existing fill/linearGradient remain the top paint and the primary editing target.
     public var fillPattern: ImagePattern?
+    public var shadows: [LayerShadow]?
+    public var backdrops: [BackdropEffect]?
     public var lowerFills: [FillLayer]?
     public var fillBlend: FillBlend?
     public var compositeBlend: FillBlend?
@@ -203,6 +205,8 @@ public struct NodeStyle: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case fillPattern
+        case shadows
+        case backdrops
         case lowerFills, fillBlend, compositeBlend, fill, linearGradient, strokeGradient, stroke, strokeWidth, opacity, cornerRadius
         case strokeLineCap, strokeLineJoin, miterLimit, dashArray, dashOffset, evenOddFill, nonScalingStroke
     }
@@ -210,6 +214,8 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         fillPattern = try container.decodeIfPresent(ImagePattern.self, forKey: .fillPattern)
+        shadows = try container.decodeIfPresent([LayerShadow].self, forKey: .shadows)
+        backdrops = try container.decodeIfPresent([BackdropEffect].self, forKey: .backdrops)
         lowerFills = try container.decodeIfPresent([FillLayer].self, forKey: .lowerFills)
         compositeBlend = try container.decodeIfPresent(FillBlend.self, forKey: .compositeBlend)
         fillBlend = try container.decodeIfPresent(FillBlend.self, forKey: .fillBlend)
