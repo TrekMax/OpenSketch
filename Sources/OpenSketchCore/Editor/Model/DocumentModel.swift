@@ -132,6 +132,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     // Existing fill/linearGradient remain the top paint and the primary editing target.
     public var lowerFills: [FillLayer]?
     public var fillBlend: FillBlend?
+    public var compositeBlend: FillBlend?
     public var fill: RGBAColor?
     public var linearGradient: LinearGradient?
     public var strokeGradient: LinearGradient?
@@ -163,13 +164,14 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case lowerFills, fillBlend, fill, linearGradient, strokeGradient, stroke, strokeWidth, opacity, cornerRadius
+        case lowerFills, fillBlend, compositeBlend, fill, linearGradient, strokeGradient, stroke, strokeWidth, opacity, cornerRadius
         case strokeLineCap, strokeLineJoin, miterLimit, dashArray, dashOffset, evenOddFill, nonScalingStroke
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         lowerFills = try container.decodeIfPresent([FillLayer].self, forKey: .lowerFills)
+        compositeBlend = try container.decodeIfPresent(FillBlend.self, forKey: .compositeBlend)
         fillBlend = try container.decodeIfPresent(FillBlend.self, forKey: .fillBlend)
         fill = try container.decodeIfPresent(RGBAColor.self, forKey: .fill)
         linearGradient = try container.decodeIfPresent(LinearGradient.self, forKey: .linearGradient)

@@ -47,7 +47,7 @@ open build/OpenSketch.app
 
 ## Sketch 文件迁移
 
-使用“文件 → 导入 Sketch…”在后台读取 .sketch，或通过“打开…”创建可编辑副本。查看状态栏的迁移报告，然后另存为 .opensketch。支持多页、基础容器、图形、文字、路径、部分样式与内嵌图片。Sketch 母版和实例可转为原生组件，支持嵌套替换、文字、可见性、单色填充与图片覆盖。复杂样式和布局仍可能降级。保留原文件，不支持写回 Sketch。详见 [M5 开发记录](docs/development/2026-12-26-m5.md)。
+使用“文件 → 导入 Sketch…”在后台读取 .sketch，或通过“打开…”创建可编辑副本。查看状态栏的迁移报告，然后另存为 .opensketch。支持多页、基础容器、图形、文字、路径、部分样式与内嵌图片。Sketch 母版和实例可转为原生组件，支持嵌套替换、文字、可见性、单色填充与图片覆盖。已接入单行 Flex、旧式 Smart Layout、分层填充及字重。换行、图案填充和复杂材质仍可能降级。保留原文件，不支持写回 Sketch。详见 [M5 开发记录](docs/development/2026-12-26-m5.md)。
 
 大型文件建议使用“导入 Sketch…”。页面、文档和位图的累计解压读取量上限为 256 MiB，单个 JSON 上限为 16 MiB，单图上限为 8 MiB。另存的原生文档 JSON 上限为 256 MiB，包含图片转为 Base64 后的体积。组件文档包含重复位图时使用 v2 资源表，旧版 OpenSketch 无法读取此类副本。
 
@@ -63,7 +63,7 @@ open build/OpenSketch.app
 
 ## 开发路线
 
-M4.1 修正 SVG 导入定位、对象缩放和离屏效果渲染，M5.1 加入自动恢复和备份。M5.2–M5.5 加入大文档优化、Sketch 可编辑导入、本地诊断和安装包工具。正式分发仍需生产签名、公证和系统集成复验。详见 [M4.1 与 M5.1 验收记录](docs/development/2026-12-26-svg-recovery.md)、[SVG 支持记录](docs/development/svg-support.md) 和 [M3 交付记录](docs/development/2026-11-12-m3-beta.md)。
+M4.1 修正 SVG 导入定位、对象缩放和离屏效果渲染。M4.2 扩展 CSS 选择器、文字编辑、混合模式与多层填充往返。M5.1 加入自动恢复和备份。M5.2–M5.5 加入大文档优化、Sketch 可编辑导入、本地诊断和安装包工具。正式分发仍需生产签名、公证和系统集成复验。详见 [M4.1 与 M5.1 验收记录](docs/development/2026-12-26-svg-recovery.md)、[SVG 支持记录](docs/development/svg-support.md) 和 [M3 交付记录](docs/development/2026-11-12-m3-beta.md)。
 
 插件平台从 M2 开始设计并分阶段交付：
 

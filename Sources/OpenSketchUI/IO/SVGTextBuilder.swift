@@ -12,6 +12,7 @@ import OpenSketchCore
         var path: SVGTextPath?
         var individual = false
     }
+    private let viewport: CGSize
     private var scopes: [Scope] = []
     private var cursor = CGPoint.zero
     private var chunks: [(start: Int, anchor: Double, mode: String)] = []
@@ -27,7 +28,8 @@ import OpenSketchCore
     private let lengthAdjust: String
     var resolvePaint: ((inout DesignNode, [String: String]) -> Void)?
 
-    init(node: DesignNode, attributes: [String: String], transform: CGAffineTransform) throws {
+    init(node: DesignNode, attributes: [String: String], transform: CGAffineTransform, viewport: CGSize) throws {
+        self.viewport = viewport
         self.original = node; self.transform = transform
         self.requestedLength = try attributes["textLength"].map { try SVGValues.length($0, reference: node.fontSize, fontSize: node.fontSize) }
         self.lengthAdjust = attributes["lengthAdjust"] ?? "spacing"
@@ -42,7 +44,13 @@ import OpenSketchCore
         for key in ["x", "y", "dx", "dy", "rotate"] {
             if let raw = attributes[key] {
                 if let values = try? SVGCoordinates.numbers(raw) { positions[key] = values }
-                else { positions[key] = [try SVGValues.length(raw, reference: node.fontSize, fontSize: node.fontSize)] }
+                else {
+                    guard key != "rotate" else { throw SVGParseError.invalidNumber }
+                    let reference = key.hasSuffix("x") ? viewport.width : viewport.height
+                    let parts = raw.split { $0.isWhitespace || $0 == "," }
+                    guard !parts.isEmpty, parts.count <= DocumentCodec.maximumNodeCount else { throw SVGParseError.invalidNumber }
+                    positions[key] = try parts.map { try SVGValues.length(String($0), reference: reference, fontSize: node.fontSize) }
+                }
             }
         }
         let vertical=(attributes["writing-mode"] ?? "").hasPrefix("vertical")
@@ -93,7 +101,7 @@ import OpenSketchCore
                     switch key { case "x": cursor.x=value; case "y": cursor.y=value; case "dx": cursor.x += value; default: cursor.y += value }
                 }
                 var node = scope.node; node.text = String(character); node.id = UUID()
-                let font = NSFont(name: node.fontName, size: node.fontSize) ?? .systemFont(ofSize: node.fontSize)
+                let font = FontWeights.font(node)
                 let line = CTLineCreateWithAttributedString(NSAttributedString(string: node.text, attributes: [.font: font]))
                 let advance = CTLineGetTypographicBounds(line,nil,nil,nil)
                 var origin = cursor, angle = position("rotate") ?? 0
@@ -119,7 +127,7 @@ import OpenSketchCore
         }
         scope.node.text = text
         scope.node.id = UUID()
-        let font = NSFont(name: scope.node.fontName, size: scope.node.fontSize) ?? .systemFont(ofSize: scope.node.fontSize)
+        let font = FontWeights.font(scope.node)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
         let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
         let baseline = scope.attributes["alignment-baseline"] ?? scope.attributes["dominant-baseline"] ?? "alphabetic"
@@ -150,7 +158,7 @@ import OpenSketchCore
             // handled separately through the root whitespace policy.
             if !preservesSpace[last] {
                 while nodes[last].text.last == " " { nodes[last].text.removeLast() }
-                let font = NSFont(name: nodes[last].fontName, size: nodes[last].fontSize) ?? .systemFont(ofSize: nodes[last].fontSize)
+                let font = FontWeights.font(nodes[last])
                 let line = CTLineCreateWithAttributedString(NSAttributedString(string: nodes[last].text, attributes: [.font: font]))
                 nodes[last].frame.size.width = max(0.1, CTLineGetTypographicBounds(line, nil, nil, nil))
             }
@@ -180,6 +188,9 @@ import OpenSketchCore
         }
         if nodes.count == 1 {
             var node = nodes[0]
+            if let mode = chunks.last?.mode {
+                node.textAlignment = mode == "middle" ? .center : mode == "end" ? .right : .left
+            }
             node.style.opacity = original.style.opacity * runOpacity[0]
             let shift = CGAffineTransform(translationX: original.frame.minX - node.frame.minX, y: original.frame.minY - node.frame.minY)
             if let clip = original.clip {

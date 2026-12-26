@@ -294,8 +294,8 @@ import OpenSketchCore
             if name == "text" {
                 var textAttributes = attributes
                 textAttributes.merge(values) { _, inherited in inherited }
-                pendingText = try SVGTextBuilder(node: node, attributes: textAttributes, transform: transform)
                 let viewport = CGSize(width: viewBox?.width ?? width ?? 1440, height: viewBox?.height ?? height ?? 900)
+                pendingText = try SVGTextBuilder(node: node, attributes: textAttributes, transform: transform, viewport: viewport)
                 pendingText?.resolvePaint = { [resources] node, attributes in
                     for paint in ["fill", "stroke"] {
                         guard let raw = attributes[paint], SVGResources.reference(raw) != nil,
@@ -341,10 +341,12 @@ import OpenSketchCore
                 let opacity = groupOpacities.popLast() ?? 1
                 let attributes = groupAttributes.popLast() ?? [:]
                 guard !children.isEmpty else { return }
-                var group = DesignNode(name: "SVG Group", kind: .group, frame: CGRect(x: 0, y: 0, width: width ?? 1440, height: height ?? 900), style: NodeStyle(opacity: opacity), children: children)
+                var group = DesignNode(name: attributes["data-layer-name"] ?? attributes["id"] ?? "SVG Group", kind: .group, frame: CGRect(x: 0, y: 0, width: width ?? 1440, height: height ?? 900), style: NodeStyle(opacity: opacity), children: children)
+                group.style.compositeBlend = attributes["mix-blend-mode"].flatMap(FillBlend.css)
                 applyFilter(to: &group, attributes: attributes, element: "g", line: parser.lineNumber)
                 applyClip(to: &group, attributes: attributes, element: "g", line: parser.lineNumber)
                 applyMask(to: &group, attributes: attributes, element: "g", line: parser.lineNumber)
+                if let restored = SVGPaintLayers.restore(group, attributes: attributes) { group = restored }
                 do { group = try SVGCoordinates.applying(transform, to: group) }
                 catch { failure = error; parser.abortParsing(); return }
                 append(group)
@@ -434,8 +436,8 @@ import OpenSketchCore
             let supported: Set<String> = ["id", "class", "style", "xmlns", "xmlns:xlink", "role", "aria-label", "aria-labelledby", "aria-describedby",
                 "x", "y", "x1", "y1", "x2", "y2", "dx", "dy", "width", "height", "viewBox", "preserveAspectRatio", "transform", "d", "points", "cx", "cy", "r", "rx", "ry",
                 "fill", "stroke", "stroke-width", "color", "opacity", "fill-opacity", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "fill-rule",
-                "font-family", "font-size", "text-anchor", "xml:space", "dominant-baseline", "alignment-baseline", "direction", "writing-mode", "rotate", "startOffset", "textLength", "lengthAdjust", "visibility",
-                "clip-path", "mask", "filter", "display", "vector-effect", "overflow", "href", "xlink:href"]
+                "font-family", "font-weight", "font-size", "text-anchor", "xml:space", "dominant-baseline", "alignment-baseline", "direction", "writing-mode", "rotate", "startOffset", "textLength", "lengthAdjust", "visibility",
+                "clip-path", "mask", "filter", "display", "mix-blend-mode", "vector-effect", "overflow", "href", "xlink:href"]
             for key in values.keys.sorted() where !supported.contains(key) && !key.hasPrefix("data-") && !key.hasPrefix("--") && !key.hasPrefix("aria-") {
                 warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: key, line: parser.lineNumber)
             }
@@ -446,6 +448,12 @@ import OpenSketchCore
                 // rx/ry are implemented for ellipses, but not rounded rectangles.
                 if ["ellipse", "rect"].contains(name) && ["rx", "ry"].contains(feature) { continue }
                 warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: feature, line: parser.lineNumber)
+            }
+            if let blend = values["mix-blend-mode"], FillBlend.css(blend) == nil || ["svg","image"].contains(name) {
+                warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: "mix-blend-mode", line: parser.lineNumber)
+            }
+            if let raw = values["font-weight"], raw != "inherit", weight(raw, parent: 400) == nil {
+                warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: "font-weight", line: parser.lineNumber)
             }
             if let families = values["font-family"], resolveFont(families, size: 12) == nil {
                 warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: "font-family", line: parser.lineNumber)
@@ -475,11 +483,27 @@ import OpenSketchCore
             }
         }
 
+        private func weight(_ raw: String, parent: Int) -> Int? {
+            switch raw.lowercased() {
+            case "normal", "initial": return 400
+            case "bold": return 700
+            case "bolder": return parent < 350 ? 400 : parent < 550 ? 700 : max(900, parent)
+            case "lighter": return parent < 550 ? min(100, parent) : parent < 750 ? 400 : 700
+            default:
+                guard let n = Double(raw), (1...1000).contains(n) else { return nil }
+                return Int(n.rounded())
+            }
+        }
+
         private func inheritedStyle(_ attributes: [String: String], parent: [String: String]) -> [String: String] {
             var result = parent
             let values = merged(attributes)
             for key in ["fill", "stroke", "stroke-width", "color", "fill-opacity", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "fill-rule", "font-family", "text-anchor", "xml:space", "dominant-baseline", "alignment-baseline", "direction", "writing-mode", "visibility"] {
                 if let value = values[key], value != "inherit" { result[key] = value }
+            }
+            if let raw = values["font-weight"], raw != "inherit",
+               let resolved = weight(raw, parent: Int(parent["font-weight"] ?? "") ?? 400) {
+                result["font-weight"] = String(resolved)
             }
             if let raw = values["font-size"], raw != "inherit" {
                 let parentSize = Double(parent["font-size"] ?? "") ?? 24
@@ -518,6 +542,7 @@ import OpenSketchCore
             var style = try NodeStyle(fill: paint("fill", default: "black"), stroke: paint("stroke", default: "none"),
                                       strokeWidth: length("stroke-width", in: values, default: 1),
                                       opacity: SVGValues.opacity(merged(attributes)["opacity"]))
+            style.compositeBlend = attributes["mix-blend-mode"].flatMap(FillBlend.css)
             style.strokeLineCap = StrokeLineCap(rawValue: values["stroke-linecap"] ?? "") ?? .butt
             style.strokeLineJoin = StrokeLineJoin(rawValue: values["stroke-linejoin"] ?? "") ?? .miter
             style.nonScalingStroke = attributes["vector-effect"] == "non-scaling-stroke"
@@ -570,9 +595,12 @@ import OpenSketchCore
                 guard points.count >= 4, points.count.isMultiple(of: 2) else { throw SVGParseError.invalidPath }
                 return try PathEditing.makeNode(name: "SVG \(name)", points: stride(from: 0, to: points.count, by: 2).map { CGPoint(x: points[$0], y: points[$0 + 1]) }, closed: name == "polygon", style: style)
             case "text":
-                return try DesignNode(name: "SVG Text", kind: .text, frame: CGRect(x: x, y: y, width: 300, height: 60), style: style,
+                var text = try DesignNode(name: "SVG Text", kind: .text, frame: CGRect(x: x, y: y, width: 300, height: 60), style: style,
                                       fontName: resolveFont(values["font-family"] ?? "Helvetica Neue", size: fontSize)?.fontName ?? NSFont.systemFont(ofSize: fontSize).fontName,
                                       fontSize: length("font-size", in: values, default: 24))
+                text.fontWeight = values["font-weight"].flatMap(Int.init)
+                text.isVisible = !["hidden", "collapse"].contains(values["visibility"] ?? "")
+                return text
             default: return nil
             }
         }

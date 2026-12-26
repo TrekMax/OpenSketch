@@ -4,7 +4,7 @@ import Testing
 
 @MainActor struct SVGInputPolicyTests {
     @Test func eventHandlersAndUnimplementedPropertiesAreDiagnosed() throws {
-        let source = #"<svg onload="alert(1)"><rect width="10" height="10" onclick="alert(2)" style="mix-blend-mode:multiply;paint-order:stroke;unknown-feature:42"/><script>alert(3)</script><animate attributeName="opacity"/></svg>"#
+        let source = #"<svg onload="alert(1)"><rect width="10" height="10" onclick="alert(2)" style="mix-blend-mode:unknown;paint-order:stroke;unknown-feature:42"/><script>alert(3)</script><animate attributeName="opacity"/></svg>"#
         let result = try SVGImporter.importDocument(data: Data(source.utf8), name: "Policy")
         for feature in ["onload", "onclick", "mix-blend-mode", "paint-order", "unknown-feature"] {
             #expect(result.diagnostics.contains { $0.feature == feature })

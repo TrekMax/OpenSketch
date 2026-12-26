@@ -329,7 +329,10 @@ final class SketchImporter {
         paint.cornerRadius = radii.first ?? item["fixedRadius"] as? Double ?? 0
         if Set(radii).count > 1 || (corners?["smoothing"] as? Double ?? 0) > 0 { note(name, "corners") }
         if item["hasClippingMask"] as? Bool == true { note(name, "mask") }
-        if (context?["blendMode"] as? Int ?? 0) != 0 { note(name, "blendMode") }
+        if let mode = context?["blendMode"] as? Int, mode != 0 {
+            paint.compositeBlend = FillBlend(rawValue: mode)
+            if paint.compositeBlend == nil { note(name, "blendMode") }
+        }
         if (style["blur"] as? Object)?["isEnabled"] as? Bool == true { note(name, "blur") }
         var result = DesignNode(name: name, kind: kind, frame: frame, rotation: -(item["rotation"] as? Double ?? 0),
             isVisible: item["isVisible"] as? Bool ?? true, isLocked: item["isLocked"] as? Bool ?? false,

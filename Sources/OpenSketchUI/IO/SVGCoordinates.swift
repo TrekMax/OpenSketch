@@ -132,7 +132,7 @@ enum SVGCoordinates {
                 fill.style.stroke = nil; fill.style.strokeGradient = nil; fill.style.opacity = 1
                 fill.clip = nil; fill.mask = nil; fill.filter = nil
                 var children: [DesignNode] = []
-                if fill.style.fill != nil || fill.style.linearGradient != nil { children.append(try applying(transform, to: fill)) }
+                if fill.style.fill != nil || fill.style.linearGradient != nil || fill.style.lowerFills != nil { children.append(try applying(transform, to: fill)) }
                 children.append(stroke)
                 var group = DesignNode(id: original.id, name: original.name, kind: .group, style: NodeStyle(opacity: original.style.opacity), children: children)
                 if !children.isEmpty, children[0].id == group.id { group.children[0].id = UUID() }
@@ -215,19 +215,25 @@ enum SVGCoordinates {
 
     private static func transformGradients(_ node: inout DesignNode, from original: DesignNode, world: CGAffineTransform) throws {
         let local = world.concatenating(SceneGeometry.localTransform(for: node).inverted())
-        for key in [\NodeStyle.linearGradient, \NodeStyle.strokeGradient] {
-            guard var gradient = original.style[keyPath: key] else { continue }
+        func mappedGradient(_ source: LinearGradient?) throws -> LinearGradient? {
+            guard var gradient = source else { return nil }
             if var radial = gradient.radial {
                 let v = radial.transform
                 let mapped = CGAffineTransform(a: v[0], b: v[1], c: v[2], d: v[3], tx: v[4], ty: v[5]).concatenating(local)
                 radial.transform = [mapped.a, mapped.b, mapped.c, mapped.d, mapped.tx, mapped.ty]
-                gradient.radial = radial; node.style[keyPath: key] = gradient; continue
+                gradient.radial = radial; return gradient
             }
             let start = gradient.usesUserSpace == true ? gradient.start : CGPoint(x: gradient.start.x * original.frame.width, y: gradient.start.y * original.frame.height)
             let end = gradient.usesUserSpace == true ? gradient.end : CGPoint(x: gradient.end.x * original.frame.width, y: gradient.end.y * original.frame.height)
             (gradient.start, gradient.end) = try SVGResources.transformedAxis(start: start, end: end, transform: local)
             gradient.usesUserSpace = true
-            node.style[keyPath: key] = gradient
+            return gradient
+        }
+        node.style.linearGradient = try mappedGradient(original.style.linearGradient)
+        node.style.strokeGradient = try mappedGradient(original.style.strokeGradient)
+        if var layers = original.style.lowerFills {
+            for i in layers.indices { layers[i].gradient = try mappedGradient(layers[i].gradient) }
+            node.style.lowerFills = layers
         }
     }
 }

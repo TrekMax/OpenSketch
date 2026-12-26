@@ -31,6 +31,10 @@ import OpenSketchCore
         }
         return visit(page.nodes, parent: .identity, clips: [])
     }
+    private static let modes: [CGBlendMode] = [.normal, .darken, .multiply, .colorBurn, .lighten, .screen, .colorDodge,
+        .overlay, .softLight, .hardLight, .difference, .exclusion, .hue, .saturation, .color, .luminosity,
+        .plusDarker, .plusLighter]
+
     static func draw(page: DesignPage, in context: CGContext) { for node in page.nodes { draw(node, in: context) } }
     static func draw(_ node: DesignNode, in c: CGContext, visible: ((UUID) -> Bool)? = nil) {
         guard node.isVisible, visible?(node.id) != false else { return }
@@ -40,6 +44,7 @@ import OpenSketchCore
             if clip.path.commands.isEmpty { return }
             c.addPath(SceneGeometry.cgPath(for: clip.path)); c.clip()
         }
+        if let blend = node.style.compositeBlend { c.setBlendMode(modes[blend.rawValue]) }
         c.beginTransparencyLayer(auxiliaryInfo: nil); defer { c.endTransparencyLayer() }
         if let mask = node.mask, MaskRenderer.draw(node, mask: mask, in: c) { return }
         if let filter = node.filter, FilterRenderer.draw(node, filter: filter, in: c) { return }
@@ -64,9 +69,6 @@ import OpenSketchCore
             func paint(_ layer: FillLayer) {
                 c.saveGState()
                 defer { c.restoreGState() }
-                let modes: [CGBlendMode] = [.normal, .darken, .multiply, .colorBurn, .lighten, .screen, .colorDodge,
-                    .overlay, .softLight, .hardLight, .difference, .exclusion, .hue, .saturation, .color, .luminosity,
-                    .plusDarker, .plusLighter]
                 c.setBlendMode(modes[layer.blend.rawValue])
                 if let gradient = layer.gradient, gradient.stops.count >= 2 {
                     drawGradient(gradient, clippedTo: node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path, rect: rect, in: c)

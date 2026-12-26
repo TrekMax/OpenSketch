@@ -11,9 +11,22 @@ enum FontWeights {
     }
 
     static func fit(_ node: inout DesignNode) {
-        guard node.kind == .text, node.constraints?.fitsTextWidth == true else { return }
-        let text = NSAttributedString(string: node.text, attributes: [.font: font(node)])
-        node.frame.size.width = max(0.1, ceil(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text), nil, nil, nil)))
+        guard node.kind == .text, node.constraints?.fitsTextWidth == true || node.textBaseline != nil else { return }
+        let face = font(node)
+        let text = NSAttributedString(string: node.text, attributes: [.font: face])
+        let width = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(text), nil, nil, nil)
+        guard let baseline = node.textBaseline else {
+            node.frame.size.width = max(0.1, ceil(width))
+            return
+        }
+        // Keep the SVG anchor fixed in parent space, including rotated labels.
+        let factor: CGFloat = node.textAlignment == .center ? 0.5 : node.textAlignment == .right ? 1 : 0
+        let previous = CGPoint(x: node.frame.width * factor, y: baseline).applying(SceneGeometry.localTransform(for: node))
+        node.frame.size = CGSize(width: max(0.1, width), height: max(0.1, face.ascender - face.descender))
+        node.textBaseline = face.ascender
+        let next = CGPoint(x: node.frame.width * factor, y: face.ascender).applying(SceneGeometry.localTransform(for: node))
+        node.frame.origin.x += previous.x - next.x
+        node.frame.origin.y += previous.y - next.y
     }
 
     static func font(_ node: DesignNode, scale: CGFloat = 1) -> NSFont {

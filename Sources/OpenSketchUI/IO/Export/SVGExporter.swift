@@ -22,8 +22,10 @@ import OpenSketchCore
         items.filter(\.isVisible).map { node in
             let transform = SceneGeometry.localTransform(for: node)
             let matrix = "matrix(\(number(transform.a)) \(number(transform.b)) \(number(transform.c)) \(number(transform.d)) \(number(transform.tx)) \(number(transform.ty)))"
-            let shape = shape(for: node)
-            let style = style(for: node)
+            let shape = paintedShape(node)
+            let blend = node.style.compositeBlend.map { " style=\"mix-blend-mode:\($0.cssName)\"" } ?? ""
+            let leaf = node.children.isEmpty && node.kind != .group && node.kind != .frame
+            let marker = leaf ? " data-opensketch-paints=\"\(node.image == nil ? (node.style.lowerFills?.count ?? 0) + 1 : 1)\"" : ""
             let children = nodes(node.children, parent: .identity)
             let clipID = "clip-\(node.id.uuidString)"
             let clip = node.clipsContent ? "<defs><clipPath id=\"\(clipID)\"><rect width=\"\(number(node.frame.width))\" height=\"\(number(node.frame.height))\"/></clipPath></defs>" : ""
@@ -33,8 +35,29 @@ import OpenSketchCore
             let nodeClipDefinition = node.clip.map { "<defs><clipPath id=\"\(nodeClipID)\" clipPathUnits=\"userSpaceOnUse\"><path d=\"\(path($0.path))\"/></clipPath></defs>" } ?? ""
             let nodeClip = node.clip == nil ? "" : " clip-path=\"url(#\(nodeClipID))\""
             let mask = node.mask == nil ? "" : " mask=\"url(#mask-\(node.id.uuidString))\""
-            return "<g data-node-id=\"\(node.id.uuidString)\" transform=\"\(matrix)\" opacity=\"\(number(node.style.opacity))\" style=\"\(style)\"\(filter)\(nodeClip)\(mask)>\(nodeClipDefinition)\(clip)\(shape ?? "")\(content)</g>\n"
+            return "<g data-node-id=\"\(node.id.uuidString)\" transform=\"\(matrix)\" opacity=\"\(number(node.style.opacity))\" data-layer-name=\"\(escape(node.name))\"\(marker)\(blend)\(filter)\(nodeClip)\(mask)>\(nodeClipDefinition)\(clip)\(shape)\(content)</g>\n"
         }.joined()
+    }
+
+    private static func paintedShape(_ node: DesignNode) -> String {
+        guard let shape = shape(for: node), let split = shape.firstIndex(of: " ") else { return "" }
+        func styled(_ paint: DesignNode, prefix: String) -> String {
+            let attributes = style(for: paint, gradientPrefix: prefix)
+            return String(shape[..<split]) + " style=\"\(attributes)\"" + shape[split...]
+        }
+        var output = ""
+        if node.image == nil {
+            for (index, fill) in (node.style.lowerFills ?? []).enumerated() {
+                var paint = node
+                paint.style.fill = fill.color
+                paint.style.linearGradient = fill.gradient
+                paint.style.fillBlend = fill.blend
+                paint.style.stroke = nil
+                paint.style.strokeGradient = nil
+                output += styled(paint, prefix: "paint-\(index)-")
+            }
+        }
+        return output + styled(node, prefix: "gradient-")
     }
 
     private static func shape(for node: DesignNode) -> String? {
@@ -46,21 +69,26 @@ import OpenSketchCore
         }
         switch node.kind {
         case .rectangle, .frame, .group:
-            return node.kind == .group ? nil : "<rect x=\"0\" y=\"0\" width=\"\(number(rect.width))\" height=\"\(number(rect.height))\" rx=\"\(number(min(node.style.cornerRadius, min(rect.width, rect.height) / 2)))\"/>"
+            return node.kind == .group && node.style.fill == nil && node.style.linearGradient == nil && node.style.lowerFills == nil && node.style.stroke == nil ? nil : "<rect x=\"0\" y=\"0\" width=\"\(number(rect.width))\" height=\"\(number(rect.height))\" rx=\"\(number(min(node.style.cornerRadius, min(rect.width, rect.height) / 2)))\"/>"
         case .ellipse:
             return "<ellipse cx=\"\(number(rect.midX))\" cy=\"\(number(rect.midY))\" rx=\"\(number(rect.width / 2))\" ry=\"\(number(rect.height / 2))\"/>"
         case .path:
             return "<path d=\"\(path(node.path))\"/>"
         case .text:
-            return "<text x=\"0\" y=\"\(number(node.textBaseline ?? node.fontSize))\" xml:space=\"preserve\" font-family=\"\(escape(node.fontName))\" font-size=\"\(number(node.fontSize))\">\(escape(node.text))</text>"
+            let weight = node.fontWeight.map { " font-weight=\"\($0)\"" } ?? ""
+            let alignment = node.textAlignment
+            let x = alignment == .center ? rect.midX : alignment == .right ? rect.maxX : 0
+            let anchor = alignment == .center ? "middle" : alignment == .right ? "end" : "start"
+            return "<text x=\"\(number(x))\" text-anchor=\"\(anchor)\"\(weight) y=\"\(number(node.textBaseline ?? node.fontSize))\" xml:space=\"preserve\" font-family=\"\(escape(node.fontName))\" font-size=\"\(number(node.fontSize))\">\(escape(node.text))</text>"
         }
     }
 
-    private static func style(for node: DesignNode) -> String {
+    private static func style(for node: DesignNode, gradientPrefix: String) -> String {
         var values = [String]()
+        if let blend = node.style.fillBlend, blend != .normal { values.append("mix-blend-mode:\(blend.cssName)") }
         if node.style.evenOddFill == true { values.append("fill-rule:evenodd") }
         if node.style.nonScalingStroke == true { values.append("vector-effect:non-scaling-stroke") }
-        if node.style.linearGradient != nil { values.append("fill:url(#gradient-\(node.id.uuidString))") }
+        if node.style.linearGradient != nil { values.append("fill:url(#\(gradientPrefix)\(node.id.uuidString))") }
         else if let fill = node.style.fill { values.append("fill:\(color(fill))"); values.append("fill-opacity:\(number(fill.alpha))") }
         else { values.append("fill:none") }
         if node.style.stroke != nil || node.style.strokeGradient != nil {
@@ -81,7 +109,11 @@ import OpenSketchCore
 
     private static func gradientDefinitions(_ nodes: [DesignNode]) -> String? {
         let all = SceneGeometry.traversal(in: DesignPage(nodes: nodes)).flatMap { node -> [String] in
-          [("gradient-", node.style.linearGradient), ("stroke-gradient-", node.style.strokeGradient)].compactMap { prefix, gradient -> String? in
+          var paints = [("gradient-", node.style.linearGradient), ("stroke-gradient-", node.style.strokeGradient)]
+          for (i, layer) in (node.style.lowerFills ?? []).enumerated() {
+              paints.append(("paint-\(i)-", layer.gradient))
+          }
+          return paints.compactMap { prefix, gradient -> String? in
             guard let gradient, gradient.stops.count >= 2 else { return nil }
             let stops = gradient.stops.map { "<stop offset=\"\(number($0.position * 100))%\" stop-color=\"\(color($0.color))\" stop-opacity=\"\(number($0.color.alpha))\"/>" }.joined()
             @MainActor func coordinate(_ value: CGFloat) -> String { gradient.usesUserSpace == true ? number(value) : number(value * 100) + "%" }
