@@ -15,6 +15,7 @@ struct EditorRootView: View {
 
 private struct DocumentEditorView: View {
     @Bindable var session: EditorSession
+    @State private var showMigration = false
     var export: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
@@ -44,6 +45,16 @@ private struct DocumentEditorView: View {
             HStack {
                 Text(session.message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
+                if !session.sketchReport.isEmpty {
+                    Button(L10n.text("迁移报告")) { showMigration = true }
+                        .sheet(isPresented: $showMigration) {
+                            VStack(alignment: .leading, spacing: 16) {
+                                Text(L10n.text("Sketch 迁移报告")).font(.headline)
+                                ScrollView { Text(session.sketchReport).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+                                Button(L10n.text("好")) { showMigration = false }.keyboardShortcut(.defaultAction)
+                            }.padding(24).frame(width: 500, height: 360)
+                        }
+                }
                 if !session.svgImportDiagnostics.isEmpty {
                     SVGImportReportButton(diagnostics: session.svgImportDiagnostics)
                 }

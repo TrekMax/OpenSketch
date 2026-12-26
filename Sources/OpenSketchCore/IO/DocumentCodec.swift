@@ -71,7 +71,7 @@ public enum DocumentCodec {
 
     /// Prevents pathological decoder recursion before recursive Codable decoding.
     /// Quotes and escaped quotes are tracked so braces in user text do not count.
-    static func checkJSONEnvelope(_ data: Data, maximumBytes: Int) throws {
+    package static func checkJSONEnvelope(_ data: Data, maximumBytes: Int) throws {
         guard data.count <= maximumBytes else { throw DocumentCodecError.limitExceeded("dataBytes") }
         var depth = 0
         var quoted = false

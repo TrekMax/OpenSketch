@@ -82,7 +82,7 @@ import OpenSketchCore
     @objc func inspectSketch(_ sender: Any?) {
         let panel = NSOpenPanel(); panel.allowedContentTypes = [UTType(filenameExtension: "sketch") ?? .data]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { let meta = try SketchFileInspector.inspect(url); let alert = NSAlert(); alert.messageText = L10n.text("Sketch 仅元数据检查"); alert.informativeText = L10n.format("文件版本：%d\n应用版本：%@\n构建：%d\n兼容版本：%d\n\n仅查看 meta.json；不支持可编辑导入或无损往返。当前文档未改变。", meta.version, meta.appVersion, meta.build, meta.compatibilityVersion); alert.runModal() } catch { self.error(error) }
+        do { let meta = try SketchFileInspector.inspect(url); let alert = NSAlert(); alert.messageText = L10n.text("Sketch 仅元数据检查"); alert.informativeText = L10n.format("文件版本：%d\n应用版本：%@\n构建：%d\n兼容版本：%d\n\n本操作仅查看 meta.json。可通过“文件 → 导入 Sketch…”创建可编辑副本。", meta.version, meta.appVersion, meta.build, meta.compatibilityVersion); alert.runModal() } catch { self.error(error) }
     }
     func makeMenus() {
         let bar = NSMenu(); NSApp.mainMenu = bar; applicationMenu = bar
@@ -95,6 +95,7 @@ import OpenSketchCore
         let edit = menu(L10n.text("编辑")); add(edit,L10n.text("撤销"),#selector(undo(_:)),"z"); add(edit,L10n.text("重做"),#selector(redo(_:)),"z",shift:true); add(edit,L10n.text("剪切"),#selector(NSText.cut(_:)),"x",responder:true); add(edit,L10n.text("拷贝"),#selector(copy(_:)),"c",responder:true); add(edit,L10n.text("粘贴"),#selector(paste(_:)),"v",responder:true); add(edit,L10n.text("全选"),#selector(NSText.selectAll(_:)),"a",responder:true); add(edit,L10n.text("复制图层"),#selector(duplicate(_:)),"d"); add(edit,L10n.text("删除图层"),#selector(delete(_:)))
         let layers = NSMenuItem(title: L10n.text("图层"), action: nil, keyEquivalent: "")
         file.addItem(.separator())
+        add(file, L10n.text("导入 Sketch…"), #selector(chooseSketch(_:)))
         add(file, L10n.text("导入 SVG…"), #selector(importSVG(_:)))
         add(file, L10n.text("导出 SVG…"), #selector(exportSVG(_:)))
         file.addItem(.separator())

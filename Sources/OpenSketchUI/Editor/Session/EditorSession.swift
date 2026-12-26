@@ -12,6 +12,7 @@ import OpenSketchCore
     private(set) var selectedPageIDs: Set<UUID>
     var selection: Set<UUID> = [] { willSet { if newValue != selection { finishInspectorInput() } } }
     var exportOptions = ExportOptions()
+    var sketchReport = ""
     var svgImportDiagnostics: [SVGImportDiagnostic] = []
     var svgImportPluginDiagnostics: [PluginDiagnostic] = []
     var exportDiagnostics: [PluginDiagnostic] = []
@@ -252,7 +253,7 @@ import OpenSketchCore
         else { zoom = value }
     }
     func addPage() { finishInput?(); let p = DesignPage(name: L10n.format("页面 %d", document.pages.count + 1)); change { $0.pages.append(p) }; pageID = p.id; selection = [] }
-    func replace(_ d: DesignDocument, url: URL? = nil) { finishInput?(); discardEffectDrafts(); svgImportDiagnostics = []; svgImportPluginDiagnostics = []; exportDiagnostics = []; document = d; history = DocumentHistory(document: d); pageID = d.pages[0].id; selectedPageIDs = [pageID]; selection = []; self.url = url; pan = CGPoint(x: 60, y: 60); zoom = 1 }
+    func replace(_ d: DesignDocument, url: URL? = nil) { finishInput?(); discardEffectDrafts(); sketchReport = ""; svgImportDiagnostics = []; svgImportPluginDiagnostics = []; exportDiagnostics = []; document = d; history = DocumentHistory(document: d); pageID = d.pages[0].id; selectedPageIDs = [pageID]; selection = []; self.url = url; pan = CGPoint(x: 60, y: 60); zoom = 1 }
     static func exampleDocument() -> DesignDocument {
         let title = DesignNode(name: L10n.text("问候"), kind: .text, frame: CGRect(x: 48, y: 44, width: 480, height: 68), text: L10n.text("你好，OpenSketch ✨"), fontSize: 36)
         let subtitle = DesignNode(name: L10n.text("说明"), kind: .text, frame: CGRect(x: 48, y: 116, width: 480, height: 56), text: L10n.text("选择图层，调整颜色与形状。"), fontSize: 22)

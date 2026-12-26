@@ -265,7 +265,7 @@
 "放大" = "Zoom In";
 "放大画布" = "Zoom in on the canvas";
 "文件" = "File";
-"文件版本：%d\n应用版本：%@\n构建：%d\n兼容版本：%d\n\n仅查看 meta.json；不支持可编辑导入或无损往返。当前文档未改变。" = "File version: %d\nApp version: %@\nBuild: %d\nCompatibility version: %d\n\nDisplays meta.json only. Editable import and lossless round trips are not supported. The current document is unchanged.";
+"文件版本：%d\n应用版本：%@\n构建：%d\n兼容版本：%d\n\n本操作仅查看 meta.json。可通过“文件 → 导入 Sketch…”创建可编辑副本。" = "File version: %d\nApp version: %@\nBuild: %d\nCompatibility version: %d\n\nThis action displays meta.json only. Use File → Import Sketch… to create an editable copy.";
 "文字" = "Text";
 "文字内容" = "Text content";
 "文字对齐" = "Text alignment";
@@ -446,3 +446,13 @@
 "磁盘上的文档已更改。请另存为新文件。" = "The document changed on disk. Use Save As to save a new file.";
 "部分恢复副本无法读取，已保留在恢复目录中。" = "Some drafts could not be read. They remain in the recovery folder.";
 "请选择恢复目录以外的位置。" = "Choose a location outside the recovery folder.";
+"导入 Sketch…" = "Import Sketch…";
+"Sketch 格式 %d · %d 页" = "Sketch format %d · %d pages";
+"已导入可编辑副本。请核对文字、样式、布局和未支持的图层。" = "Editable copy imported. Review text, styles, layout, and unsupported layers.";
+"Sketch 已导入，请查看迁移报告。" = "Sketch imported. Review the migration report.";
+"迁移报告" = "Migration Report";
+"Sketch 迁移报告" = "Sketch Migration Report";
+"请使用 .opensketch 格式另存。" = "Save a copy in .opensketch format.";
+"Sketch 文件读取超时" = "Sketch read timed out.";
+"Sketch 文件读取失败" = "Could not read the Sketch file.";
+"Sketch 文件无效或缺少资源" = "Invalid Sketch file or missing resource.";

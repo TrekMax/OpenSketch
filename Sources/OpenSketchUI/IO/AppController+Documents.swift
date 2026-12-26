@@ -34,7 +34,7 @@ extension AppController {
         finishDocumentInput()
         let panel = NSOpenPanel()
         panel.prompt = L10n.text("打开")
-        panel.allowedContentTypes = [Self.documentType, .svg]
+        panel.allowedContentTypes = [Self.documentType, .svg, UTType(filenameExtension: "sketch") ?? .data]
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK else { return }
@@ -63,6 +63,7 @@ extension AppController {
     @discardableResult func openURL(_ url: URL) -> Bool {
         do {
             finishDocumentInput()
+            if url.pathExtension.lowercased() == "sketch" { try importSketch(url); return true }
             if url.pathExtension.lowercased() == "svg" {
                 let data = try SVGImporter.readData(from: url)
                 let imported = try SVGImporter.importDocument(data: data, name: url.deletingPathExtension().lastPathComponent)
@@ -174,6 +175,7 @@ extension AppController {
     }
 
     func writeDocument(_ document: EditorDocument, to url: URL) throws {
+        guard url.pathExtension.lowercased() != "sketch" else { throw EditorError.invalid("请使用 .opensketch 格式另存。") }
         if let other = workspace.document(matching: url, excluding: document.id) {
             throw EditorError.documentAlreadyOpen(other.title)
         }
