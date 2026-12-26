@@ -41,4 +41,47 @@ import OpenSketchCore
         cache.update(page)
         #expect(!cache.includes(group.id, in: area))
     }
+
+    @Test func distantLabelsAndOrdinaryImagesDoNotForceEveryGroupToPaint() {
+        let text = DesignNode(kind: .text, frame: CGRect(x: 4, y: 4, width: 64, height: 20), text: "Hello")
+        var thumbnail = DesignNode(kind: .rectangle, frame: CGRect(x: 2, y: 2, width: 40, height: 30))
+        thumbnail.image = EmbeddedImage(data: Data(), mimeType: "image/png", pixelSize: thumbnail.frame.size)
+        let card = DesignNode(kind: .group, frame: CGRect(x: 2000, y: 0, width: 200, height: 80),
+                              children: [text, thumbnail])
+        let cache = CanvasRenderCache()
+        cache.update(DesignPage(nodes: [card]))
+        let viewport = CGRect(x: 0, y: 0, width: 500, height: 500)
+        #expect(!cache.includes(card.id, in: viewport))
+        #expect(!cache.includes(text.id, in: viewport))
+        #expect(!cache.includes(thumbnail.id, in: viewport))
+        #expect(cache.includes(text.id, in: viewport.offsetBy(dx: 2000, dy: 0)))
+        #expect(cache.includes(thumbnail.id, in: viewport.offsetBy(dx: 2000, dy: 0)))
+    }
+
+    @Test func repeatedSelectionDrawsReuseArtworkUntilContentOrViewportChanges() throws {
+        let cache = CanvasArtwork()
+        let output = try #require(CGContext(data: nil, width: 120, height: 60, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let node = DesignNode(kind: .rectangle)
+        let session = EditorSession(document: DesignDocument(pages: [DesignPage(nodes: [node])]))
+        var paints = 0
+        func draw() -> Bool {
+            let key = CanvasArtwork.Key(page: session.page, bounds: CGRect(x: 0,y: 0,width: 60,height: 30),
+                pan: session.pan, zoom: session.zoom, grid: session.grid, scale: 2, appearance: .aqua)
+            return cache.draw(key, into: output) { _ in paints += 1 }
+        }
+        #expect(draw())
+        session.selection = [node.id]
+        #expect(draw())
+        #expect(paints == 1)
+        session.document.pages[0].nodes[0].isVisible = false
+        #expect(draw())
+        session.pan.x += 5
+        #expect(draw())
+        session.zoom = 2
+        #expect(draw())
+        cache.discard()
+        #expect(draw())
+        #expect(paints == 5)
+    }
 }

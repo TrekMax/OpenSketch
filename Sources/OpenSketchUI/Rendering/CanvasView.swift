@@ -120,7 +120,7 @@ struct CanvasHost: NSViewRepresentable {
                                                        name: name, object: window)
             }
         }
-        if window == nil { session.finishInput?() }
+        if window == nil { artwork.discard(); session.finishInput?() }
     }
     @objc private func windowInputEnded(_ notification: Notification) { session.finishInput?() }
     override func viewDidChangeEffectiveAppearance() {
@@ -150,8 +150,8 @@ struct CanvasHost: NSViewRepresentable {
         setNeedsDisplay(rect.insetBy(dx: -10, dy: -10))
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let c = NSGraphicsContext.current?.cgContext else { return }
+    private let artwork = CanvasArtwork()
+    private func drawArtwork(_ page: DesignPage, in c: CGContext) {
         EditorPalette.canvas.setFill(); bounds.fill()
         c.saveGState(); c.translateBy(x: session.pan.x, y: session.pan.y); c.scaleBy(x: session.zoom, y: session.zoom)
         if session.grid && session.zoom >= 0.25 {
@@ -164,11 +164,25 @@ struct CanvasHost: NSViewRepresentable {
                 for x in stride(from: left, through: left+bounds.width/session.zoom+step, by: step) { for y in stride(from: top, through: top+bounds.height/session.zoom+step, by: step) { c.fill(CGRect(x: x, y: y, width: 1/session.zoom, height: 1/session.zoom)) } }
             }
         }
-        let page = session.page
-        renderCache.update(page)
         let viewport = c.boundingBoxOfClipPath.insetBy(dx: -2/session.zoom, dy: -2/session.zoom)
         let visible: (UUID) -> Bool = { [renderCache] id in renderCache.includes(id, in: viewport) }
         for node in page.nodes { CanvasRenderer.draw(node, in: c, visible: visible) }
+        c.restoreGState()
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let c = NSGraphicsContext.current?.cgContext else { return }
+        let page = session.page
+        renderCache.update(page)
+        let key = CanvasArtwork.Key(page: page, bounds: bounds, pan: session.pan, zoom: session.zoom,
+                                    grid: session.grid, scale: hypot(c.ctm.a, c.ctm.b), appearance: effectiveAppearance.name)
+        if !renderCache.benefitsFromRaster || !artwork.draw(key, into: c, render: { self.drawArtwork(page, in: $0) }) {
+            artwork.discard()
+            drawArtwork(page, in: c)
+        }
+        c.saveGState()
+        c.translateBy(x: session.pan.x, y: session.pan.y)
+        c.scaleBy(x: session.zoom, y: session.zoom)
         for id in session.selection {
             guard let n = session.node(id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: session.page) else { continue }
             c.saveGState()

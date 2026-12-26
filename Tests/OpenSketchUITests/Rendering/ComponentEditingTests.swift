@@ -94,5 +94,19 @@ import OpenSketchCore
         canvas.finishText(commit: true)
         #expect(session.selected?.text == "新的标题")
         print("UI Kit: \(session.page.name) select=\(start.duration(to: selected)) edit=\(selected.duration(to: edited)) undo+inline=\(edited.duration(to: clock.now))")
+        session.selectPage(doc.pages[3].id)
+        canvas.frame = CGRect(x: 0, y: 0, width: 800, height: 600)
+        canvas.fit()
+        let bitmap = try #require(canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds))
+        canvas.refreshCanvas()
+        let render = clock.now
+        canvas.cacheDisplay(in: canvas.bounds, to: bitmap)
+        let painted = clock.now
+        for n in 0..<10 {
+            session.selection = [session.page.nodes[n % session.page.nodes.count].id]
+            canvas.refreshCanvas()
+            canvas.cacheDisplay(in: canvas.bounds, to: bitmap)
+        }
+        print("UI Kit: Materials first=\(render.duration(to: painted)) tenSelections=\(painted.duration(to: clock.now))")
     }
 }

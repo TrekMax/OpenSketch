@@ -5,6 +5,7 @@ import OpenSketchCore
 /// always render the complete subtree in their own coordinate systems.
 @MainActor final class CanvasRenderCache {
     private var hasBackdrops = false
+    var benefitsFromRaster: Bool { hasBackdrops || bounds.count >= 250 }
     private var previous: DesignPage?
     private var bounds: [UUID: CGRect] = [:]
 
@@ -38,9 +39,21 @@ import OpenSketchCore
         let world = SceneGeometry.localTransform(for: node).concatenating(parent)
         // A changed sibling can alter this material beyond its own paint bounds.
         if node.style.backdrops != nil { hasBackdrops = true }
-        // Text can overhang its layout box. An embedded image may have its own transform.
-        var box = node.kind == .text || node.image != nil ? CGRect.infinite :
-            CanvasRenderer.localBounds(node).applying(world)
+        var local = CanvasRenderer.localBounds(node)
+        // TextKit wraps/clips ordinary labels to a container. Allow glyph
+        // overhang, but keep unbounded SVG runs conservative.
+        if node.kind == .text {
+            if node.textBaseline != nil { local = .infinite }
+            else { local = local.insetBy(dx: -2 * node.fontSize, dy: -2 * node.fontSize) }
+        }
+        if let image = node.image {
+            var imageBox = CGRect(origin: .zero, size: image.viewportSize ?? node.frame.size)
+            if let t = image.transform, t.count == 6 {
+                imageBox = imageBox.applying(CGAffineTransform(a: t[0], b: t[1], c: t[2], d: t[3], tx: t[4], ty: t[5]))
+            }
+            local = local.union(imageBox)
+        }
+        var box = local.isInfinite ? CGRect.infinite : local.applying(world)
         if node.isSVGContainer { box = box.union(CGRect(origin: .zero, size: node.frame.size).applying(world)) }
         if node.kind == .frame && node.clipsContent {
             box = box.union(CGRect(origin: .zero, size: node.frame.size).applying(world))
