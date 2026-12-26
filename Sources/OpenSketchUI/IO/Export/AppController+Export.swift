@@ -48,7 +48,7 @@ extension AppController {
             session.setMessage(.format("已导出 %@", [.value(url.lastPathComponent)]))
         } catch {
             pluginManagerModel.recordExport(pluginID: pluginID, error: L10n.errorDescription(error))
-            self.error(error)
+            self.error(error, during: .export)
         }
     }
 }

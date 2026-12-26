@@ -5,6 +5,7 @@ import OpenSketchCore
 
 @MainActor public final class AppController: NSResponder, NSApplicationDelegate, NSWindowDelegate, NSMenuItemValidation, NSToolbarDelegate {
     let workspace = DocumentWorkspace()
+    let diagnostics = DiagnosticReport()
     var protection: DocumentProtection?
     var autosaveTask: Task<Void, Never>?
     var autosaving = false
@@ -55,7 +56,8 @@ import OpenSketchCore
             self?.observeDocument()
         } }
     }
-    func error(_ error: Error) {
+    func error(_ error: Error, during operation: DiagnosticReport.Operation = .open) {
+        diagnostics.record(error, during: operation)
         let alert = NSAlert()
         alert.messageText = L10n.text("操作失败")
         alert.informativeText = L10n.errorDescription(error)
@@ -88,7 +90,7 @@ import OpenSketchCore
         let bar = NSMenu(); NSApp.mainMenu = bar; applicationMenu = bar
         func menu(_ title: String) -> NSMenu { let item = NSMenuItem(); item.title = title; let m = NSMenu(title: title); item.submenu = m; bar.addItem(item); return m }
         func add(_ m: NSMenu, _ title: String, _ action: Selector, _ key: String = "", shift: Bool = false, responder: Bool = false) { let item = NSMenuItem(title: title, action: action, keyEquivalent: key); item.target = responder ? nil : self; item.keyEquivalentModifierMask = shift ? [.command,.shift] : [.command]; m.addItem(item) }
-        let app = menu("OpenSketch"); add(app,L10n.text("设置…"),#selector(showSettings(_:)),","); add(app,L10n.text("插件管理器"),#selector(showPluginManager(_:))); app.addItem(.separator()); add(app,L10n.text("退出 OpenSketch"),#selector(NSApplication.terminate(_:)),"q",responder:true)
+        let app = menu("OpenSketch"); add(app,L10n.text("设置…"),#selector(showSettings(_:)),","); add(app,L10n.text("插件管理器"),#selector(showPluginManager(_:))); add(app,L10n.text("诊断报告…"),#selector(showDiagnostics(_:))); app.addItem(.separator()); add(app,L10n.text("退出 OpenSketch"),#selector(NSApplication.terminate(_:)),"q",responder:true)
         let file = menu(L10n.text("文件")); add(file,L10n.text("打开示例设计"),#selector(openExample(_:))); add(file,L10n.text("新建"),#selector(newDocument(_:)),"n"); add(file,L10n.text("打开…"),#selector(openDocument(_:)),"o"); add(file,L10n.text("保存"),#selector(save(_:)),"s"); add(file,L10n.text("另存为…"),#selector(saveAs(_:)),"s",shift:true)
         add(file, L10n.text("打开上一版本副本"), #selector(showPreviousVersion(_:)))
         file.addItem(.separator()); add(file,L10n.text("导出 PNG…"),#selector(exportPNG(_:))); add(file,L10n.text("导出 PDF…"),#selector(exportPDF(_:))); add(file,L10n.text("检查 Sketch 元数据…"),#selector(inspectSketch(_:))); add(file,L10n.text("关闭标签页"),#selector(closeCurrentDocument(_:)),"w")

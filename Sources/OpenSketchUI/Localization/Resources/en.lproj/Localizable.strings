@@ -456,3 +456,8 @@
 "Sketch 文件读取超时" = "Sketch read timed out.";
 "Sketch 文件读取失败" = "Could not read the Sketch file.";
 "Sketch 文件无效或缺少资源" = "Invalid Sketch file or missing resource.";
+"诊断报告" = "Diagnostic Report";
+"诊断报告…" = "Diagnostic Report…";
+"仅保留本次运行最近 50 条错误。可预览并保存到本机，不会自动上传。" = "The last 50 errors from this session are kept in memory. Preview and save locally. Nothing is uploaded automatically.";
+"保存 JSON…" = "Save JSON…";
+"清空记录" = "Clear History";

@@ -202,7 +202,7 @@ extension AppController {
             do {
                 let imported = try await Task.detached(priority: .userInitiated) { try SketchImporter(url).load() }.value
                 presentSketch(imported)
-            } catch { self.error(error) }
+            } catch { self.error(error, during: .importSketch) }
         }
     }
 

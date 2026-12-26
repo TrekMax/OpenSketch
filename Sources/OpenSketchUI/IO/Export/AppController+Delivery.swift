@@ -27,6 +27,6 @@ extension AppController {
             try pluginManagerModel.requireEnabled("org.opensketch.export.html")
             try M3PackageExporter.html(document: snapshot, startPageID: pageID).write(to: url, options: .atomic)
             pluginManagerModel.recordExport(pluginID: "org.opensketch.export.html")
-        } catch { self.error(error) }
+        } catch { self.error(error, during: .export) }
     }
 }

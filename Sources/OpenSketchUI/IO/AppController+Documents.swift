@@ -51,7 +51,7 @@ extension AppController {
         guard panel.runModal() == .OK else { return }
         for url in panel.urls {
             do { _ = try importSVGData(SVGImporter.readData(from: url), name: url.deletingPathExtension().lastPathComponent) }
-            catch { self.error(error) }
+            catch { self.error(error, during: .importSVG) }
         }
     }
 
@@ -81,7 +81,7 @@ extension AppController {
             try workspace.open(url)
             window?.makeKeyAndOrderFront(nil)
             return true
-        } catch { self.error(error); return false }
+        } catch { self.error(error, during: url.pathExtension.lowercased() == "sketch" ? .importSketch : .open); return false }
     }
 
     @discardableResult func openURLs(_ urls: [URL]) -> Bool {
@@ -171,7 +171,7 @@ extension AppController {
         do {
             try writeDocument(document, to: url)
             return true
-        } catch { self.error(error); return false }
+        } catch { self.error(error, during: .save); return false }
     }
 
     func writeDocument(_ document: EditorDocument, to url: URL) throws {

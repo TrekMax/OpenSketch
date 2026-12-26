@@ -98,8 +98,8 @@ extension AppController {
         let base = URL.applicationSupportDirectory.appendingPathComponent("OpenSketch/DocumentProtection")
         protection = DocumentProtection(root: base)
         do {
-            if try restoreDrafts() > 0 { error(EditorError.invalid("部分恢复副本无法读取，已保留在恢复目录中。")) }
-        } catch { self.error(error) }
+            if try restoreDrafts() > 0 { error(EditorError.invalid("部分恢复副本无法读取，已保留在恢复目录中。"), during: .recover) }
+        } catch { self.error(error, during: .recover) }
         autosaveTask?.cancel()
         autosaveTask = Task { [weak self] in
             while !Task.isCancelled {
@@ -123,7 +123,7 @@ extension AppController {
         for tab in workspace.documents {
             guard workspace.documents.contains(where: { $0.id == tab.id }) else { continue }
             do { try await protection.checkpoint(tab) }
-            catch { tab.session.setMessage(.format("自动保存失败：%@", [.error(error)])) }
+            catch { diagnostics.record(error, during: .autosave); tab.session.setMessage(.format("自动保存失败：%@", [.error(error)])) }
         }
     }
 
@@ -131,11 +131,11 @@ extension AppController {
 
     func clearDraft(_ id: UUID) {
         do { try protection?.remove(id) }
-        catch { self.error(error) }
+        catch { self.error(error, during: .recover) }
     }
 
     @objc func showPreviousVersion(_ sender: Any?) {
-        do { try openPreviousVersion() } catch { self.error(error) }
+        do { try openPreviousVersion() } catch { self.error(error, during: .recover) }
     }
 
     func openPreviousVersion() throws {
