@@ -12,7 +12,7 @@ import OpenSketchCore
     static func localBounds(_ node: DesignNode) -> CGRect {
         if let mask = node.mask { return mask.region }
         if let filter = node.filter { return filter.region }
-        let path = node.kind == .path ? SceneGeometry.cgPath(for: node.path) : CGPath(rect: CGRect(origin: .zero, size: node.frame.size), transform: nil)
+        let path = node.kind == .path ? SceneGeometry.cgPath(for: node.path) : CGPath(rect: CGRect(origin: .zero, size: node.localEditingSize), transform: nil)
         var bounds = path.boundingBoxOfPath
         if node.style.stroke != nil || node.style.strokeGradient != nil, node.style.strokeWidth > 0 { bounds = bounds.union(path.copy(strokingWithWidth: node.style.strokeWidth, lineCap: node.style.strokeLineCap.cg, lineJoin: node.style.strokeLineJoin.cg, miterLimit: CGFloat(node.style.miterLimit)).boundingBoxOfPath) }
         return bounds

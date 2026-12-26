@@ -191,6 +191,13 @@ public enum DocumentCodec {
                 try number(node.frame.size.width, in: 0...1e7, field: "nodeSize")
                 try number(node.frame.size.height, in: 0...1e7, field: "nodeSize")
                 try number(node.rotation, in: -1e9...1e9, field: "rotation")
+                if node.isSVGContainer {
+                    guard let size = node.svgContainerBaseSize,
+                          size.width.isFinite, size.height.isFinite,
+                          size.width > 0, size.height > 0, size.width <= 1e7, size.height <= 1e7 else {
+                        throw DocumentCodecError.invalidContent("svgContainerBaseSize")
+                    }
+                }
                 if let v = node.affineTransform {
                     guard v.count == 6, v.allSatisfy({ $0.isFinite && abs($0) <= 1e9 }),
                           abs(v[0] * v[3] - v[1] * v[2]) > 1e-12 else { throw DocumentCodecError.invalidContent("affineTransform") }

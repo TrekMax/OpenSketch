@@ -91,15 +91,11 @@ import OpenSketchCore
     func update(_ id: UUID, _ body: (inout DesignNode) -> Void) {
         guard editable(id) else { return }
         change { document in
-            guard let before = document.node(id: id) else { return }
-            document.updateNode(id: id, body)
-            guard before.isSVGContainer, let after = document.node(id: id),
-                  let base = before.svgContainerBaseSize, before.frame.size != after.frame.size,
-                  base.width > 0, base.height > 0 else { return }
-            var updated = after
-            let sx = after.frame.width / base.width, sy = after.frame.height / base.height
-            updated.affineTransform = [sx, 0, 0, sy, 0, 0]
-            document.updateNode(id: id) { $0 = updated }
+            document.updateNode(id: id) { node in
+                let size = node.frame.size
+                body(&node)
+                if node.frame.size != size { node.syncSVGScale() }
+            }
         }
     }
     @discardableResult
@@ -146,12 +142,8 @@ import OpenSketchCore
     private func reconcileSVGContainerResizes(from before: DesignDocument) {
         let ids = document.pages.flatMap { SceneGeometry.traversal(in: $0) }.filter(\.isSVGContainer).map(\.id)
         for id in ids {
-            guard let old = before.node(id: id), let current = document.node(id: id),
-                  let base = current.svgContainerBaseSize, base.width > 0, base.height > 0,
-                  old.frame.size != current.frame.size else { continue }
-            document.updateNode(id: id) { node in
-                node.affineTransform = [current.frame.width / base.width, 0, 0, current.frame.height / base.height, 0, 0]
-            }
+            guard before.node(id: id)?.frame.size != document.node(id: id)?.frame.size else { continue }
+            document.updateNode(id: id) { $0.syncSVGScale() }
         }
     }
     func cancelGesture() { if let old = history.cancel() { document = old }; gestureStart = nil }
@@ -270,4 +262,14 @@ import OpenSketchCore
         return DesignDocument(name: L10n.text("示例设计"), pages: [DesignPage(name: L10n.text("欢迎"), nodes: [frame])])
     }
 
+}
+
+extension DesignNode {
+    // SVG children retain import coordinates. The frame is already scaled.
+    var localEditingSize: CGSize { isSVGContainer ? svgContainerBaseSize ?? frame.size : frame.size }
+
+    mutating func syncSVGScale() {
+        guard isSVGContainer, let base = svgContainerBaseSize, base.width > 0, base.height > 0 else { return }
+        affineTransform = frame.size == base ? nil : [frame.width / base.width, 0, 0, frame.height / base.height, 0, 0]
+    }
 }

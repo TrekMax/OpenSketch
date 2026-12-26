@@ -5,7 +5,7 @@ import OpenSketchCore
 @testable import OpenSketchUI
 
 @MainActor struct SVGM4EndToEndTests {
-    @Test func goldenPaperPlaneImportSaveExportReimportAndBrowserCompare() async throws {
+    @Test func goldenPaperPlaneNativeRoundTrip() throws {
         let root = try TestPaths.repositoryRoot()
         let source = try Data(contentsOf: root.appendingPathComponent("Resources/AppIcon/AppIcon.svg"))
         let imported = try SVGImporter.importDocument(data: source, name: "Golden Paper Plane")
@@ -30,6 +30,11 @@ import OpenSketchCore
             #expect(abs(a.greenComponent - b.greenComponent) < 0.14)
             #expect(abs(a.blueComponent - b.blueComponent) < 0.14)
         }
+    }
+
+    @Test func goldenPaperPlaneBrowserDimensions() async throws {
+        let root = try TestPaths.repositoryRoot()
+        let source = try Data(contentsOf: root.appendingPathComponent("Resources/AppIcon/AppIcon.svg"))
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 256, height: 256))
         web.loadHTMLString("<img id='preview' width='256' height='256' src='data:image/svg+xml;base64,\(source.base64EncodedString())'>", baseURL: nil)
         for _ in 0..<100 {

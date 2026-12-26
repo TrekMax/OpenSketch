@@ -58,17 +58,7 @@ struct CanvasHost: NSViewRepresentable {
         guard let url = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?.compactMap({ $0 as? URL }).first(where: { $0.pathExtension.lowercased() == "svg" }) else { return false }
         do {
             let data = try SVGImporter.readData(from: url)
-            let imported = try SVGImporter.importDocument(data: data, name: url.deletingPathExtension().lastPathComponent)
-            let page = imported.document.pages[0], bounds = CanvasRenderer.bounds(page: page)
-            let nodes = page.nodes.map { node -> DesignNode in var copy = node.cloned(); copy.frame.origin.x -= bounds.minX; copy.frame.origin.y -= bounds.minY; return copy }
-            var container = DesignNode(name: url.deletingPathExtension().lastPathComponent, kind: .group, frame: bounds, children: nodes)
-            container.isSVGContainer = true; container.svgContainerBaseSize = bounds.size
-            session.change { try? $0.insertNode(container, into: session.pageID) }
-            session.selection = [container.id]
-            session.svgImportDiagnostics = imported.diagnostics
-            session.svgImportPluginDiagnostics = imported.pluginDiagnostics
-            if !imported.diagnostics.isEmpty { session.setMessage(.format("SVG 已导入，%@ 项兼容性提示", [.value(String(imported.diagnostics.count))])) }
-            return true
+            return try session.importSVGData(data, name: url.deletingPathExtension().lastPathComponent)
         } catch { session.setMessage(.format("SVG 导入失败：%@", [.error(error)])); return false }
     }
     init(session: EditorSession) {
@@ -155,9 +145,22 @@ struct CanvasHost: NSViewRepresentable {
         CanvasRenderer.draw(page: session.page, in: c)
         for id in session.selection {
             guard let n = session.document.node(id: id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: session.page) else { continue }
-            c.saveGState(); for clip in geometry.clips { c.addPath(clip); c.clip() }; c.concatenate(geometry.transform); c.setStrokeColor(EditorPalette.accent.cgColor); c.setLineWidth(1.5/session.zoom)
-            let rect = CGRect(origin: .zero, size: n.frame.size); c.stroke(geometry.localBounds)
-            if (n.kind != .group || n.isSVGContainer) && n.rotation == 0 && session.editable(id) { let size = 8/session.zoom; c.setFillColor(NSColor.white.cgColor); let handle = CGRect(x: rect.maxX-size/2, y: rect.maxY-size/2, width: size, height: size); c.fill(handle); c.stroke(handle) }
+            c.saveGState()
+            for clip in geometry.clips { c.addPath(clip); c.clip() }
+            c.setStrokeColor(EditorPalette.accent.cgColor)
+            c.setLineWidth(1.5/session.zoom)
+            // Transform the outline, keeping its stroke and handle in viewport units.
+            var transform = geometry.transform
+            c.addPath(CGPath(rect: geometry.localBounds, transform: &transform))
+            c.strokePath()
+            if (n.kind != .group || n.isSVGContainer) && n.rotation == 0 && session.editable(id) {
+                let corner = CGPoint(x: n.localEditingSize.width, y: n.localEditingSize.height).applying(transform)
+                let size = 8/session.zoom
+                let handle = CGRect(x: corner.x-size/2, y: corner.y-size/2, width: size, height: size)
+                c.setFillColor(NSColor.white.cgColor)
+                c.fill(handle)
+                c.stroke(handle)
+            }
             c.restoreGState()
         }
         drawContainerDrag(in: c)
@@ -204,7 +207,7 @@ struct CanvasHost: NSViewRepresentable {
         let p = point; start = p; creation = nil; creationTool = nil; resizing = nil
         if session.tool == .select {
             if let n = session.selected, (n.kind != .group || n.isSVGContainer), n.rotation == 0, session.editable(n.id), let transform = SceneGeometry.worldTransform(id: n.id, in: session.page) {
-                let corner = CGPoint(x: n.frame.width, y: n.frame.height).applying(transform)
+                let corner = CGPoint(x: n.localEditingSize.width, y: n.localEditingSize.height).applying(transform)
                 if hypot(corner.x-p.x, corner.y-p.y) < 10/session.zoom { resizing = n.id; session.beginGesture(); return }
             }
             if let hit = SceneGeometry.hitTest(p, in: session.page) {
@@ -283,7 +286,15 @@ struct CanvasHost: NSViewRepresentable {
         guard let start else { return }
         if let id = creation { session.document.updateNode(id: id) { $0.frame = CGRect(x: min(start.x,p.x), y: min(start.y,p.y), width: max(1,abs(p.x-start.x)), height: max(1,abs(p.y-start.y))) } }
         else if let id = resizing, let n = session.gestureStart?.node(id: id), let transform = SceneGeometry.worldTransform(id: id, in: session.page) {
-            let local = p.applying(transform.inverted()); session.document.updateNode(id: id) { $0.frame.size = CGSize(width: max(1, local.x), height: max(1, local.y)); $0.frame.origin = n.frame.origin }
+            let local = p.applying(transform.inverted())
+            session.document.updateNode(id: id) { node in
+                let base = node.localEditingSize
+                let sx = node.isSVGContainer && base.width > 0 ? node.frame.width / base.width : 1
+                let sy = node.isSVGContainer && base.height > 0 ? node.frame.height / base.height : 1
+                node.frame.size = CGSize(width: max(1, local.x * sx), height: max(1, local.y * sy))
+                node.frame.origin = n.frame.origin
+                node.syncSVGScale()
+            }
         } else {
             let applied = moveSnapping(to: p, from: start, event: event)
             updateContainerDrag(to: p, from: start, applied: applied)

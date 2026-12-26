@@ -58,12 +58,13 @@ import OpenSketchCore
         #expect(try controller.importSVGData(source, name: "Local Coordinates"))
         let container = try #require(controller.session.page.nodes.first)
         let child = try #require(container.children.first)
-        let world = try #require(SceneGeometry.worldTransform(id: child.id, in: controller.session.page))
-        let origin = CGPoint.zero.applying(world)
-        #expect(abs(origin.x - 30) < 0.001, "origin=\(origin), container=\(container.frame), child=\(child.frame)")
-        #expect(abs(origin.y - 50) < 0.001, "origin=\(origin), container=\(container.frame), child=\(child.frame)")
-        #expect(container.frame.origin == CGPoint(x: 30, y: 50), "container=\(container.frame)")
-        #expect(child.frame.origin == .zero)
+        // SVG translate(10 20) applies to the rect at (20,30). The parent
+        // group's origin need not coincide with the first painted pixel.
+        let rect = try #require(child.children.first)
+        let world = try #require(SceneGeometry.worldTransform(id: rect.id, in: controller.session.page))
+        #expect(CGPoint.zero.applying(world) == CGPoint(x: 30, y: 50))
+        #expect(container.frame == CGRect(x: 30, y: 50, width: 10, height: 10))
+        #expect(CanvasRenderer.bounds(page: controller.session.page) == container.frame)
     }
 
     @Test func importedContainerBoundsUsePaintedContentAndGestureScalesItsChildren() throws {

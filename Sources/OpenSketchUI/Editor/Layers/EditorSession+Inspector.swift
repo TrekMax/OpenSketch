@@ -52,7 +52,8 @@ enum InspectorNumberProperty: String, CaseIterable {
     func write(_ value: Double, to node: inout DesignNode) {
         switch self {
         case .x: node.frame.origin.x = value; case .y: node.frame.origin.y = value
-        case .width: node.frame.size.width = value; case .height: node.frame.size.height = value
+        case .width: node.frame.size.width = value; node.syncSVGScale()
+        case .height: node.frame.size.height = value; node.syncSVGScale()
         case .rotation: node.rotation = value; case .opacity: node.style.opacity = value / 100
         case .strokeWidth: node.style.strokeWidth = value; case .cornerRadius: node.style.cornerRadius = value
         case .fontSize: node.fontSize = value

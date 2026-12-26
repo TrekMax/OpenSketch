@@ -35,6 +35,18 @@ import OpenSketchCore
         NSGraphicsContext.restoreGraphicsState()
         guard let sourceCG = bitmap.makeImage() else { return false }
         let extent = CGRect(x: 0, y: 0, width: width, height: height)
+        guard let output = coreImage(sourceCG, filter: filter, scale: scale, extent: extent)
+                ?? BitmapFilter.render(sourceCG, filter: filter, scale: scale) else { return false }
+        destination.saveGState(); defer { destination.restoreGState() }
+        destination.clip(to: region)
+        destination.translateBy(x: region.minX, y: region.maxY)
+        destination.scaleBy(x: 1, y: -1)
+        destination.draw(output, in: CGRect(origin: .zero, size: region.size))
+        return true
+    }
+
+    private static func coreImage(_ sourceCG: CGImage, filter: NodeFilter, scale: Double, extent: CGRect) -> CGImage? {
+        let region = filter.region, height = sourceCG.height
         let source = CIImage(cgImage: sourceCG)
         let alpha = source.applyingFilter("CIColorMatrix", parameters: [
             "inputRVector": CIVector(x: 0, y: 0, z: 0, w: 0),
@@ -47,7 +59,7 @@ import OpenSketchCore
             let image: CIImage
             switch primitive.kind {
             case .componentTransfer:
-                guard let functions = primitive.transfers, let output = componentTransfer(input, functions: functions, extent: extent) else { return false }
+                guard let functions = primitive.transfers, let output = componentTransfer(input, functions: functions, extent: extent) else { return nil }
                 image = output
             case .morphology:
                 let radiusX = floor(primitive.x * scale), radiusY = floor(primitive.y * scale)
@@ -59,7 +71,7 @@ import OpenSketchCore
             case .composite:
                 let background=primitive.input2.flatMap{named[$0]} ?? previous
                 if primitive.mode == "arithmetic" {
-                    guard let v=primitive.values,v.count==4,let output=arithmetic?.apply(extent:extent,arguments:[input,background,CIVector(x:v[0],y:v[1],z:v[2],w:v[3])]) else{return false}
+                    guard let v=primitive.values,v.count==4,let output=arithmetic?.apply(extent:extent,arguments:[input,background,CIVector(x:v[0],y:v[1],z:v[2],w:v[3])]) else{return nil}
                     image=output
                 } else {
                     let name=["out":"CISourceOutCompositing","atop":"CISourceAtopCompositing","xor":"CIXorCompositing"][primitive.mode ?? ""] ?? "CISourceOverCompositing"
@@ -70,7 +82,7 @@ import OpenSketchCore
                 for name in primitive.inputs ?? [] { if let layer = named[name] { merged = layer.composited(over: merged) } }
                 image = merged
             case .colorMatrix:
-                guard let v = primitive.values, v.count == 20 else { return false }
+                guard let v = primitive.values, v.count == 20 else { return nil }
                 image = input.applyingFilter("CIColorMatrix", parameters: [
                     "inputRVector": CIVector(x:v[0],y:v[1],z:v[2],w:v[3]), "inputGVector": CIVector(x:v[5],y:v[6],z:v[7],w:v[8]),
                     "inputBVector": CIVector(x:v[10],y:v[11],z:v[12],w:v[13]), "inputAVector": CIVector(x:v[15],y:v[16],z:v[17],w:v[18]),
@@ -85,7 +97,7 @@ import OpenSketchCore
                     image = input.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: primitive.x * scale])
                 } else {
                     guard let inputCG=contexts[filter.linearRGB]?.createCGImage(input,from:extent,format:.RGBA8,colorSpace:srgb),
-                          let blurred=anisotropic(inputCG,sigmaX:primitive.x*scale,sigmaY:primitive.y*scale) else{return false}
+                          let blurred=anisotropic(inputCG,sigmaX:primitive.x*scale,sigmaY:primitive.y*scale) else{return nil}
                     image=CIImage(cgImage:blurred)
                 }
             case .offset:
@@ -101,13 +113,7 @@ import OpenSketchCore
             previous = image.cropped(to: subregion)
             if let name = primitive.result { named[name] = previous }
         }
-        guard let output = contexts[filter.linearRGB]?.createCGImage(previous, from: extent, format: .RGBA8, colorSpace: srgb) else { return false }
-        destination.saveGState(); defer { destination.restoreGState() }
-        destination.clip(to: region)
-        destination.translateBy(x: region.minX, y: region.maxY)
-        destination.scaleBy(x: 1, y: -1)
-        destination.draw(output, in: CGRect(origin: .zero, size: region.size))
-        return true
+        return contexts[filter.linearRGB]?.createCGImage(previous, from: extent, format: .RGBA8, colorSpace: srgb)
     }
 
     private static func componentTransfer(_ input: CIImage, functions: [FilterTransfer], extent: CGRect) -> CIImage? {
@@ -139,9 +145,9 @@ import OpenSketchCore
         return CIColorKernel(source: source)?.apply(extent: extent, arguments: [input])
     }
 
-    private static func anisotropic(_ image: CGImage, sigmaX: Double, sigmaY: Double) -> CGImage? {
+    static func anisotropic(_ image: CGImage, sigmaX: Double, sigmaY: Double) -> CGImage? {
         let width=image.width,height=image.height
-        guard let bitmap=CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,space:srgb,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return nil}
+        guard let bitmap=CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,space:image.colorSpace ?? srgb,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return nil}
         bitmap.draw(image,in:CGRect(x:0,y:0,width:width,height:height))
         guard let data=bitmap.data else{return nil}
         var pixels=Array(UnsafeBufferPointer(start:data.assumingMemoryBound(to:UInt8.self),count:width*height*4)).map(Float.init)

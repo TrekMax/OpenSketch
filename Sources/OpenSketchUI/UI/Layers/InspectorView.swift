@@ -5,6 +5,11 @@ struct InspectorView: View {
     @Bindable var session: EditorSession
     var export: (() -> Void)? = nil
 
+    var sizeNotice: String? {
+        guard let node = session.selected, !InspectorNumberProperty.width.canEdit(node) else { return nil }
+        return L10n.text("编组尺寸只读")
+    }
+
     private func number(_ property: InspectorNumberProperty, node: DesignNode) -> some View {
         InspectorNumberField(session: session, nodeID: node.id, property: property)
             .frame(maxWidth: .infinity).frame(height: 26)
@@ -58,8 +63,8 @@ struct InspectorView: View {
                 HStack(spacing: 8) { number(.x, node: node); number(.y, node: node) }
                 sectionTitle(L10n.text("布局"))
                 HStack(spacing: 8) { number(.width, node: node); number(.height, node: node) }
-                if node.kind == .group {
-                    Text(L10n.text("编组尺寸只读")).font(.caption).foregroundStyle(.secondary)
+                if let sizeNotice {
+                    Text(sizeNotice).font(.caption).foregroundStyle(.secondary)
                 }
                 HStack(spacing: 8) {
                     number(.rotation, node: node)
