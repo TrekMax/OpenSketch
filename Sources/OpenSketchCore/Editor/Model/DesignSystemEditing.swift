@@ -18,6 +18,7 @@ public extension DesignDocument {
         componentDefinitions.append(definition)
         func link(_ original: inout DesignNode, _ template: DesignNode) {
             original.componentSourceID = template.id
+            if template.componentDefinitionID != nil { return }
             for index in original.children.indices { link(&original.children[index], template.children[index]) }
         }
         updateNode(id: nodeID) { link(&$0, template); $0.componentDefinitionID = definition.id }
@@ -56,7 +57,10 @@ public extension DesignDocument {
         var result = template
         result.id = UUID()
         result.componentSourceID = template.id
-        result.children = template.children.map(instantiate)
+        // A nested instance occupies one slot in its parent. Its descendants
+        // retain their links to the inner definition, even in a new outer copy.
+        result.children = template.componentDefinitionID == nil
+            ? template.children.map(instantiate) : template.children.map { $0.cloned() }
         result.mask = template.mask?.cloned()
         return result
     }
@@ -71,8 +75,14 @@ public extension DesignDocument {
         let old = componentDefinitions[index].root
         func template(_ node: DesignNode) -> DesignNode {
             var copy = node
-            copy.id = node.componentSourceID ?? UUID()
+            let root = node.id == nodeID
+            copy.id = root ? old.id : (node.componentSourceID ?? UUID())
             copy.componentSourceID = nil
+            if !root, node.componentDefinitionID != nil {
+                copy.children = node.children.map { $0.cloned() }
+                copy.mask = node.mask?.cloned()
+                return copy
+            }
             copy.componentDefinitionID = nil
             copy.children = node.children.map(template)
             copy.mask = node.mask?.cloned()
@@ -85,6 +95,9 @@ public extension DesignDocument {
                 result.componentSourceID = new.id
                 return result
             }
+            // Swapped and hidden slots are local overrides. Never merge the
+            // original component's descendants into a different component.
+            if !root && instance.componentDefinitionID != old.componentDefinitionID { return instance }
             var result = instance
             func inherit<T: Equatable>(_ key: WritableKeyPath<DesignNode, T>) {
                 if instance[keyPath: key] == old[keyPath: key] { result[keyPath: key] = new[keyPath: key] }
@@ -101,7 +114,8 @@ public extension DesignDocument {
             }
             if !root { inherit(\.frame); inherit(\.rotation); inherit(\.name) }
             else if instance.frame.size == old.frame.size { result.frame.size = new.frame.size }
-            result.componentSourceID = new.id
+            if !root { result.componentSourceID = new.id }
+            if !root && old.componentDefinitionID != nil { return result }
             result.children = new.children.map { child in
                 let previous = old.children.first { $0.id == child.id }
                 guard let existing = instance.children.first(where: { $0.componentSourceID == child.id }) else {
@@ -123,11 +137,15 @@ public extension DesignDocument {
         componentDefinitions[index].root = updated
         // Newly authored children receive their template identity before merge.
         func relink(_ node: inout DesignNode, _ template: DesignNode) {
-            node.componentSourceID = template.id
+            if node.id != nodeID { node.componentSourceID = template.id }
+            if template.componentDefinitionID != nil { return }
             for i in node.children.indices { relink(&node.children[i], template.children[i]) }
         }
         updateNode(id: nodeID) { relink(&$0, updated) }
         for i in pages.indices { visit(&pages[i].nodes) }
+        for i in componentDefinitions.indices where i != index {
+            visit(&componentDefinitions[i].root.children)
+        }
     }
 
     mutating func resetComponent(_ nodeID: UUID) throws {
@@ -136,6 +154,7 @@ public extension DesignDocument {
         }
         var replacement = Self.instantiate(definition.root)
         replacement.id = node.id; replacement.frame.origin = node.frame.origin
+        replacement.componentSourceID = node.componentSourceID
         replacement.rotation = node.rotation; replacement.componentDefinitionID = definition.id
         updateNode(id: nodeID) { $0 = replacement }
     }

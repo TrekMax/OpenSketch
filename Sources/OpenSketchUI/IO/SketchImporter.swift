@@ -7,13 +7,22 @@ struct SketchImport: Sendable {
     let document: DesignDocument
     let version: Int
     let notices: [String]
+    let references: Int
+    let expandedInstances: Int
 }
 
 /// Read only referenced members, never expand the ZIP to disk.
 final class SketchImporter {
     private typealias Object = [String: Any]
     private let url: URL
-    // Count the original bytes of every referenced member, including repeated images.
+    private let symbols = SketchSymbolIndex()
+    private var importantNotices: [String] = []
+    private var symbolNotices: [String] = []
+    private var images: [String: EmbeddedImage] = [:]
+    private var buildingDefinitions = false
+    private var expandedInstances = 0
+    private var overrideCount = 0
+    // Count bytes read from the archive. Instances share already decoded image data.
     private var budget = DocumentCodec.maximumDataBytes
     private var layerCount = 0
     private var imageCount = 0
@@ -43,23 +52,41 @@ final class SketchImporter {
         let document = try object("document.json")
         guard let refs = document["pages"] as? [Object], !refs.isEmpty,
               refs.count <= DocumentCodec.maximumPageCount else { throw invalid }
-        var pages: [DesignPage] = []
+        var sources: [(String, [SketchLayer])] = []
         var seen = Set<String>()
         for entry in refs {
             guard let ref = entry["_ref"] as? String, ref.hasPrefix("pages/"), seen.insert(ref).inserted else { throw invalid }
             let page = try object(ref + ".json")
             guard page["_class"] as? String == "page", let layers = page["layers"] as? [Object] else { throw invalid }
-            let nodes = try layers.compactMap { try node($0, depth: 1) }
+            sources.append((page["name"] as? String ?? ref, try layers.map { try symbols.index($0) }))
+        }
+        for foreign in document["foreignSymbols"] as? [Object] ?? [] {
+            guard let master = foreign["symbolMaster"] as? Object, master["_class"] as? String == "symbolMaster",
+                  let key = master["symbolID"] as? String, symbols.masters[key] == nil else { continue }
+            _ = try symbols.index(master)
+        }
+        var pages: [DesignPage] = []
+        for (name, layers) in sources {
+            let nodes = try layers.compactMap { try expand($0) }
             var size = CGSize(width: 1440, height: 900)
             for layer in nodes {
                 size.width = max(size.width, layer.frame.maxX)
                 size.height = max(size.height, layer.frame.maxY)
             }
-            pages.append(DesignPage(name: page["name"] as? String ?? ref, size: size, nodes: nodes))
+            pages.append(DesignPage(name: name, size: size, nodes: nodes))
         }
-        let result = DesignDocument(name: url.deletingPathExtension().lastPathComponent, pages: pages)
+        var result = DesignDocument(name: url.deletingPathExtension().lastPathComponent, pages: pages)
+        buildingDefinitions = true
+        layerCount = 0
+        for master in symbols.ordered {
+            guard let root = try expand(master, template: true) else { throw invalid }
+            result.componentDefinitions.append(ComponentDefinition(id: master.definitionID, name: master.name, root: root))
+        }
+        notices = importantNotices + symbolNotices + notices
+        if notices.count > 200 { notices = Array(notices.prefix(200)) + ["…"] }
         _ = try DocumentCodec.encode(result)
-        return SketchImport(document: result, version: metadata.version, notices: notices)
+        return SketchImport(document: result, version: metadata.version, notices: notices,
+                            references: symbols.references, expandedInstances: expandedInstances)
     }
 
     private func note(_ name: String, _ feature: String) {
@@ -67,18 +94,133 @@ final class SketchImporter {
         else if notices.count == 200 { notices.append("…") }
     }
 
-    private func node(_ item: Object, depth: Int) throws -> DesignNode? {
+    private func expand(_ layer: SketchLayer, depth: Int = 1, stack: [String] = [],
+                        scope: SketchOverrides? = nil, template: Bool = false) throws -> DesignNode? {
         layerCount += 1
         guard layerCount <= DocumentCodec.maximumNodeCount, depth <= DocumentCodec.maximumDepth else {
             throw DocumentCodecError.limitExceeded("Sketch layers")
         }
+        if layer.base == nil { layer.base = try baseNode(layer.item) }
+        guard var node = layer.base else { return nil }
+        node.id = template ? layer.id : UUID()
+        if !template && !stack.isEmpty { node.componentSourceID = layer.id }
+        var fields = scope?.fields(layer.objectID) ?? [:]
+        let instance = layer.type == "symbolInstance"
+        let master = layer.type == "symbolMaster" && !layer.symbol.isEmpty
+        if instance || master {
+            let swap = fields.removeValue(forKey: "symbolID") as? String
+            var key = swap ?? layer.symbol
+            if let swap, !swap.isEmpty, symbols.masters[swap] == nil, symbols.masters[layer.symbol] != nil {
+                symbolNote(layer.name, "missingSymbolOverride " + swap)
+                key = layer.symbol
+            }
+            if swap == "" {
+                node.isVisible = false
+            } else if stack.contains(key) || symbols.masters[key] == nil {
+                let reason = stack.contains(key) ? "symbolCycle" : "missingSymbol"
+                symbolNote(layer.name, reason + " " + key)
+            } else if let source = symbols.masters[key] {
+                if !template || instance { node.componentDefinitionID = source.definitionID }
+                if !template && stack.isEmpty { node.componentSourceID = source.id }
+                let raw = layer.item["overrideValues"] as? [Object] ?? []
+                let inherited = scope?.nested(layer.objectID) ?? [:]
+                overrideCount += raw.count + inherited.count
+                guard overrideCount <= 500_000 else { throw DocumentCodecError.limitExceeded("Sketch overrides") }
+                let overrides = SketchOverrides(raw, inherited: inherited) { symbolNote(layer.name, $0) }
+                node.children = try source.children.compactMap {
+                    try expand($0, depth: depth + 1, stack: stack + [key], scope: overrides, template: template && master)
+                }
+                if let unused = overrides.unused { symbolNote(layer.name, "overrideTarget " + unused) }
+                if instance {
+                    if source.base == nil { source.base = try baseNode(source.item) }
+                    if let base = source.base {
+                        if source.item["includeBackgroundColorInInstance"] as? Bool == true {
+                            node.style.fill = base.style.fill
+                        }
+                        scaleChildren(&node, from: base.frame.size)
+                    }
+                    if !buildingDefinitions { expandedInstances += 1 }
+                }
+            }
+        } else if node.kind == .group || node.kind == .frame {
+            if layer.type == "symbolMaster" { symbolNote(layer.name, "missingSymbolID") }
+            node.children = try layer.children.compactMap {
+                try expand($0, depth: depth + 1, stack: stack, scope: scope, template: template)
+            }
+        }
+        try apply(fields, to: &node)
+        return node
+    }
+
+    private func scaleChildren(_ node: inout DesignNode, from size: CGSize) {
+        guard size != node.frame.size else { return }
+        guard size.width > 0, size.height > 0, node.frame.width > 0, node.frame.height > 0 else {
+            if node.frame.isEmpty { node.isVisible = false }
+            symbolNote(node.name, "symbolSize")
+            return
+        }
+        let scale = CGAffineTransform(scaleX: node.frame.width / size.width, y: node.frame.height / size.height)
+        // Scale child coordinates only. Scaling the root again would also
+        // scale its selection bounds, background and placement.
+        for i in node.children.indices {
+            let child = node.children[i]
+            let transform = SceneGeometry.localTransform(for: child).concatenating(scale)
+            node.children[i] = SceneGeometry.settingLocalTransform(transform, on: child)
+        }
+    }
+
+    private func apply(_ fields: Object, to node: inout DesignNode) throws {
+        for (key, value) in fields {
+            switch key {
+            case "stringValue" where node.kind == .text:
+                if let text = value as? String { node.text = text; continue }
+            case "textSize" where node.kind == .text:
+                if let size = value as? Double ?? Double(value as? String ?? ""), (0.1...1e5).contains(size) {
+                    node.fontSize = size
+                    continue
+                }
+            case "textHAlign" where node.kind == .text:
+                if let alignment = ParagraphAlignment(rawValue: value as? String ?? "") {
+                    node.textAlignment = alignment
+                    continue
+                }
+            case "isVisible":
+                if let flag = value as? Bool { node.isVisible = flag; continue }
+            case "textColor" where node.kind == .text, "color:fill-0", "fillColor":
+                if let fill = color(value) {
+                    node.style.fill = fill
+                    node.style.linearGradient = nil
+                    continue
+                }
+            case "image":
+                if let ref = (value as? Object)?["_ref"] as? String, let image = try bitmap(ref) {
+                    node.image = image
+                    continue
+                }
+            default: break
+            }
+            symbolNote(node.name, "override." + key)
+        }
+    }
+
+    private func symbolNote(_ name: String, _ reason: String) {
+        let message = "\(name.prefix(100)) · \(reason.prefix(100))"
+        if reason.hasPrefix("overrideTarget ") {
+            if symbolNotices.count < 100 && !symbolNotices.contains(message) { symbolNotices.append(message) }
+        } else if importantNotices.count < 80 && !importantNotices.contains(message) {
+            importantNotices.append(message)
+        }
+    }
+
+    private func baseNode(_ item: Object) throws -> DesignNode? {
         let type = item["_class"] as? String ?? "?"
         let name = item["name"] as? String ?? type
         let kind: NodeKind
         switch type {
         case "group": kind = (item["groupBehavior"] as? Int ?? 0) == 0 ? .group : .frame
         case "artboard": kind = .frame
-        case "symbolMaster", "shapeGroup": kind = .group; note(name, type)
+        case "symbolMaster", "symbolInstance": kind = .group
+        case "shapeGroup": kind = .group; note(name, type)
         case "rectangle", "bitmap": kind = .rectangle
         case "oval": kind = .ellipse
         case "text": kind = .text
@@ -128,10 +270,7 @@ final class SketchImporter {
         let flipX = item["isFlippedHorizontal"] as? Bool == true
         let flipY = item["isFlippedVertical"] as? Bool == true
         if flipX || flipY { result.affineTransform = [flipX ? -1 : 1, 0, 0, flipY ? -1 : 1, flipX ? w : 0, flipY ? h : 0] }
-        if kind == .group || kind == .frame {
-            guard let children = item["layers"] as? [Object] else { throw invalid }
-            result.children = try children.compactMap { try node($0, depth: depth+1) }
-        } else if kind == .text {
+        if kind == .text {
             guard let text = item["attributedString"] as? Object, let string = text["string"] as? String else { throw invalid }
             result.text = string
             let runs = text["attributes"] as? [Object] ?? []
@@ -145,18 +284,27 @@ final class SketchImporter {
             result.path = try path(points, size: frame.size, closed: item["isClosed"] as? Bool ?? false)
         } else if type == "bitmap" {
             guard let ref = (item["image"] as? Object)?["_ref"] as? String, ref.hasPrefix("images/") else { throw invalid }
-            imageCount += 1
-            guard imageCount <= 256 else { throw DocumentCodecError.limitExceeded("Sketch images") }
-            let data = try read(ref, maximum: 8 * 1024 * 1024)
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  let typeID = CGImageSourceGetType(source) as String?,
-                  let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any],
-                  let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int,
-                  [UTType.png.identifier, UTType.jpeg.identifier].contains(typeID) else { note(name, "bitmap"); return nil }
-            result.image = EmbeddedImage(data: data, mimeType: typeID == UTType.png.identifier ? "image/png" : "image/jpeg",
-                                         pixelSize: CGSize(width: width, height: height), preserveAspectRatio: "none")
+            guard let image = try bitmap(ref) else { note(name, "bitmap"); return nil }
+            result.image = image
         }
         return result
+    }
+
+    private func bitmap(_ ref: String) throws -> EmbeddedImage? {
+        guard ref.hasPrefix("images/") else { throw invalid }
+        if let image = images[ref] { return image }
+        imageCount += 1
+        guard imageCount <= 256 else { throw DocumentCodecError.limitExceeded("Sketch images") }
+        let data = try read(ref, maximum: 8 * 1024 * 1024)
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let typeID = CGImageSourceGetType(source) as String?,
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any],
+              let width = info[kCGImagePropertyPixelWidth] as? Int, let height = info[kCGImagePropertyPixelHeight] as? Int,
+              [UTType.png.identifier, UTType.jpeg.identifier].contains(typeID) else { return nil }
+        let image = EmbeddedImage(data: data, mimeType: typeID == UTType.png.identifier ? "image/png" : "image/jpeg",
+                                     pixelSize: CGSize(width: width, height: height), preserveAspectRatio: "none")
+        images[ref] = image
+        return image
     }
 
     private func color(_ value: Any?) -> RGBAColor? {
@@ -213,7 +361,11 @@ extension AppController {
     private func presentSketch(_ imported: SketchImport) {
         finishDocumentInput()
         workspace.openCopy(imported.document, title: imported.document.name)
-        let header = L10n.format("Sketch 格式 %d · %d 页", imported.version, imported.document.pages.count)
+        var header = L10n.format("Sketch 格式 %d · %d 页", imported.version, imported.document.pages.count)
+        if imported.references > 0 || !imported.document.componentDefinitions.isEmpty {
+            header += "\n" + L10n.format("组件母版 %d · 源实例 %d · 展开实例 %d",
+                imported.document.componentDefinitions.count, imported.references, imported.expandedInstances)
+        }
         session.sketchReport = ([header, L10n.text("已导入可编辑副本。请核对文字、样式、布局和未支持的图层。")] + imported.notices).joined(separator: "\n")
         session.message = "Sketch 已导入，请查看迁移报告。"
         window?.makeKeyAndOrderFront(nil)

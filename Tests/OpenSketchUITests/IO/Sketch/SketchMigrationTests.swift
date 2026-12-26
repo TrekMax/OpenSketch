@@ -5,7 +5,7 @@ import OpenSketchCore
 
 @MainActor struct SketchMigrationTests {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    func fixture(ref: String = "pages/p1") throws -> URL {
+    func fixture(ref: String = "pages/p1", replacing: [String: String] = [:]) throws -> URL {
         let files = [
             "meta.json": #"{"version":196,"appVersion":"2026","build":123,"compatibilityVersion":99}"#,
             "document.json": "{\"pages\":[{\"_ref\":\""+ref+"\"},{\"_ref\":\"pages/p2\"}]}",
@@ -20,7 +20,7 @@ import OpenSketchCore
             "pages/p2.json": #"{"_class":"page","name":"Second","layers":[{"_class":"oval","frame":{"x":1,"y":2,"width":8,"height":10},"isVisible":false}]}"#
         ]
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("pages"), withIntermediateDirectories: true)
-        for (key, value) in files { try Data(value.utf8).write(to: dir.appendingPathComponent(key)) }
+        for (key, value) in files.merging(replacing, uniquingKeysWith: { _, new in new }) { try Data(value.utf8).write(to: dir.appendingPathComponent(key)) }
         let process = Process()
         process.currentDirectoryURL = dir
         process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
@@ -101,11 +101,21 @@ import OpenSketchCore
         #expect(result.version == 182)
         #expect(result.document.pages.count == 33)
         let nodes = result.document.pages.flatMap { SceneGeometry.traversal(in: $0) }
-        #expect(nodes.filter { $0.image != nil }.count == 145)
+        #expect(result.document.componentDefinitions.count == 1460)
+        let photos = nodes.compactMap(\.image)
+        let linked = nodes.filter { $0.componentDefinitionID != nil }
+        #expect(result.references == 2919)
+        #expect(result.expandedInstances == linked.count - 1460)
+        #expect(photos.count >= 982)
+        #expect(linked.count > 10_000)
+        #expect(nodes.contains { $0.name == "Wallpaper" && $0.componentDefinitionID != nil })
+        print("UI Kit: \(nodes.count) nodes, \(linked.count) linked, \(photos.count) bitmaps, \(result.notices.prefix(2))")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
         let copy = dir.appendingPathComponent("imported.opensketch")
         try DocumentCodec.save(result.document, to: copy)
+        let size = try copy.appendingPathComponent("document.json").resourceValues(forKeys: [.fileSizeKey]).fileSize
+        print("UI Kit: saved \(size ?? 0) bytes, \(result.expandedInstances) expanded, \(result.notices.filter { $0.contains("missingSymbol") })")
         let reopened = try DocumentCodec.load(from: copy)
         let matches = reopened == result.document
         #expect(matches)

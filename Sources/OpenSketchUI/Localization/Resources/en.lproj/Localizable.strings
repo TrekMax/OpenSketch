@@ -461,3 +461,4 @@
 "仅保留本次运行最近 50 条错误。可预览并保存到本机，不会自动上传。" = "The last 50 errors from this session are kept in memory. Preview and save locally. Nothing is uploaded automatically.";
 "保存 JSON…" = "Save JSON…";
 "清空记录" = "Clear History";
+"组件母版 %d · 源实例 %d · 展开实例 %d" = "Symbol masters %d · Source instances %d · Expanded instances %d";
