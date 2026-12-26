@@ -241,6 +241,15 @@ public enum DocumentCodec {
                 }
             }
         }
+        func validatePaints(_ style: NodeStyle) throws {
+            guard let fills = style.lowerFills else { return }
+            guard fills.count < 64 else { throw DocumentCodecError.limitExceeded("fills") }
+            for fill in fills {
+                guard (fill.color == nil) != (fill.gradient == nil) else { throw DocumentCodecError.invalidContent("fill") }
+                try color(fill.color)
+                try gradient(fill.gradient)
+            }
+        }
         func validateNodes(_ nodes: [DesignNode], depth: Int) throws {
             guard depth <= maximumDepth else { throw DocumentCodecError.limitExceeded("nodeDepth") }
             for node in nodes {
@@ -280,6 +289,10 @@ public enum DocumentCodec {
                 }
                 try number(node.fontSize, in: 0.1...1e5, field: "fontSize")
                 if let baseline = node.textBaseline { try number(baseline, in: -1e7...1e7, field: "textBaseline") }
+                if let weight = node.fontWeight, !(1...1000).contains(weight) {
+                    throw DocumentCodecError.invalidContent("fontWeight")
+                }
+                try validatePaints(node.style)
                 try color(node.style.fill); try color(node.style.stroke)
                 try gradient(node.style.linearGradient)
                 try gradient(node.style.strokeGradient)
@@ -296,7 +309,7 @@ public enum DocumentCodec {
                 if let layout = node.stackLayout {
                     guard node.kind == .frame || node.kind == .group else { throw DocumentCodecError.invalidContent("stackContainer") }
                     for value in [layout.spacing, layout.padding.top, layout.padding.right, layout.padding.bottom, layout.padding.left] {
-                        try number(value, in: 0...1e7, field: "stackSpacing")
+                        try number(value, in: (layout.distribution == nil ? 0 : -1e7)...1e7, field: "stackSpacing")
                     }
                 }
                 try path(node.path)
@@ -325,6 +338,7 @@ public enum DocumentCodec {
         }
         for shared in document.sharedStyles {
             try unique(shared.id); try string(shared.name)
+            try validatePaints(shared.style)
             try color(shared.style.fill); try color(shared.style.stroke); try gradient(shared.style.linearGradient)
             try gradient(shared.style.strokeGradient)
             try number(shared.style.opacity, in: 0...1, field: "opacity")

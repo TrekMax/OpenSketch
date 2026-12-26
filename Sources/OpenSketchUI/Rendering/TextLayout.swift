@@ -6,7 +6,7 @@ import OpenSketchCore
     static func attributes(_ node: DesignNode) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = switch node.textAlignment { case .left: .left; case .center: .center; case .right: .right; case .justified: .justified }
-        return [.font: NSFont(name: node.fontName, size: node.fontSize) ?? NSFont.systemFont(ofSize: node.fontSize), .foregroundColor: (node.style.fill ?? .black).nsColor, .paragraphStyle: paragraph]
+        return [.font: FontWeights.font(node), .foregroundColor: (node.style.fill ?? .black).nsColor, .paragraphStyle: paragraph]
     }
     static func layout(_ node: DesignNode) -> (NSTextStorage, NSLayoutManager, NSTextContainer) {
         let storage = NSTextStorage(string: node.text, attributes: attributes(node))

@@ -104,6 +104,11 @@ import OpenSketchCore
         #expect(result.document.componentDefinitions.count == 1460)
         let photos = nodes.compactMap(\.image)
         let linked = nodes.filter { $0.componentDefinitionID != nil }
+        let stacks = nodes.filter { $0.stackLayout != nil }.count
+        let layered = nodes.filter { $0.style.lowerFills != nil }.count
+        let weighted = nodes.filter { $0.fontWeight != nil }.count
+        print("UI Kit: \(stacks) stacks, \(layered) layered, \(weighted) weighted")
+        #expect(stacks > 1500 && layered > 500 && weighted > 0)
         #expect(result.references == 2919)
         #expect(result.expandedInstances == linked.count - 1460)
         #expect(photos.count >= 982)

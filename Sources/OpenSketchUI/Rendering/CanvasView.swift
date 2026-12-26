@@ -690,14 +690,14 @@ struct CanvasHost: NSViewRepresentable {
         let view = InlineTextView(frame: CGRect(x: n.frame.minX*session.zoom+session.pan.x, y: n.frame.minY*session.zoom+session.pan.y, width: max(80,n.frame.width*session.zoom), height: max(40,n.frame.height*session.zoom)))
         view.commitEditing = { [weak self] in self?.finishText(commit: true) }
         view.isRichText = false; view.allowsUndo = true; view.textContainerInset = .zero; view.textContainer?.lineFragmentPadding = 0; view.delegate = self
-        view.string = n.text; view.typingAttributes = TextLayout.attributes(n); view.font = NSFont(name: n.fontName, size: n.fontSize*session.zoom) ?? .systemFont(ofSize: n.fontSize*session.zoom)
+        view.string = n.text; view.typingAttributes = TextLayout.attributes(n); view.font = FontWeights.font(n, scale: session.zoom)
         view.setAccessibilityIdentifier("editor.inlineText"); view.setAccessibilityLabel(L10n.text("编辑文字，Command Return 完成，Escape 取消"))
         addSubview(view); editor = view; window?.makeFirstResponder(view); view.selectAll(nil); session.message = "Command Return 完成文字编辑 · Escape 取消"
     }
     func finishText(commit: Bool) {
         guard let editor, let id = textID else { return }
         let shouldRestoreCanvasFocus = window?.firstResponder === editor
-        if commit { session.document.updateNode(id: id) { $0.text = editor.string }; session.commitGesture() }
+        if commit { session.document.updateNode(id: id) { $0.text = editor.string; FontWeights.fit(&$0) }; session.commitGesture() }
         else { session.cancelGesture() }
         self.editor = nil; textID = nil; editor.removeFromSuperview()
         finishCreation(tool: textCreationTool); textCreationTool = nil

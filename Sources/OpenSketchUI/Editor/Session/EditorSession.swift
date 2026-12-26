@@ -94,7 +94,12 @@ import OpenSketchCore
         change { document in
             document.updateNode(id: id) { node in
                 let size = node.frame.size
+                let previous = node
                 body(&node)
+                if node.text != previous.text || node.fontName != previous.fontName ||
+                    node.fontWeight != previous.fontWeight || node.fontSize != previous.fontSize {
+                    FontWeights.fit(&node)
+                }
                 if node.frame.size != size { node.syncSVGScale() }
             }
         }

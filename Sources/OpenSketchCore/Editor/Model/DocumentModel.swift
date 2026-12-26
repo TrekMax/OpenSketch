@@ -19,12 +19,20 @@ public struct StackPadding: Codable, Equatable, Sendable {
     }
 }
 
+public enum StackDistribution: String, Codable, Sendable {
+    case leading, center, trailing, spaceBetween, spaceAround, spaceEvenly
+}
+
 public struct StackLayout: Codable, Equatable, Sendable {
     public var axis: StackAxis
     public var spacing: Double
     public var padding: StackPadding
     public var alignment: StackAlignment
     public var sizing: StackSizing
+    public var distribution: StackDistribution?
+    public var fitCrossAxis: Bool?
+    public var fitAnchor: StackAlignment?
+    public var preserveCrossPosition: Bool?
     public init(axis: StackAxis = .vertical, spacing: Double = 8, padding: StackPadding = .init(),
                 alignment: StackAlignment = .leading, sizing: StackSizing = .fixed) {
         self.axis = axis; self.spacing = spacing; self.padding = padding
@@ -39,6 +47,10 @@ public struct NodeConstraints: Codable, Equatable, Sendable {
     public var pinBottom: Bool
     public var fixedWidth: Bool
     public var fixedHeight: Bool
+    public var fitsTextWidth: Bool?
+    public var layoutOrder: Int?
+    public var ignoresStack: Bool?
+    public var reservesHiddenSpace: Bool?
     public init(pinLeft: Bool = false, pinRight: Bool = false, pinTop: Bool = false,
                 pinBottom: Bool = false, fixedWidth: Bool = true, fixedHeight: Bool = true) {
         self.pinLeft = pinLeft; self.pinRight = pinRight; self.pinTop = pinTop; self.pinBottom = pinBottom
@@ -100,7 +112,26 @@ public struct RadialGradientGeometry: Codable, Equatable, Sendable {
 public enum StrokeLineCap: String, Codable, CaseIterable, Sendable { case butt, round, square }
 public enum StrokeLineJoin: String, Codable, CaseIterable, Sendable { case miter, round, bevel }
 
+public enum FillBlend: Int, Codable, Sendable {
+    case normal, darken, multiply, colorBurn, lighten, screen, colorDodge, overlay, softLight
+    case hardLight, difference, exclusion, hue, saturation, color, luminosity, plusDarker, plusLighter
+}
+
+public struct FillLayer: Codable, Equatable, Sendable {
+    public var color: RGBAColor?
+    public var gradient: LinearGradient?
+    public var blend: FillBlend
+    public init(color: RGBAColor? = nil, gradient: LinearGradient? = nil, blend: FillBlend = .normal) {
+        self.color = color
+        self.gradient = gradient
+        self.blend = blend
+    }
+}
+
 public struct NodeStyle: Codable, Equatable, Sendable {
+    // Existing fill/linearGradient remain the top paint and the primary editing target.
+    public var lowerFills: [FillLayer]?
+    public var fillBlend: FillBlend?
     public var fill: RGBAColor?
     public var linearGradient: LinearGradient?
     public var strokeGradient: LinearGradient?
@@ -132,12 +163,14 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case fill, linearGradient, strokeGradient, stroke, strokeWidth, opacity, cornerRadius
+        case lowerFills, fillBlend, fill, linearGradient, strokeGradient, stroke, strokeWidth, opacity, cornerRadius
         case strokeLineCap, strokeLineJoin, miterLimit, dashArray, dashOffset, evenOddFill, nonScalingStroke
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        lowerFills = try container.decodeIfPresent([FillLayer].self, forKey: .lowerFills)
+        fillBlend = try container.decodeIfPresent(FillBlend.self, forKey: .fillBlend)
         fill = try container.decodeIfPresent(RGBAColor.self, forKey: .fill)
         linearGradient = try container.decodeIfPresent(LinearGradient.self, forKey: .linearGradient)
         strokeGradient = try container.decodeIfPresent(LinearGradient.self, forKey: .strokeGradient)
@@ -196,6 +229,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var style: NodeStyle
     public var text: String
     public var fontName: String
+    public var fontWeight: Int?
     public var fontSize: Double
     public var textAlignment: ParagraphAlignment
     public var textBaseline: Double?
@@ -233,7 +267,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, frame, rotation, isVisible, isLocked, clipsContent, style, text, fontName
-        case fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID
+        case fontWeight, fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID
         case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform, isSVGContainer, svgContainerBaseSize
     }
 
@@ -249,6 +283,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         style = try c.decodeIfPresent(NodeStyle.self, forKey: .style) ?? .default(for: kind)
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
         fontName = try c.decodeIfPresent(String.self, forKey: .fontName) ?? "Helvetica Neue"
+        fontWeight = try c.decodeIfPresent(Int.self, forKey: .fontWeight)
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 24
         textAlignment = try c.decodeIfPresent(ParagraphAlignment.self, forKey: .textAlignment) ?? .left
         textBaseline = try c.decodeIfPresent(Double.self, forKey: .textBaseline)
@@ -278,6 +313,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         try c.encode(isVisible, forKey: .isVisible); try c.encode(isLocked, forKey: .isLocked)
         try c.encode(clipsContent, forKey: .clipsContent); try c.encode(style, forKey: .style)
         try c.encode(text, forKey: .text); try c.encode(fontName, forKey: .fontName)
+        try c.encodeIfPresent(fontWeight, forKey: .fontWeight)
         try c.encode(fontSize, forKey: .fontSize); try c.encode(textAlignment, forKey: .textAlignment)
         try c.encodeIfPresent(textBaseline, forKey: .textBaseline)
         try c.encode(path, forKey: .path); try c.encodeIfPresent(booleanSource, forKey: .booleanSource)

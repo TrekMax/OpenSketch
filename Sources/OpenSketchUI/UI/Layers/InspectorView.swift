@@ -94,8 +94,9 @@ struct InspectorView: View {
                     if node.kind != .group { number(.cornerRadius, node: node) }
                     else { Color.clear.frame(maxWidth: .infinity).frame(height: 26) }
                 }
-                if node.kind != .group {
+                if node.kind != .group || node.style.fill != nil || node.style.lowerFills != nil || node.style.linearGradient != nil {
                     paintSection(node: node, stroke: false)
+                    lowerPaints(node)
                     paintSection(node: node, stroke: true)
                 }
                 if node.kind == .text {
@@ -105,6 +106,14 @@ struct InspectorView: View {
                         .accessibilityIdentifier("inspector.text")
                     TextField(L10n.text("字体名称"), text: textBinding(node, \.fontName))
                         .modifier(EditorFieldStyle(roundedInDark: true)).accessibilityIdentifier("inspector.font")
+                    Picker(L10n.text("字重"), selection: Binding(get: { node.fontWeight ?? 0 }, set: { value in
+                        session.update(node.id) { $0.fontWeight = value == 0 ? nil : value }
+                    })) {
+                        Text(L10n.text("自动")).tag(0)
+                        ForEach(Array(Set(Array(stride(from: 100, through: 900, by: 100)) + [node.fontWeight ?? 400])).sorted(), id: \.self) { weight in
+                            Text(String(weight)).tag(weight)
+                        }
+                    }.accessibilityIdentifier("inspector.fontWeight")
                     HStack(spacing: 8) {
                         number(.fontSize, node: node)
                         Picker(L10n.text("对齐"), selection: Binding(get: { node.textAlignment }, set: { value in session.update(node.id) { $0.textAlignment = value } })) {
@@ -170,6 +179,54 @@ struct InspectorView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private func lowerPaints(_ node: DesignNode) -> some View {
+        let layers = node.style.lowerFills ?? []
+        ForEach(layers.indices.reversed(), id: \.self) { i in
+            HStack {
+                if let color = layers[i].color {
+                    ColorPicker(L10n.format("下层填充 %d", i + 1), selection: Binding(
+                        get: { Color(nsColor: color.nsColor) },
+                        set: { value in session.update(node.id) { current in
+                            guard current.style.lowerFills?.indices.contains(i) == true else { return }
+                            current.style.lowerFills?[i].color = RGBAColor(NSColor(value))
+                        }}))
+                } else { Text(L10n.text("线性渐变")) }
+                Spacer()
+                Button {
+                    session.update(node.id) { current in
+                        guard var paints = current.style.lowerFills, paints.indices.contains(i) else { return }
+                        let layer = paints.remove(at: i)
+                        if i < paints.count { paints.insert(layer, at: i + 1) }
+                        else {
+                            if current.style.fill != nil || current.style.linearGradient != nil {
+                                paints.append(FillLayer(color: current.style.linearGradient == nil ? current.style.fill : nil,
+                                    gradient: current.style.linearGradient, blend: current.style.fillBlend ?? .normal))
+                            }
+                            current.style.fill = layer.color
+                            current.style.linearGradient = layer.gradient
+                            current.style.fillBlend = layer.blend
+                        }
+                        current.style.lowerFills = paints.isEmpty ? nil : paints
+                    }
+                } label: { Image(systemName: "arrow.up") }.help(L10n.text("上移一层"))
+                Button {
+                    session.update(node.id) { current in
+                        guard var paints = current.style.lowerFills, paints.indices.contains(i) else { return }
+                        paints.remove(at: i)
+                        current.style.lowerFills = paints.isEmpty ? nil : paints
+                    }
+                } label: { Image(systemName: "minus") }.help(L10n.text("移除填充"))
+            }
+        }
+        Button(L10n.text("添加下层填充")) {
+            session.update(node.id) { current in
+                var layers = current.style.lowerFills ?? []
+                layers.append(FillLayer(color: .white))
+                current.style.lowerFills = layers
+            }
+        }.disabled(layers.count >= 63)
     }
 
     private func paintSection(node: DesignNode, stroke: Bool) -> some View {

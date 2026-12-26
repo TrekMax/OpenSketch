@@ -59,13 +59,25 @@ import OpenSketchCore
             c.clip(to:CGRect(origin:.zero,size:image.viewportSize ?? rect.size)); c.concatenate(mapping)
             c.translateBy(x: 0, y: image.pixelSize.height); c.scaleBy(x: 1, y: -1)
             c.draw(cgImage, in: CGRect(origin: .zero, size: image.pixelSize)); c.restoreGState()
-        } else if node.kind == .text && node.style.linearGradient == nil && node.style.stroke == nil && node.style.strokeGradient == nil { TextLayout.draw(node) }
+        } else if node.kind == .text && node.style.lowerFills == nil && node.style.linearGradient == nil && node.style.stroke == nil && node.style.strokeGradient == nil { TextLayout.draw(node) }
         else {
-            if let gradient = node.style.linearGradient, gradient.stops.count >= 2 {
-                drawGradient(gradient, clippedTo: node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path, rect: rect, in: c)
-            } else if let fill = node.style.fill {
-                c.setFillColor(fill.nsColor.cgColor); c.addPath(path); c.fillPath(using: node.style.evenOddFill == true ? .evenOdd : .winding)
+            func paint(_ layer: FillLayer) {
+                c.saveGState()
+                defer { c.restoreGState() }
+                let modes: [CGBlendMode] = [.normal, .darken, .multiply, .colorBurn, .lighten, .screen, .colorDodge,
+                    .overlay, .softLight, .hardLight, .difference, .exclusion, .hue, .saturation, .color, .luminosity,
+                    .plusDarker, .plusLighter]
+                c.setBlendMode(modes[layer.blend.rawValue])
+                if let gradient = layer.gradient, gradient.stops.count >= 2 {
+                    drawGradient(gradient, clippedTo: node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path, rect: rect, in: c)
+                } else if let fill = layer.color {
+                    c.setFillColor(fill.nsColor.cgColor)
+                    c.addPath(path)
+                    c.fillPath(using: node.style.evenOddFill == true ? .evenOdd : .winding)
+                }
             }
+            for layer in node.style.lowerFills ?? [] { paint(layer) }
+            paint(FillLayer(color: node.style.fill, gradient: node.style.linearGradient, blend: node.style.fillBlend ?? .normal))
             if let gradient = node.style.strokeGradient, node.style.strokeWidth > 0 {
                 let outline = SceneGeometry.strokeOutline(path, style: node.style)
                 drawGradient(gradient, clippedTo: outline, rect: rect, in: c)

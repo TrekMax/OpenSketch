@@ -462,3 +462,7 @@
 "保存 JSON…" = "Save JSON…";
 "清空记录" = "Clear History";
 "组件母版 %d · 源实例 %d · 展开实例 %d" = "Symbol masters %d · Source instances %d · Expanded instances %d";
+"字重" = "Font Weight";
+"下层填充 %d" = "Lower Fill %d";
+"添加下层填充" = "Add Fill Below";
+"移除填充" = "Remove Fill";

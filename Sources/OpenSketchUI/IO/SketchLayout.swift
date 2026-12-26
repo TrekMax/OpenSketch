@@ -1,0 +1,83 @@
+import Foundation
+import OpenSketchCore
+
+enum SketchLayout {
+    typealias Object = SketchLayer.Object
+
+    /// Inferred layouts have no explicit padding or gap. Recover these from
+    /// the master geometry, before applying text and visibility overrides.
+    static func apply(to node: inout DesignNode, source: SketchLayer, instance: Bool) -> Bool {
+        guard let raw = source.item["groupLayout"] as? Object,
+              let kind = raw["_class"] as? String, !node.children.isEmpty,
+              node.children.count == source.children.count else { return false }
+        let inferred = kind.hasSuffix("InferredGroupLayout")
+        guard inferred || kind.hasSuffix("FlexGroupLayout"), raw["wrappingEnabled"] as? Bool != true else { return false }
+        let horizontal = (raw[inferred ? "axis" : "flexDirection"] as? Int ?? 0) == 0
+        let main = horizontal ? "horizontalSizing" : "verticalSizing"
+        let cross = horizontal ? "verticalSizing" : "horizontalSizing"
+        let sizes = source.children.map { $0.base?.frame ?? .zero }
+        func start(_ r: CGRect) -> Double { horizontal ? r.minX : r.minY }
+        func end(_ r: CGRect) -> Double { horizontal ? r.maxX : r.maxY }
+        let order = sizes.indices.sorted { start(sizes[$0]) < start(sizes[$1]) }
+        let alignments: [StackAlignment] = [.leading, .center, .trailing]
+        let distributions: [StackDistribution] = [.leading, .center, .trailing, .spaceBetween, .spaceAround, .spaceEvenly]
+        func alignment(_ key: String) -> StackAlignment {
+            let n = raw[key] as? Int ?? 0
+            return alignments.indices.contains(n) ? alignments[n] : .leading
+        }
+        var layout = StackLayout(axis: horizontal ? .horizontal : .vertical,
+            spacing: raw["allGuttersGap"] as? Double ?? 0,
+            padding: StackPadding(top: source.item["topPadding"] as? Double ?? 0,
+                                  right: source.item["rightPadding"] as? Double ?? 0,
+                                  bottom: source.item["bottomPadding"] as? Double ?? 0,
+                                  left: source.item["leftPadding"] as? Double ?? 0),
+            alignment: alignment("alignItems"))
+        let distribution = raw["justifyContent"] as? Int ?? 0
+        layout.distribution = distributions.indices.contains(distribution) ? distributions[distribution] : .leading
+        let original = source.base?.frame.size ?? node.frame.size
+        if inferred {
+            // A containing background isn't a sibling to advance past.
+            let length = horizontal ? original.width : original.height
+            let foreground = order.filter { i in
+                !(order.count > 1 && start(sizes[i]) <= 0 && end(sizes[i]) >= length)
+            }
+            guard let first = foreground.first, let last = foreground.last else { return false }
+            let gaps = zip(foreground, foreground.dropFirst()).map { start(sizes[$1]) - end(sizes[$0]) }
+            guard gaps.allSatisfy({ $0 >= 0 }) else { return false }
+            layout.spacing = gaps.first ?? 0
+            layout.sizing = .fit
+            layout.fitAnchor = alignment("layoutAnchor")
+            layout.preserveCrossPosition = true
+            if horizontal { layout.padding = StackPadding(right: length - end(sizes[last]), left: start(sizes[first])) }
+            else { layout.padding = StackPadding(top: start(sizes[first]), bottom: length - end(sizes[last])) }
+            let included = Set(foreground)
+            for i in order where !included.contains(i) {
+                var pins = NodeConstraints()
+                pins.ignoresStack = true
+                node.children[i].constraints = pins
+            }
+        } else {
+            let explicitWidth = instance && node.frame.width != original.width
+            let explicitHeight = instance && node.frame.height != original.height
+            if source.item[main] as? Int == 1 && !(horizontal ? explicitWidth : explicitHeight) { layout.sizing = .fit }
+            layout.fitCrossAxis = source.item[cross] as? Int == 1 && !(horizontal ? explicitHeight : explicitWidth)
+        }
+        for (position, i) in order.enumerated() {
+            let child = source.children[i].item
+            let flex = child["flexItem"] as? Object
+            var pins = node.children[i].constraints ?? NodeConstraints()
+            pins.fixedWidth = child["horizontalSizing"] as? Int != 2
+            pins.fixedHeight = child["verticalSizing"] as? Int != 2
+            pins.layoutOrder = position
+            if node.children[i].kind == .text && (inferred || child["horizontalSizing"] as? Int == 1) {
+                pins.fitsTextWidth = true
+            }
+            if flex?["ignoreLayout"] as? Bool == true { pins.ignoresStack = true }
+            pins.reservesHiddenSpace = flex?["preserveSpaceWhenHidden"] as? Bool
+            node.children[i].constraints = pins
+        }
+        node.stackLayout = layout
+        StackLayoutEngine.arrange(&node)
+        return true
+    }
+}

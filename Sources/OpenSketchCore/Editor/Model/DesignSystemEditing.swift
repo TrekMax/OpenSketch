@@ -102,7 +102,7 @@ public extension DesignDocument {
             func inherit<T: Equatable>(_ key: WritableKeyPath<DesignNode, T>) {
                 if instance[keyPath: key] == old[keyPath: key] { result[keyPath: key] = new[keyPath: key] }
             }
-            inherit(\.style); inherit(\.text); inherit(\.fontName); inherit(\.fontSize)
+            inherit(\.style); inherit(\.text); inherit(\.fontName); inherit(\.fontSize); inherit(\.fontWeight)
             inherit(\.textAlignment); inherit(\.path); inherit(\.stackLayout); inherit(\.constraints)
             inherit(\.textBaseline)
             inherit(\.clipsContent); inherit(\.isVisible); inherit(\.prototypeLink)

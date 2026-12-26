@@ -105,6 +105,7 @@ final class SketchImporter {
         node.id = template ? layer.id : UUID()
         if !template && !stack.isEmpty { node.componentSourceID = layer.id }
         var fields = scope?.fields(layer.objectID) ?? [:]
+        var paintSource = layer.item
         let instance = layer.type == "symbolInstance"
         let master = layer.type == "symbolMaster" && !layer.symbol.isEmpty
         if instance || master {
@@ -134,10 +135,20 @@ final class SketchImporter {
                 if instance {
                     if source.base == nil { source.base = try baseNode(source.item) }
                     if let base = source.base {
-                        if source.item["includeBackgroundColorInInstance"] as? Bool == true {
-                            node.style.fill = base.style.fill
+                        if node.style.fill == nil && node.style.linearGradient == nil {
+                            paintSource = source.item
+                            if source.item["includeBackgroundColorInInstance"] as? Bool == true ||
+                                (source.item["style"] as? Object)?["fills"] != nil {
+                                node.style.fill = base.style.fill
+                                node.style.linearGradient = base.style.linearGradient
+                                node.style.lowerFills = base.style.lowerFills
+                                node.style.fillBlend = base.style.fillBlend
+                                node.style.cornerRadius = base.style.cornerRadius
+                            }
                         }
-                        scaleChildren(&node, from: base.frame.size)
+                        if !SketchLayout.apply(to: &node, source: source, instance: true) {
+                            scaleChildren(&node, from: base.frame.size)
+                        }
                     }
                     if !buildingDefinitions { expandedInstances += 1 }
                 }
@@ -148,7 +159,27 @@ final class SketchImporter {
                 try expand($0, depth: depth + 1, stack: stack, scope: scope, template: template)
             }
         }
+        if !instance, !node.children.isEmpty {
+            _ = SketchLayout.apply(to: &node, source: layer, instance: false)
+        }
+        if let paints = (paintSource["style"] as? Object)?["fills"] as? [Object] {
+            let keys = fields.keys.filter { key in
+                guard key.hasPrefix("color:fill-"), let i = Int(key.dropFirst(11)), paints.indices.contains(i),
+                      paints[i]["isEnabled"] as? Bool != false else { return false }
+                return color(fields[key]) != nil
+            }
+            if !keys.isEmpty {
+                install(try fills(paintSource, overrides: fields, name: node.name), on: &node.style)
+                for key in keys { fields.removeValue(forKey: key) }
+            }
+        }
         try apply(fields, to: &node)
+        if node.kind == .text && layer.item["horizontalSizing"] as? Int == 1 &&
+            fields.keys.contains(where: { ["stringValue","textSize","textWeight"].contains($0) }) {
+            let font = FontWeights.font(node)
+            let string = NSAttributedString(string: node.text, attributes: [.font: font])
+            node.frame.size.width = max(0.1, ceil(CTLineGetTypographicBounds(CTLineCreateWithAttributedString(string), nil, nil, nil)))
+        }
         return node
     }
 
@@ -174,6 +205,15 @@ final class SketchImporter {
             switch key {
             case "stringValue" where node.kind == .text:
                 if let text = value as? String { node.text = text; continue }
+            case "textWeight" where node.kind == .text:
+                if let trait = (value as? Object)?["NSCTFontWeightTrait"] as? Double, (-1...1).contains(trait) {
+                    node.fontWeight = FontWeights.css(trait)
+                    continue
+                }
+                if let weight = Int(value as? String ?? ""), (1...1000).contains(weight) {
+                    node.fontWeight = weight
+                    continue
+                }
             case "textSize" where node.kind == .text:
                 if let size = value as? Double ?? Double(value as? String ?? ""), (0.1...1e5).contains(size) {
                     node.fontSize = size
@@ -212,6 +252,43 @@ final class SketchImporter {
         }
     }
 
+    private func fills(_ item: Object, overrides: Object, name: String) throws -> [FillLayer] {
+        let styles = item["style"] as? Object
+        let raw = styles?["fills"] as? [Object] ?? []
+        guard raw.count <= 64 else { throw DocumentCodecError.limitExceeded("fills") }
+        var paints: [FillLayer] = []
+        for (index, layer) in raw.enumerated() where layer["isEnabled"] as? Bool != false {
+            let context = layer["contextSettings"] as? Object
+            let opacity = context?["opacity"] as? Double ?? 1
+            let blend = FillBlend(rawValue: context?["blendMode"] as? Int ?? 0)
+            if blend == nil { note(name, "fill.blendMode") }
+            let type = layer["fillType"] as? Int ?? 0
+            let replacement = color(overrides["color:fill-\(index)"])
+            if var c = replacement ?? (type == 0 ? color(layer["color"]) : nil) {
+                c.alpha *= opacity
+                paints.append(FillLayer(color: c, blend: blend ?? .normal))
+            } else if type == 1, let gradient = layer["gradient"] as? Object,
+                      gradient["gradientType"] as? Int == 0, let stops = gradient["stops"] as? [Object],
+                      let start = point(gradient["from"]), let end = point(gradient["to"]) {
+                let gradient = LinearGradient(start: start, end: end, stops: try stops.map {
+                    guard var c = color($0["color"]), let position = $0["position"] as? Double else { throw invalid }
+                    c.alpha *= opacity
+                    return GradientStop(position: position, color: c)
+                })
+                paints.append(FillLayer(gradient: gradient, blend: blend ?? .normal))
+            } else { note(name, "fill.\(type)") }
+        }
+        return paints
+    }
+
+    private func install(_ layers: [FillLayer], on paint: inout NodeStyle) {
+        guard let top = layers.last else { return }
+        paint.lowerFills = layers.count > 1 ? Array(layers.dropLast()) : nil
+        paint.fillBlend = top.blend == .normal ? nil : top.blend
+        paint.fill = top.color
+        paint.linearGradient = top.gradient
+    }
+
     private func baseNode(_ item: Object) throws -> DesignNode? {
         let type = item["_class"] as? String ?? "?"
         let name = item["name"] as? String ?? type
@@ -234,26 +311,16 @@ final class SketchImporter {
         let context = style["contextSettings"] as? Object
         var paint = NodeStyle(opacity: context?["opacity"] as? Double ?? 1)
         if item["hasBackgroundColor"] as? Bool == true { paint.fill = color(item["backgroundColor"]) }
-        for key in ["fills", "borders", "shadows", "innerShadows"] {
+        install(try fills(item, overrides: [:], name: name), on: &paint)
+        for key in ["borders", "shadows", "innerShadows"] {
             let enabled = (style[key] as? [Object] ?? []).filter { $0["isEnabled"] as? Bool != false }
             guard let layer = enabled.last else { continue }
             if enabled.count > 1 { note(name, key) }
-            let mode = layer["fillType"] as? Int ?? 0
-            if key == "fills" && mode == 1, let gradient = layer["gradient"] as? Object,
-               gradient["gradientType"] as? Int == 0, let stops = gradient["stops"] as? [Object],
-               let start = point(gradient["from"]), let end = point(gradient["to"]) {
-                paint.linearGradient = LinearGradient(start: start, end: end, stops: try stops.map {
-                    guard let c = color($0["color"]), let position = $0["position"] as? Double else { throw invalid }
-                    return GradientStop(position: position, color: c)
-                })
-            } else if mode == 0, var c = color(layer["color"]), key == "fills" || key == "borders" {
+            if key == "borders", (layer["fillType"] as? Int ?? 0) == 0, var c = color(layer["color"]) {
                 c.alpha *= (layer["contextSettings"] as? Object)?["opacity"] as? Double ?? 1
-                if key == "fills" { paint.fill = c }
-                else {
-                    paint.stroke = c
-                    paint.strokeWidth = layer["thickness"] as? Double ?? 1
-                    if layer["position"] as? Int != 0 { note(name, "border.position") }
-                }
+                paint.stroke = c
+                paint.strokeWidth = layer["thickness"] as? Double ?? 1
+                if layer["position"] as? Int != 0 { note(name, "border.position") }
             } else { note(name, key) }
         }
         let points = item["points"] as? [Object] ?? []
@@ -276,6 +343,15 @@ final class SketchImporter {
             let runs = text["attributes"] as? [Object] ?? []
             let attrs = runs.first?["attributes"] as? Object
             let font = (attrs?["MSAttributedStringFontAttribute"] as? Object)?["attributes"] as? Object
+            if let trait = (font?["traits"] as? Object)?["NSCTFontWeightTrait"] as? Double {
+                result.fontWeight = FontWeights.css(trait)
+            }
+            switch (attrs?["paragraphStyle"] as? Object)?["alignment"] as? Int {
+            case 1: result.textAlignment = .right
+            case 2: result.textAlignment = .center
+            case 3: result.textAlignment = .justified
+            default: break
+            }
             result.fontName = font?["name"] as? String ?? "Helvetica Neue"
             result.fontSize = font?["size"] as? Double ?? 14
             result.style.fill = color(attrs?["MSAttributedStringColorAttribute"]) ?? paint.fill ?? .black
