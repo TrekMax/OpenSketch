@@ -24,8 +24,19 @@ public struct DocumentHistory: Sendable {
         pending = nil
         guard original != document else { return false }
         undoStack.append(original)
+        // Bound history by both steps and an approximate layer budget. Shared
+        // arrays use copy-on-write, so this is deliberately conservative.
+        let layers = original.pages.reduce(0) { $0 + Self.count($1.nodes) }
+        let limit = min(100, max(2, 100_000 / max(1, layers)))
+        if undoStack.count > limit { undoStack.removeFirst(undoStack.count - limit) }
         redoStack.removeAll()
         return true
+    }
+
+    private static func count(_ nodes: [DesignNode]) -> Int {
+        var total = nodes.count
+        for node in nodes where !node.children.isEmpty { total += count(node.children) }
+        return total
     }
 
     /// The caller must apply the returned original document.

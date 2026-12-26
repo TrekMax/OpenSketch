@@ -26,8 +26,8 @@ struct GeometryBenchmark {
         let environment: [String: Any] = [
             "macOS": try command("/usr/bin/sw_vers", []),
             "architecture": try command("/usr/bin/uname", ["-m"]),
-            "machine": try command("/usr/sbin/sysctl", ["-n", "machdep.cpu.brand_string"]),
-            "memoryBytes": try command("/usr/sbin/sysctl", ["-n", "hw.memsize"]),
+            "machine": (try? command("/usr/sbin/sysctl", ["-n", "machdep.cpu.brand_string"])) ?? "unavailable",
+            "memoryBytes": (try? command("/usr/sbin/sysctl", ["-n", "hw.memsize"])) ?? "unavailable",
             "xcode": try command("/usr/bin/xcodebuild", ["-version"]),
             "swift": try command("/usr/bin/xcrun", ["swiftc", "--version"])
         ]

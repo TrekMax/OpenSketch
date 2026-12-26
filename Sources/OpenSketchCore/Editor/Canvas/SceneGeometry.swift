@@ -47,11 +47,17 @@ public enum SceneGeometry {
         guard point.x.isFinite, point.y.isFinite else { return nil }
         func hit(in nodes: [DesignNode], parentPoint: CGPoint) -> UUID? {
             for node in nodes.reversed() where node.isVisible && !node.isLocked {
-                let local = parentPoint.applying(localTransform(for: node).inverted())
+                let local: CGPoint
+                if node.rotation == 0 && node.affineTransform == nil {
+                    if node.kind != .path && node.children.isEmpty && !node.frame.contains(parentPoint) { continue }
+                    local = CGPoint(x: parentPoint.x - node.frame.minX, y: parentPoint.y - node.frame.minY)
+                } else {
+                    local = parentPoint.applying(localTransform(for: node).inverted())
+                }
                 if let clip = node.clip, !cgPath(for: clip.path).contains(local) { continue }
                 let bounds = CGRect(origin: .zero, size: node.frame.size)
                 if node.kind == .frame && node.clipsContent && !bounds.contains(local) { continue }
-                if let child = hit(in: node.children, parentPoint: local) { return child }
+                if !node.children.isEmpty, let child = hit(in: node.children, parentPoint: local) { return child }
                 if node.kind != .path && !bounds.contains(local) { continue }
                 let contains: Bool
                 switch node.kind {

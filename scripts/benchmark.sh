@@ -19,7 +19,7 @@ if [ "${#core_sources[@]}" -eq 0 ]; then
     exit 1
 fi
 mkdir -p "$output_dir"
-xcrun swiftc -swift-version 6 -O -whole-module-optimization \
+xcrun swiftc -package-name OpenSketch -swift-version 6 -O -whole-module-optimization \
     -target "$target" -sdk "$sdk_path" \
     "${core_sources[@]}" \
     "$repo_dir/scripts/GeometryBenchmark.swift" -o "$output_dir/geometry-benchmark"

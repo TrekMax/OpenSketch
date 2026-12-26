@@ -9,7 +9,7 @@ struct CanvasHost: NSViewRepresentable {
     func updateNSView(_ view: CanvasView, context: Context) {
         _ = locale; _ = session.document; _ = session.selection; _ = session.zoom; _ = session.pan; _ = session.grid; _ = session.snapping; _ = session.needsInitialFit
         if let id = session.pathEditingRequest { session.pathEditingRequest = nil; view.beginPathEditing(id) }
-        view.refreshLanguage(); view.needsDisplay = true; view.needsLayout = true
+        view.refreshLanguage(); view.refreshCanvas(); view.needsLayout = true
     }
 }
 @MainActor final class InlineTextView: NSTextView {
@@ -128,6 +128,28 @@ struct CanvasHost: NSViewRepresentable {
         needsDisplay = true
     }
     func world(_ event: NSEvent) -> CGPoint { let p = convert(event.locationInWindow, from: nil); return CGPoint(x: (p.x-session.pan.x)/session.zoom, y: (p.y-session.pan.y)/session.zoom) }
+    private let renderCache = CanvasRenderCache()
+    private var lastViewport: Viewport?
+    private struct Viewport: Equatable {
+        let pan: CGPoint
+        let zoom: CGFloat
+        let grid: Bool
+        let selection: Set<UUID>
+        let language: String
+    }
+
+    func refreshCanvas() {
+        let state = Viewport(pan: session.pan, zoom: session.zoom, grid: session.grid,
+                             selection: session.selection, language: L10n.locale.identifier)
+        defer { lastViewport = state }
+        let damage = renderCache.update(session.page)
+        guard lastViewport == state, let damage else { needsDisplay = true; return }
+        guard !damage.isNull else { return }
+        let rect = damage.applying(CGAffineTransform(translationX: state.pan.x, y: state.pan.y)
+            .scaledBy(x: state.zoom, y: state.zoom))
+        setNeedsDisplay(rect.insetBy(dx: -10, dy: -10))
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         EditorPalette.canvas.setFill(); bounds.fill()
@@ -142,7 +164,11 @@ struct CanvasHost: NSViewRepresentable {
                 for x in stride(from: left, through: left+bounds.width/session.zoom+step, by: step) { for y in stride(from: top, through: top+bounds.height/session.zoom+step, by: step) { c.fill(CGRect(x: x, y: y, width: 1/session.zoom, height: 1/session.zoom)) } }
             }
         }
-        CanvasRenderer.draw(page: session.page, in: c)
+        let page = session.page
+        renderCache.update(page)
+        let viewport = c.boundingBoxOfClipPath.insetBy(dx: -2/session.zoom, dy: -2/session.zoom)
+        let visible: (UUID) -> Bool = { [renderCache] id in renderCache.includes(id, in: viewport) }
+        for node in page.nodes { CanvasRenderer.draw(node, in: c, visible: visible) }
         for id in session.selection {
             guard let n = session.document.node(id: id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: session.page) else { continue }
             c.saveGState()

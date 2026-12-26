@@ -32,8 +32,8 @@ import OpenSketchCore
         return visit(page.nodes, parent: .identity, clips: [])
     }
     static func draw(page: DesignPage, in context: CGContext) { for node in page.nodes { draw(node, in: context) } }
-    static func draw(_ node: DesignNode, in c: CGContext) {
-        guard node.isVisible else { return }
+    static func draw(_ node: DesignNode, in c: CGContext, visible: ((UUID) -> Bool)? = nil) {
+        guard node.isVisible, visible?(node.id) != false else { return }
         c.saveGState(); defer { c.restoreGState() }
         c.concatenate(SceneGeometry.localTransform(for: node)); c.setAlpha(node.style.opacity)
         if let clip = node.clip {
@@ -74,7 +74,7 @@ import OpenSketchCore
             }
         }
         if node.kind == .frame && node.clipsContent { c.clip(to: rect) }
-        for child in node.children { draw(child, in: c) }
+        for child in node.children { draw(child, in: c, visible: visible) }
     }
     private static func drawGradient(_ gradient: OpenSketchCore.LinearGradient, clippedTo path: CGPath, rect: CGRect, in c: CGContext) {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
