@@ -43,10 +43,11 @@ public enum SceneGeometry {
 
     /// Topmost subtree wins; its deepest eligible child wins over its parent.
     /// Hidden or locked ancestors block their entire subtrees. Only frames clip.
-    public static func hitTest(_ point: CGPoint, in page: DesignPage) -> UUID? {
+    public static func hitTest(_ point: CGPoint, in page: DesignPage, including: ((UUID) -> Bool)? = nil) -> UUID? {
         guard point.x.isFinite, point.y.isFinite else { return nil }
         func hit(in nodes: [DesignNode], parentPoint: CGPoint) -> UUID? {
             for node in nodes.reversed() where node.isVisible && !node.isLocked {
+                if including?(node.id) == false { continue }
                 let local: CGPoint
                 if node.rotation == 0 && node.affineTransform == nil {
                     if node.kind != .path && node.children.isEmpty && !node.frame.contains(parentPoint) { continue }

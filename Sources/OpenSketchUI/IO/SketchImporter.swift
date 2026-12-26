@@ -415,6 +415,7 @@ final class SketchImporter {
         var result = DesignNode(name: name, kind: kind, frame: frame, rotation: -(item["rotation"] as? Double ?? 0),
             isVisible: item["isVisible"] as? Bool ?? true, isLocked: item["isLocked"] as? Bool ?? false,
             clipsContent: type == "artboard" || (kind == .frame && clips), style: paint)
+        result.selectsChildren = type == "group" && kind == .group
         if (type == "symbolMaster" || type == "group" || type == "artboard"),
            item["includeBackgroundColorInExport"] as? Bool == false {
             result.omitsBackgroundOnExport = true

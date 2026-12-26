@@ -7,7 +7,7 @@ struct CanvasHost: NSViewRepresentable {
     var session: EditorSession
     func makeNSView(context: Context) -> CanvasView { CanvasView(session: session) }
     func updateNSView(_ view: CanvasView, context: Context) {
-        _ = locale; _ = session.document; _ = session.selection; _ = session.zoom; _ = session.pan; _ = session.grid; _ = session.snapping; _ = session.needsInitialFit
+        _ = locale; _ = session.document; _ = session.tool; _ = session.selection; _ = session.zoom; _ = session.pan; _ = session.grid; _ = session.snapping; _ = session.needsInitialFit
         if let id = session.pathEditingRequest { session.pathEditingRequest = nil; view.beginPathEditing(id) }
         view.refreshLanguage(); view.refreshCanvas(); view.needsLayout = true
     }
@@ -66,6 +66,8 @@ struct CanvasHost: NSViewRepresentable {
         // Keep artwork, selection overlays and the inline editor inside the viewport.
         clipsToBounds = true
         registerForDraggedTypes([.fileURL])
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow,
+            .mouseMoved, .mouseEnteredAndExited], owner: self, userInfo: nil))
         setAccessibilityIdentifier("editor.canvas"); setAccessibilityLabel(L10n.text("设计画布"))
         session.finishInput = { [weak self] in
             self?.finishText(commit: true)
@@ -120,15 +122,19 @@ struct CanvasHost: NSViewRepresentable {
                                                        name: name, object: window)
             }
         }
-        if window == nil { artwork.discard(); session.finishInput?() }
+        if window == nil { clearHover(); artwork.discard(); session.finishInput?() }
     }
-    @objc private func windowInputEnded(_ notification: Notification) { session.finishInput?() }
+    @objc private func windowInputEnded(_ notification: Notification) { clearHover(); session.finishInput?() }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
     }
     func world(_ event: NSEvent) -> CGPoint { let p = convert(event.locationInWindow, from: nil); return CGPoint(x: (p.x-session.pan.x)/session.zoom, y: (p.y-session.pan.y)/session.zoom) }
-    private let renderCache = CanvasRenderCache()
+    let renderCache = CanvasRenderCache()
+    var hover: CanvasHover?
+    var canHover: Bool {
+        session.tool == .select && start == nil && precision == nil && pathEditingID == nil && textID == nil
+    }
     private var lastViewport: Viewport?
     private struct Viewport: Equatable {
         let pan: CGPoint
@@ -143,6 +149,7 @@ struct CanvasHost: NSViewRepresentable {
                              selection: session.selection, language: L10n.locale.identifier)
         defer { lastViewport = state }
         let damage = renderCache.update(session.page)
+        if !canHover || lastViewport != state || damage?.isNull != true { clearHover() }
         guard lastViewport == state, let damage else { needsDisplay = true; return }
         guard !damage.isNull else { return }
         let rect = damage.applying(CGAffineTransform(translationX: state.pan.x, y: state.pan.y)
@@ -183,6 +190,7 @@ struct CanvasHost: NSViewRepresentable {
         c.saveGState()
         c.translateBy(x: session.pan.x, y: session.pan.y)
         c.scaleBy(x: session.zoom, y: session.zoom)
+        if canHover { hover?.draw(in: c, zoom: session.zoom) }
         for id in session.selection {
             guard let n = session.node(id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: session.page) else { continue }
             c.saveGState()
@@ -210,6 +218,7 @@ struct CanvasHost: NSViewRepresentable {
         if session.page.nodes.isEmpty { (L10n.text("开始设计\n选择上方工具，然后在画布中拖动") as NSString).draw(in: CGRect(x: 40, y: 35, width: 340, height: 70), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor.secondaryLabelColor]) }
     }
     override func mouseDown(with event: NSEvent) {
+        clearHover()
         let point = world(event)
         if session.tool == .pen {
             if creationTool == .pen {
@@ -246,12 +255,10 @@ struct CanvasHost: NSViewRepresentable {
         session.finishInput?(); window?.makeFirstResponder(self)
         let p = point; start = p; creation = nil; creationTool = nil; resizing = nil
         if session.tool == .select {
-            if event.clickCount < 2, let n = session.selected, (n.kind != .group || n.isSVGContainer), n.rotation == 0, session.editable(n.id), let transform = SceneGeometry.worldTransform(id: n.id, in: session.page) {
-                let corner = CGPoint(x: n.localEditingSize.width, y: n.localEditingSize.height).applying(transform)
-                if hypot(corner.x-p.x, corner.y-p.y) < 10/session.zoom { resizing = n.id; session.beginGesture(); return }
+            if event.clickCount < 2, let id = resizeHandle(at: p) {
+                resizing = id; session.beginGesture(); return
             }
-            if let hit = SceneGeometry.hitTest(p, in: session.page) {
-                let target = session.canvasSelectionTarget(hit, direct: event.modifierFlags.contains(.option))
+            if let (hit, target) = canvasHit(at: p, modifiers: event.modifierFlags) {
                 if event.modifierFlags.contains(.shift) { if session.selection.contains(target) { session.selection.remove(target) } else { session.selection.insert(target) } }
                 else if !session.selection.contains(target) { session.selection = [target] }
                 if event.clickCount == 2, session.node(hit)?.kind == .path {
@@ -470,6 +477,7 @@ struct CanvasHost: NSViewRepresentable {
 
     func beginPathEditing(_ id: UUID, at point: CGPoint? = nil, insert: Bool = false) {
         session.finishInput?()
+        clearHover()
         pathEditingID = id
         pathSelectedPoints = []
         pathDragOrigin = nil
@@ -712,6 +720,7 @@ struct CanvasHost: NSViewRepresentable {
         let frame = CGRect(x: box.minX * session.zoom + session.pan.x, y: box.minY * session.zoom + session.pan.y,
                            width: max(80, box.width * session.zoom), height: max(40, box.height * session.zoom))
         session.beginGesture()
+        clearHover()
         textID = id
         let view = InlineTextView(frame: frame)
         view.commitEditing = { [weak self] in self?.finishText(commit: true) }

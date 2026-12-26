@@ -1,0 +1,99 @@
+import AppKit
+import OpenSketchCore
+
+/// A transient world-space outline, independent of document and selection.
+struct CanvasHover {
+    let id: UUID
+    let path: CGPath
+    let clips: [CGPath]
+
+    @MainActor init(_ node: DesignNode, session: EditorSession) {
+        id = node.id
+        var transform = CGAffineTransform.identity
+        var clips: [CGPath] = []
+        for item in session.ancestors(of: id).reversed() + [node] {
+            transform = SceneGeometry.localTransform(for: item).concatenating(transform)
+            if let clip = item.clip, let path = SceneGeometry.cgPath(for: clip.path).copy(using: &transform) {
+                clips.append(path)
+            }
+            if item.id != id && item.kind == .frame && item.clipsContent {
+                clips.append(CGPath(rect: CGRect(origin:.zero, size:item.frame.size), transform:&transform))
+            }
+        }
+        self.clips = clips
+        let rect = CGRect(origin: .zero, size: node.localEditingSize)
+        let outline: CGPath = switch node.kind {
+        case .path: SceneGeometry.cgPath(for: node.path)
+        case .ellipse: CGPath(ellipseIn: rect, transform: nil)
+        case .rectangle, .frame: SceneGeometry.rectanglePath(rect, style: node.style)
+        default: CGPath(rect: rect, transform: nil)
+        }
+        path = outline.copy(using: &transform) ?? outline
+    }
+
+    @MainActor func draw(in c: CGContext, zoom: CGFloat) {
+        c.saveGState()
+        defer { c.restoreGState() }
+        for clip in clips { c.addPath(clip); c.clip() }
+        c.setStrokeColor(EditorPalette.accent.cgColor)
+        c.setLineWidth(1.5 / zoom)
+        c.setLineJoin(.round)
+        c.addPath(path)
+        c.strokePath()
+    }
+}
+
+extension CanvasView {
+    func canvasHit(at point: CGPoint, modifiers: NSEvent.ModifierFlags) -> (UUID, UUID)? {
+        guard let id = renderCache.hitTest(point, in: session.page) else { return nil }
+        return (id, session.canvasSelectionTarget(id, direct: modifiers.contains(.option)))
+    }
+
+    func resizeHandle(at point: CGPoint) -> UUID? {
+        guard let node = session.selected, node.kind != .group || node.isSVGContainer,
+              node.rotation == 0, session.editable(node.id) else { return nil }
+        var corner = CGPoint(x: node.localEditingSize.width, y: node.localEditingSize.height)
+            .applying(SceneGeometry.localTransform(for: node))
+        for parent in session.ancestors(of: node.id) {
+            corner = corner.applying(SceneGeometry.localTransform(for: parent))
+        }
+        return hypot(corner.x - point.x, corner.y - point.y) < 10 / session.zoom ? node.id : nil
+    }
+
+    private func invalidateHover() {
+        guard let hover else { return }
+        let viewport = CGAffineTransform(translationX: session.pan.x, y: session.pan.y)
+            .scaledBy(x: session.zoom, y: session.zoom)
+        setNeedsDisplay(hover.path.boundingBoxOfPath.applying(viewport).insetBy(dx: -3, dy: -3))
+    }
+
+    func clearHover() {
+        invalidateHover()
+        hover = nil
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseExited(with event: NSEvent) { clearHover() }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard canHover, bounds.contains(convert(event.locationInWindow, from: nil)) else {
+            clearHover()
+            return
+        }
+        let point = world(event)
+        guard resizeHandle(at: point) == nil, let (_, id) = canvasHit(at: point, modifiers: event.modifierFlags),
+              !session.selection.contains(id), let node = session.node(id) else {
+            clearHover()
+            return
+        }
+        guard hover?.id != id else { return }
+        clearHover()
+        hover = CanvasHover(node, session: session)
+        invalidateHover()
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        if canHover { mouseMoved(with: event) }
+        super.flagsChanged(with: event)
+    }
+}
