@@ -14,7 +14,38 @@ import OpenSketchCore
     }
     """)
 
-    static func draw(_ node: DesignNode, filter: NodeFilter, in destination: CGContext) -> Bool {
+    /// Only the isolated filter source is reusable. A backdrop may sample
+    /// the new glyphs and must be composited again in the original order.
+    final class Cache {
+        struct Entry {
+            let source: DesignNode
+            let scale: CGFloat
+            let image: CGImage
+        }
+        private var entries: [UUID: Entry] = [:]
+        private var pixels = 0
+
+        func image(for source: DesignNode, scale: CGFloat) -> CGImage? {
+            guard let hit = entries[source.id], hit.scale == scale, hit.source == source else { return nil }
+            return hit.image
+        }
+
+        func store(_ image: CGImage, for source: DesignNode, scale: CGFloat) {
+            let cost = image.width * image.height
+            guard cost <= 4_000_000 else { return }
+            if let previous = entries.removeValue(forKey: source.id) {
+                pixels -= previous.image.width * previous.image.height
+            }
+            if entries.count >= 32 || pixels + cost > 4_000_000 {
+                entries.removeAll()
+                pixels = 0
+            }
+            entries[source.id] = Entry(source: source, scale: scale, image: image)
+            pixels += cost
+        }
+    }
+
+    static func draw(_ node: DesignNode, filter: NodeFilter, in destination: CGContext, cache: Cache? = nil) -> Bool {
         guard (try? filter.validate()) != nil else { return false }
         let region = filter.region
         // Match the output scale up to a bounded 16M-pixel intermediate.
@@ -23,6 +54,18 @@ import OpenSketchCore
         let scale = min(requested, 4, 4096 / region.width, 4096 / region.height,
                         sqrt(16_000_000 / (region.width * region.height)))
         let width = max(1, Int(ceil(region.width * scale))), height = max(1, Int(ceil(region.height * scale)))
+        func composite(_ image: CGImage) {
+            destination.saveGState()
+            defer { destination.restoreGState() }
+            destination.clip(to: region)
+            destination.translateBy(x: region.minX, y: region.maxY)
+            destination.scaleBy(x: 1, y: -1)
+            destination.draw(image, in: CGRect(origin: .zero, size: region.size))
+        }
+        if let cached = cache?.image(for: node, scale: scale) {
+            composite(cached)
+            return true
+        }
         guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                      space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
         bitmap.translateBy(x: 0, y: CGFloat(height)); bitmap.scaleBy(x: scale, y: -scale)
@@ -37,11 +80,8 @@ import OpenSketchCore
         let extent = CGRect(x: 0, y: 0, width: width, height: height)
         guard let output = coreImage(sourceCG, filter: filter, scale: scale, extent: extent)
                 ?? BitmapFilter.render(sourceCG, filter: filter, scale: scale) else { return false }
-        destination.saveGState(); defer { destination.restoreGState() }
-        destination.clip(to: region)
-        destination.translateBy(x: region.minX, y: region.maxY)
-        destination.scaleBy(x: 1, y: -1)
-        destination.draw(output, in: CGRect(origin: .zero, size: region.size))
+        cache?.store(output, for: node, scale: scale)
+        composite(output)
         return true
     }
 

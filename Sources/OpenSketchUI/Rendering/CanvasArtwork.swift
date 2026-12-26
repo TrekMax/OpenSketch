@@ -12,6 +12,7 @@ import OpenSketchCore
         let grid: Bool
         let scale: CGFloat
         let appearance: NSAppearance.Name
+        var omittedBranch: UUID? = nil
     }
     private var cached: (key: Key, image: CGImage)?
 

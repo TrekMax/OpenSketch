@@ -84,4 +84,23 @@ import OpenSketchCore
         #expect(draw())
         #expect(paints == 5)
     }
+
+    @Test func isolatedFilterCacheRequiresExactSourceAndScale() throws {
+        let cache = FilterRenderer.Cache()
+        var shape = DesignNode(kind:.rectangle,frame:CGRect(x:0,y:0,width:20,height:20))
+        let bitmap = try #require(CGContext(data:nil,width:20,height:20,bitsPerComponent:8,
+            bytesPerRow:80, space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = try #require(bitmap.makeImage())
+        cache.store(image,for:shape,scale:1)
+        #expect(cache.image(for:shape,scale:1) === image)
+        #expect(cache.image(for:shape,scale:2) == nil)
+        shape.style.fill = .white
+        #expect(cache.image(for:shape,scale:1) == nil)
+        cache.store(image,for:shape,scale:1)
+        shape.children = [DesignNode(kind:.text,text:"Edited")]
+        #expect(cache.image(for:shape,scale:1) == nil)
+        cache.store(image,for:shape,scale:1)
+        for _ in 0..<32 { cache.store(image,for:shape.cloned(),scale:1) }
+        #expect(cache.image(for:shape,scale:1) == nil)
+    }
 }

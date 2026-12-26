@@ -23,6 +23,9 @@ struct CanvasHost: NSViewRepresentable {
     var textID: UUID?
     private var inputStorage: NSTextStorage?
     private var textPreview: DesignPage?
+    private var textOverlay: CanvasTextOverlay?
+    private var draftBranch = Set<UUID>()
+    private var filters = FilterRenderer.Cache()
     var precision: PrecisionInput?
     var guides: [SnapGuide] = []
     var containerDrag: ContainerDrag?
@@ -110,7 +113,12 @@ struct CanvasHost: NSViewRepresentable {
                                                        name: name, object: window)
             }
         }
-        if window == nil { clearHover(); artwork.discard(); session.finishInput?() }
+        if window == nil {
+            clearHover()
+            artwork.discard()
+            filters = FilterRenderer.Cache()
+            session.finishInput?()
+        }
     }
     @objc private func windowInputEnded(_ notification: Notification) { clearHover(); session.finishInput?() }
     override func viewDidChangeEffectiveAppearance() {
@@ -160,17 +168,22 @@ struct CanvasHost: NSViewRepresentable {
             }
         }
         let viewport = c.boundingBoxOfClipPath.insetBy(dx: -2/session.zoom, dy: -2/session.zoom)
-        let visible: (UUID) -> Bool = { [renderCache] id in renderCache.includes(id, in: viewport) }
-        for node in page.nodes { CanvasRenderer.draw(node, in: c, visible: visible) }
+        let omitted = textOverlay?.node.id
+        let visible: (UUID) -> Bool = { [renderCache, draftBranch] id in
+            id != omitted && (draftBranch.contains(id) || renderCache.includes(id, in: viewport))
+        }
+        for node in page.nodes { CanvasRenderer.draw(node, in: c, visible: visible, filters: filters) }
         c.restoreGState()
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
-        let page = textPreview ?? session.page
-        renderCache.update(page)
+        let page = textOverlay == nil ? (textPreview ?? session.page) : session.page
+        // Only the input branch may outgrow its indexed bounds during a draft.
+        renderCache.update(session.page)
         let key = CanvasArtwork.Key(page: page, bounds: bounds, pan: session.pan, zoom: session.zoom,
-                                    grid: session.grid, scale: hypot(c.ctm.a, c.ctm.b), appearance: effectiveAppearance.name)
+                                    grid: session.grid, scale: hypot(c.ctm.a, c.ctm.b), appearance: effectiveAppearance.name,
+                                    omittedBranch: textOverlay?.node.id)
         if !renderCache.benefitsFromRaster || !artwork.draw(key, into: c, render: { self.drawArtwork(page, in: $0) }) {
             artwork.discard()
             drawArtwork(page, in: c)
@@ -178,9 +191,10 @@ struct CanvasHost: NSViewRepresentable {
         c.saveGState()
         c.translateBy(x: session.pan.x, y: session.pan.y)
         c.scaleBy(x: session.zoom, y: session.zoom)
+        textOverlay?.draw(in: c)
         if canHover { hover?.draw(in: c, zoom: session.zoom) }
         for id in session.selection {
-            guard let n = session.node(id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: page) else { continue }
+            guard let n = session.node(id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: textPreview ?? page) else { continue }
             c.saveGState()
             for clip in geometry.clips { c.addPath(clip); c.clip() }
             c.setStrokeColor(EditorPalette.accent.cgColor)
@@ -709,6 +723,8 @@ struct CanvasHost: NSViewRepresentable {
         session.beginGesture()
         clearHover()
         textID = id
+        draftBranch = Set(session.ancestors(of: id).map(\.id))
+        draftBranch.insert(id)
         inputStorage = storage
         view.commitEditing = { [weak self] in self?.finishText(commit: true) }
         view.delegate = self
@@ -733,11 +749,14 @@ struct CanvasHost: NSViewRepresentable {
         else { return }
         // Keep the draft in its original stacking order. Masking, backdrop
         // sampling, opacity and transforms stay identical to the committed layer.
+        textOverlay = nil
         var preview = node
         if node.text == editor.string { textPreview = nil }
         else {
             preview.text = editor.string
             FontWeights.fit(&preview)
+            renderCache.update(session.page)
+            textOverlay = CanvasTextOverlay(label: preview, session: session, cache: renderCache)
             var draft = session.document
             draft.updateNode(id: id, onPageAt: index) { $0 = preview }
             textPreview = draft.pages[index]
@@ -759,10 +778,11 @@ struct CanvasHost: NSViewRepresentable {
             session.updateOnPage(id) { $0.text = editor.string; FontWeights.fit(&$0) }
             session.commitGesture()
         } else { session.cancelGesture() }
-        self.editor = nil; textID = nil; textPreview = nil
+        self.editor = nil; textID = nil; textPreview = nil; textOverlay = nil
         editor.delegate = nil
         editor.removeFromSuperview()
         inputStorage = nil
+        draftBranch.removeAll()
         finishCreation(tool: textCreationTool); textCreationTool = nil
         // Another control may already own focus when it asks Canvas to commit.
         if shouldRestoreCanvasFocus { window?.makeFirstResponder(self) }

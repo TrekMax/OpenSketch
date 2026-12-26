@@ -183,6 +183,7 @@ import OpenSketchCore
             session.zoom = 1.25
             session.pan = CGPoint(x:220 - point.x*session.zoom,y:150 - point.y*session.zoom)
             canvas.refreshCanvas()
+            let cold = ContinuousClock.now
             let before = try image(canvas)
             let start = ContinuousClock.now
             canvas.beginText(label.id)
@@ -198,8 +199,43 @@ import OpenSketchCore
             let typed = try image(canvas)
             #expect(Bool(typed != before))
             print("UI Kit: \(suffix) \(actual.count) lines, open=\(start.duration(to:opened)), insert=\(opened.duration(to:.now))")
+            let from = ContinuousClock.now
+            for text in ["A","B","C"] {
+                editor.insertText(text,replacementRange:NSRange(location:0,length:editor.string.utf16.count))
+                _ = try image(canvas)
+            }
+            let subsequent = from.duration(to: .now)
+            print("UI Kit: \(suffix) three more edits = \(subsequent)")
+            // Keep the relative timing probe opt-in. A cold material pass
+            // should cost more than three small changes to the same label.
+            if ProcessInfo.processInfo.environment["OPENSKETCH_TIMING_PROBE"] == "1" {
+                #expect(subsequent < cold.duration(to:start))
+            }
             canvas.finishText(commit:false)
+            let cancelled = try image(canvas)
+            #expect(Bool(cancelled == before))
             #expect(!session.isDirty && !session.canUndo)
         }
+    }
+
+    @Test func foregroundPaintStillCoversEditedGlyphs() throws {
+        let label = DesignNode(kind:.text,frame:CGRect(x:40,y:60,width:160,height:48), text:"Old")
+        let cover = DesignNode(kind:.rectangle,frame:CGRect(x:35,y:55,width:180,height:60))
+        let offscreen = (0..<260).map { i in
+            DesignNode(kind:.rectangle,frame:CGRect(x:i * 20,y:500,width:16,height:16))
+        }
+        let page = DesignPage(nodes: offscreen + [label,cover])
+        let session = EditorSession(document:DesignDocument(pages:[page]))
+        session.selection = [label.id]
+        let (window,canvas) = host(session)
+        defer { window.close() }
+        let before = try image(canvas)
+        canvas.beginText(label.id)
+        let editor = try #require(canvas.editor)
+        editor.insertText("Draft",replacementRange:NSRange(location:0,length:3))
+        let after = try image(canvas)
+        #expect(Bool(before == after))
+        canvas.finishText(commit:true)
+        #expect(session.selected?.text == "Draft")
     }
 }

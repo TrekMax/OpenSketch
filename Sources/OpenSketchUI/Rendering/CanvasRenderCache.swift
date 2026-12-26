@@ -34,6 +34,12 @@ import OpenSketchCore
         for child in node.children { forget(child) }
     }
 
+    func paintBounds(of node: DesignNode, parent: CGAffineTransform) -> CGRect {
+        // Measure only the small, independently painted branch. Never insert
+        // transient text or its bounds into the document's render index.
+        CanvasRenderCache().measure(node, parent: parent)
+    }
+
     private func measure(_ node: DesignNode, parent: CGAffineTransform) -> CGRect {
         guard node.isVisible else { bounds[node.id] = .null; return .null }
         let world = SceneGeometry.localTransform(for: node).concatenating(parent)

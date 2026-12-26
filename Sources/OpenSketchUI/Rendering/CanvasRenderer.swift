@@ -39,7 +39,8 @@ import OpenSketchCore
         .plusDarker, .plusLighter]
 
     static func draw(page: DesignPage, in context: CGContext) { for node in page.nodes { draw(node, in: context) } }
-    static func draw(_ node: DesignNode, in c: CGContext, visible: ((UUID) -> Bool)? = nil) {
+    static func draw(_ node: DesignNode, in c: CGContext, visible: ((UUID) -> Bool)? = nil,
+                     filters: FilterRenderer.Cache? = nil) {
         guard node.isVisible, visible?(node.id) != false else { return }
         c.saveGState(); defer { c.restoreGState() }
         c.concatenate(SceneGeometry.localTransform(for: node)); c.setAlpha(node.style.opacity)
@@ -56,7 +57,7 @@ import OpenSketchCore
         if isolate { c.beginTransparencyLayer(auxiliaryInfo: nil) }
         defer { if isolate { c.endTransparencyLayer() } }
         if let mask = node.mask, MaskRenderer.draw(node, mask: mask, in: c) { return }
-        if let filter = node.filter, FilterRenderer.draw(node, filter: filter, in: c) { return }
+        if let filter = node.filter, FilterRenderer.draw(node, filter: filter, in: c, cache: filters) { return }
         let rect = CGRect(origin: .zero, size: node.frame.size)
         let path: CGPath = switch node.kind {
         case .ellipse: CGPath(ellipseIn: rect, transform: nil)
@@ -82,7 +83,7 @@ import OpenSketchCore
         if node.kind == .frame && node.clipsContent { c.clip(to: rect) }
         let tints = node.style.contentTints
         if tints != nil { c.beginTransparencyLayer(auxiliaryInfo: nil) }
-        for child in node.children { draw(child, in: c, visible: visible) }
+        for child in node.children { draw(child, in: c, visible: visible, filters: filters) }
         if let tints {
             // Tint only this container's child pixels, including antialiased
             // edges. Never tint siblings or the container's own background.
