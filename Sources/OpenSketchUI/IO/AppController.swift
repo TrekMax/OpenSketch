@@ -33,20 +33,25 @@ import OpenSketchCore
         NSApp.setActivationPolicy(.regular); appearance.apply(); makeMenus()
         window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1280, height: 800), styleMask: [.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView], backing: .buffered, defer: false)
         window.title = L10n.text("未命名 — OpenSketch"); window.delegate = self; window.isReleasedWhenClosed = false
+        configureEditorToolbar()
+        window.contentView = NSHostingView(rootView: EditorRootView(workspace: workspace, appearance: appearance, exportDocument: { [weak self] id in self?.export(documentID: id) })); window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
+        observeDocument()
+        startDocumentProtection()
+    }
+
+    func configureEditorToolbar() {
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.backgroundColor = EditorPalette.panel
-        window.toolbarStyle = .unifiedCompact
+        window.toolbarStyle = .unified
         let toolbar = NSToolbar(identifier: "editor.toolbar")
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
         window.toolbar = toolbar
-        window.contentView = NSHostingView(rootView: EditorRootView(workspace: workspace, appearance: appearance, exportDocument: { [weak self] id in self?.export(documentID: id) })); window.center(); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
-        observeDocument()
-        startDocumentProtection()
     }
+
     func observeDocument() {
         withObservationTracking {
             window?.isDocumentEdited = session.isDirty; window?.title = "\(workspace.current.title) — OpenSketch"
@@ -145,10 +150,11 @@ import OpenSketchCore
         return switch menuItem.action { case #selector(undo(_:)): activeTextEditor.map { $0.undoManager?.canUndo ?? false } ?? session.canUndo; case #selector(redo(_:)): activeTextEditor.map { $0.undoManager?.canRedo ?? false } ?? session.history.canRedo; case #selector(copy(_:)), #selector(duplicate(_:)), #selector(delete(_:)): !session.roots.isEmpty; default: true }
     }
 
-    var documentTabsWidth: CGFloat { min(620, max(160, (window?.frame.width ?? 1280) - 630)) }
+    // Leave room for window controls, toolbar groups and a draggable gap.
+    var maximumDocumentTabsWidth: CGFloat { min(660, max(168, (window?.frame.width ?? 1280) - 630)) }
 
     func makeDocumentTabs() -> DocumentTabsView {
-        DocumentTabsView(workspace: workspace, width: documentTabsWidth, select: { [weak self] id in
+        DocumentTabsView(workspace: workspace, maximumWidth: maximumDocumentTabsWidth, select: { [weak self] id in
             self?.selectDocument(id)
         }, close: { [weak self] id in
             self?.closeDocuments([id])
@@ -156,12 +162,13 @@ import OpenSketchCore
     }
 
     public func windowDidResize(_ notification: Notification) {
-        documentTabsHost?.rootView = makeDocumentTabs()
-        documentTabsHost?.setFrameSize(CGSize(width: documentTabsWidth, height: 32))
+        guard let host = documentTabsHost, host.rootView.maximumWidth != maximumDocumentTabsWidth else { return }
+        host.rootView.maximumWidth = maximumDocumentTabsWidth
     }
 
     public func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-         [.init("document.new"), .init("document.tabs"), .flexibleSpace, .init("plugin.manager"), .init("view.zoomSlider"), .init("view.zoomIn"), .init("view.zoomOut")]
+        [.init("document.new"), .space, .init("document.tabs"), .flexibleSpace,
+         .init("plugin.manager"), .space, .init("view.zoomSlider"), .init("view.zoomIn"), .init("view.zoomOut")]
     }
 
     public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -179,13 +186,16 @@ import OpenSketchCore
         case "document.tabs":
             item.label = L10n.text("文档标签页")
             let host = NSHostingView(rootView: makeDocumentTabs())
-            host.frame = CGRect(x: 0, y: 0, width: documentTabsWidth, height: 32)
+            host.safeAreaRegions = []
+            host.setFrameSize(host.fittingSize)
+            item.visibilityPriority = .high
             documentTabsHost = host
             item.view = host
         case "view.zoomSlider":
             item.label = L10n.text("缩放"); item.toolTip = L10n.text("画布缩放")
             let host = NSHostingView(rootView: ZoomControlView(workspace: workspace))
-            host.frame = CGRect(x: 0, y: 0, width: 176, height: 32)
+            host.safeAreaRegions = []
+            host.setFrameSize(host.fittingSize)
             item.view = host
         case "plugin.manager":
             item.label = L10n.text("插件管理器")

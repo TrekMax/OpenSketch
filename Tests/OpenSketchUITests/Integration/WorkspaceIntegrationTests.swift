@@ -98,6 +98,8 @@ import OpenSketchCore
 
     @Test func toolbarContainsDocumentTabsThatStayBoundedOnResize() throws {
         let controller = makeController()
+        // A single tab now uses its content width. Exercise the constrained multi-tab case.
+        for _ in 0..<5 { controller.workspace.newDocument() }
         let toolbar = NSToolbar(identifier: "workspace-test")
         let tabs = try #require(controller.toolbar(toolbar, itemForItemIdentifier: .init("document.tabs"), willBeInsertedIntoToolbar: true))
         let view = try #require(tabs.view)
@@ -105,17 +107,18 @@ import OpenSketchCore
         #expect(view.frame.width < controller.window.frame.width - 300)
         let originalWidth = view.frame.width
         controller.window.setContentSize(CGSize(width: 980, height: 700))
-        #expect(view.frame.width < originalWidth)
-        #expect(view.frame.width >= 160)
+        #expect(view.fittingSize.width < originalWidth)
+        #expect(view.fittingSize.width >= 160)
     }
 
     @Test func compactZoomToolbarFitsTheMinimumWindowAlongsideDocumentTabs() throws {
         let controller = makeController()
         defer { controller.window.close() }
         controller.window.setContentSize(CGSize(width: 980, height: 700))
+        for _ in 0..<5 { controller.workspace.newDocument() }
         let toolbar = NSToolbar(identifier: "workspace-budget-test")
-        var occupiedWidth: CGFloat = 0
-        for identifier in controller.toolbarDefaultItemIdentifiers(toolbar) where identifier != .flexibleSpace {
+        var occupiedWidth: CGFloat = 2 * 16 // Allow for both system group spacers.
+        for identifier in controller.toolbarDefaultItemIdentifiers(toolbar) where identifier != .flexibleSpace && identifier != .space {
             let item = try #require(controller.toolbar(toolbar, itemForItemIdentifier: identifier, willBeInsertedIntoToolbar: true))
             let view = try #require(item.view)
             view.layoutSubtreeIfNeeded()
@@ -123,7 +126,7 @@ import OpenSketchCore
         }
         // Reserve 100 pt for titlebar controls and outer margins at the 980 pt minimum.
         #expect(occupiedWidth <= 880)
-        #expect(controller.documentTabsWidth >= 160)
+        #expect(controller.maximumDocumentTabsWidth >= 160)
     }
 
     @Test func hostedCanvasChangesIdentityWhenTheActiveDocumentChanges() throws {

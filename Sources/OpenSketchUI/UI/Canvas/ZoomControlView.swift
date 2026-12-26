@@ -38,13 +38,23 @@ private struct ZoomControlsHost: NSViewRepresentable {
 /// Native controls share the slider's observation so the persistent percentage
 /// and drag feedback always show the same value, including same-runloop changes.
 @MainActor private final class ZoomControls: NSView {
-    let slider = ZoomSlider(frame: CGRect(x: 0, y: 0, width: 96, height: 32))
-    private let zoomMenu = ZoomMenuButton(frame: CGRect(x: 104, y: 3, width: 72, height: 26), pullsDown: true)
+    let slider = ZoomSlider(frame: .zero)
+    private let zoomMenu = ZoomMenuButton(frame: .zero, pullsDown: true)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         addSubview(slider)
         addSubview(zoomMenu)
+        slider.translatesAutoresizingMaskIntoConstraints = false
+        zoomMenu.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            slider.leadingAnchor.constraint(equalTo: leadingAnchor),
+            slider.widthAnchor.constraint(equalToConstant: 96),
+            slider.centerYAnchor.constraint(equalTo: centerYAnchor),
+            zoomMenu.leadingAnchor.constraint(equalTo: slider.trailingAnchor, constant: 8),
+            zoomMenu.trailingAnchor.constraint(equalTo: trailingAnchor),
+            zoomMenu.centerYAnchor.constraint(equalTo: centerYAnchor)
+        ])
         slider.percentageDidChange = { [weak zoomMenu] percentage in
             zoomMenu?.title = percentage
         }
@@ -66,7 +76,7 @@ private struct ZoomControlsHost: NSViewRepresentable {
 
     override init(frame buttonFrame: NSRect, pullsDown flag: Bool) {
         super.init(frame: buttonFrame, pullsDown: flag)
-        bezelStyle = .texturedRounded
+        isBordered = false
         font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         setAccessibilityIdentifier("view.zoomMenu")
         setAccessibilityLabel(L10n.text("缩放比例"))

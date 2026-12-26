@@ -208,6 +208,17 @@ import OpenSketchCore
         let control = try #require(slider(in: host))
         #expect(control.frame.width == 96)
         let menu = try #require(zoomMenu(in: host))
+        // The native toolbar owns the glass. The percentage must not draw a second bezel.
+        #expect(!menu.isBordered)
+        let row = try #require(control.superview)
+        let initial = row.frame
+        row.setFrameSize(CGSize(width: initial.width, height: 40))
+        row.layoutSubtreeIfNeeded()
+        for child in [control as NSView, menu as NSView] {
+            #expect(abs(child.alignmentRect(forFrame: child.frame).midY - row.bounds.midY) <= 1)
+        }
+        row.frame = initial
+        row.layoutSubtreeIfNeeded()
         #expect(menu.accessibilityIdentifier() == "view.zoomMenu")
         #expect(menu.title == "100%")
         #expect(control.isContinuous)
