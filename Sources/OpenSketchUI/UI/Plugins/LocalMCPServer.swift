@@ -192,7 +192,7 @@ import OpenSketchCore
         if method == "initialize" {
             let requested = params["protocolVersion"] as? String ?? ""
             let negotiated = Self.protocolVersions.contains(requested) ? requested : "2025-11-25"
-            return ["protocolVersion": negotiated, "capabilities": ["tools": [:]], "serverInfo": ["name": "OpenSketch", "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.2.0"]]
+            return ["protocolVersion": negotiated, "capabilities": ["tools": [:]], "serverInfo": ["name": "OpenSketch", "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.0"]]
         }
         if method == "ping" || method.hasPrefix("notifications/") { return [:] }
         if method == "tools/list" {

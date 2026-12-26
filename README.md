@@ -5,7 +5,7 @@
 
 # OpenSketch
 
-面向 macOS 的开源矢量 UI 设计软件。当前为 **0.2.0 本地 Beta 开发版**，支持本地 UI 设计、静态 SVG 编辑、设计资源交付和文档恢复。
+面向 macOS 的开源矢量 UI 设计软件。当前为 **0.4.0 本地 Beta 开发版**，支持本地 UI 设计、静态 SVG 编辑、Sketch 迁移、设计资源交付和文档恢复。
 
 ## 界面预览
 
@@ -28,6 +28,8 @@ open build/OpenSketch.app
 
 `scripts/build.sh debug` 构建调试包；产物固定写入 `build/OpenSketch.app`，使用本地 ad-hoc 签名，不会自动安装到 `/Applications`。更多构建、验收和限制见[项目完成进度](docs/development/2026-11-09-project-status.md)。
 
+运行 `scripts/package-release.sh local` 可为已构建的 Release 应用生成本地 ZIP 与 SHA-256 文件。使用 `scripts/install-local.sh <ZIP路径>` 安装到用户的 Applications 目录，已有同名应用时会停止。只安装自己构建的可信包。生产签名和公证流程见 [M5 开发记录](docs/development/2026-12-26-m5.md)。
+
 ## 当前能力
 
 - 原生 AppKit 画布、SwiftUI 面板、原生图层树，以及单窗口多文档标签。
@@ -49,9 +51,13 @@ open build/OpenSketch.app
 
 覆盖保存已有文档后，选择“文件 → 打开上一版本副本”可以在新标签页查看上一次保存的内容。每个路径保留一版。检测到原文件被其他程序修改时，请另存并核对两份文档。
 
+## 本地诊断
+
+“OpenSketch → 诊断报告…”可查看、清空或另存当前进程最近 50 条操作错误。报告不含文档正文或路径，未经手动保存不会持久化，也不会自动上传。
+
 ## 开发路线
 
-M4.1 修正 SVG 导入定位、对象缩放和离屏效果渲染，M5.1 加入自动恢复和备份。系统集成复验、大文档性能、Sketch 迁移和正式分发仍在后续计划内。详见 [M4.1 与 M5.1 验收记录](docs/development/2026-12-26-svg-recovery.md)、[SVG 支持记录](docs/development/svg-support.md) 和 [M3 交付记录](docs/development/2026-11-12-m3-beta.md)。
+M4.1 修正 SVG 导入定位、对象缩放和离屏效果渲染，M5.1 加入自动恢复和备份。M5.2–M5.5 加入大文档优化、Sketch 可编辑导入、本地诊断和安装包工具。正式分发仍需生产签名、公证和系统集成复验。详见 [M4.1 与 M5.1 验收记录](docs/development/2026-12-26-svg-recovery.md)、[SVG 支持记录](docs/development/svg-support.md) 和 [M3 交付记录](docs/development/2026-11-12-m3-beta.md)。
 
 插件平台从 M2 开始设计并分阶段交付：
 
@@ -73,6 +79,6 @@ M4.1 修正 SVG 导入定位、对象缩放和离屏效果渲染，M5.1 加入�
 
 ## 已知边界
 
-尚未支持完整 SVG 互操作、组件变体/云库、自由矩形切片、外部插件代码执行、网络设备端、Sketch 无损往返、实时协作和生产签名。组件、布局、HTML 和本地设备预览的首版范围见 M3 交付记录。
+尚未支持完整 SVG 互操作、组件变体/云库、自由矩形切片、外部插件代码执行、网络设备端、Sketch 无损往返和实时协作。当前构建仅供本地测试。组件、布局、HTML 和本地设备预览的首版范围见 M3 交付记录。
 
 项目采用 MIT License；来源、系统依赖和商标说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

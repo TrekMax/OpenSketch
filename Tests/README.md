@@ -27,9 +27,10 @@ Tests/
     Editor/{Layers,Workspace}/
     Rendering/          # 画布交互与视口
     IO/Export/          # 栅格、PDF、交付输出
+    IO/Sketch/          # Sketch 可编辑导入和可选本地样例
     IO/SVG/             # M4 解析、导入、导出、往返
     UI/{Layers,Plugins,Settings}/
-    Integration/        # 工作区、真实 HTTP、WebKit 等跨层测试
+    Integration/        # 工作区、真实 HTTP、WebKit、Release 安装等跨层测试
     Support/            # 共享测试辅助；不得放业务实现
 ```
 
