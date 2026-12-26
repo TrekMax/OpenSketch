@@ -53,6 +53,53 @@ import OpenSketchCore
         #expect(image.colorAt(x: 1,y: 49)?.alphaComponent == 0)
     }
 
+    @Test func masterCanHaveCanvasOnlyPaintWithoutAffectingItsChildren() throws {
+        var child = fixture.layer("rectangle", "foreground", width: 10)
+        child["style"] = ["fills":[["color":["red":1, "green":0, "blue":0]]]]
+        var master = fixture.layer("symbolMaster", "Example", symbol: "S", children: [child])
+        master["style"] = ["fills":[["color":["red":0, "green":1, "blue":0]]]]
+        master["includeBackgroundColorInExport"] = false
+        master["includeBackgroundColorInInstance"] = false
+        let doc = try SketchFidelityTests().load(master)
+        let card = doc.pages[1].nodes[0]
+        #expect(card.style.fill?.green == 1)
+        #expect(doc.pages[0].nodes[0].style.fill == nil)
+        #expect(doc.componentDefinitions[0].root.style.fill == nil)
+        let png = try Exporter.png(page: doc.pages[1], bounds: card.frame)
+        let image = try #require(NSBitmapImageRep(data: png))
+        #expect(image.colorAt(x: 8,y: 15)?.alphaComponent == 1)
+        #expect(image.colorAt(x: 70,y: 15)?.alphaComponent == 0)
+        let svg = try SVGExporter.data(page: doc.pages[1], bounds: card.frame)
+        #expect(!String(decoding: svg, as: UTF8.self).contains("#00FF00"))
+    }
+
+    // Sketch 2026.4.2, 80pt container with 140pt child. 0 inherits
+    // the frame/group default, 1 clips either, 2 permits overflow.
+    @Test func defaultClippingDependsOnContainerBehavior() throws {
+        defer { try? FileManager.default.removeItem(at: fixture.files.dir) }
+        var layers: [SketchSymbolTests.Layer] = []
+        for group in [1, 0] {
+            for behavior in [0, 1, 2] {
+                var wallpaper = fixture.layer("rectangle", "wallpaper-\(group)-\(behavior)", width: 140)
+                wallpaper["style"] = ["fills":[["color":["red":1,"green":0,"blue":0]]]]
+                var item = fixture.layer("group", "Frame-\(group)-\(behavior)", children: [wallpaper], width: 80)
+                item["groupBehavior"] = group
+                item["clippingBehavior"] = behavior
+                layers.append(item)
+            }
+        }
+        let doc = try SketchImporter(fixture.archive(layers, [])).load().document
+        for (index, node) in doc.pages[0].nodes.enumerated() {
+            let page = DesignPage(nodes: [node])
+            let point = CGPoint(x: 110, y: 30)
+            let expected = [true, true, false, false, true, false][index]
+            #expect((SceneGeometry.hitTest(point, in: page) == nil) == expected)
+            let data = try Exporter.png(page: page, bounds: CGRect(x: 0, y: 0, width: 160, height: 80))
+            let bitmap = try #require(NSBitmapImageRep(data: data))
+            #expect((bitmap.colorAt(x: 110, y: 30)?.alphaComponent == 0) == expected)
+        }
+    }
+
     @Test func embeddedPDFPaintRetainsOrientationAndAlphaAfterReopen() throws {
         let dir = fixture.files.dir
         defer { try? FileManager.default.removeItem(at: dir) }

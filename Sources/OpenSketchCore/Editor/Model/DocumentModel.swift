@@ -310,6 +310,9 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var componentSourceID: UUID?
     public var prototypeLink: PrototypeLink?
     public var isExportSlice: Bool = false
+    /// A design-time backdrop can be visible on canvas but absent in an
+    /// exported frame. Instances independently inherit their master's paints.
+    public var omitsBackgroundOnExport = false
     public var sharedStyleID: UUID?
     public var stackLayout: StackLayout?
     public var constraints: NodeConstraints?
@@ -332,7 +335,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, frame, rotation, isVisible, isLocked, clipsContent, style, text, fontName
         case fontWeight, fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID
-        case stackLayout, constraints, componentSourceID, prototypeLink, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform, isSVGContainer, svgContainerBaseSize
+        case stackLayout, constraints, componentSourceID, prototypeLink, omitsBackgroundOnExport, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform, isSVGContainer, svgContainerBaseSize
     }
 
     private static func decodeStyle(_ c: KeyedDecodingContainer<CodingKeys>, kind: NodeKind) throws -> StyleStorage {
@@ -380,6 +383,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         componentDefinitionID = try c.decodeIfPresent(UUID.self, forKey: .componentDefinitionID)
         componentSourceID = try c.decodeIfPresent(UUID.self, forKey: .componentSourceID)
         prototypeLink = try c.decodeIfPresent(PrototypeLink.self, forKey: .prototypeLink)
+        omitsBackgroundOnExport = try c.decodeIfPresent(Bool.self, forKey: .omitsBackgroundOnExport) ?? false
         isExportSlice = try c.decodeIfPresent(Bool.self, forKey: .isExportSlice) ?? false
         sharedStyleID = try c.decodeIfPresent(UUID.self, forKey: .sharedStyleID)
         stackLayout = try c.decodeIfPresent(StackLayout.self, forKey: .stackLayout)
@@ -408,6 +412,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(componentSourceID, forKey: .componentSourceID)
         try c.encodeIfPresent(sharedStyleID, forKey: .sharedStyleID)
         try c.encodeIfPresent(prototypeLink, forKey: .prototypeLink)
+        if omitsBackgroundOnExport { try c.encode(true, forKey: .omitsBackgroundOnExport) }
         try c.encode(isExportSlice, forKey: .isExportSlice)
         try c.encodeIfPresent(stackLayout, forKey: .stackLayout)
         try c.encodeIfPresent(constraints, forKey: .constraints)

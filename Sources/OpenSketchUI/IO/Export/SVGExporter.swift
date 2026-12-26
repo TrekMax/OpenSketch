@@ -7,6 +7,7 @@ import OpenSketchCore
         guard bounds.width > 0, bounds.height > 0, bounds.width.isFinite, bounds.height.isFinite else {
             throw EditorError.invalid("导出区域或倍率无效。")
         }
+        let page = page.exportPage
         var output = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
         output += "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"\(number(bounds.width))\" height=\"\(number(bounds.height))\" viewBox=\"\(number(bounds.minX)) \(number(bounds.minY)) \(number(bounds.width)) \(number(bounds.height))\">\n"
         if let gradients = gradientDefinitions(page.nodes), !gradients.isEmpty {

@@ -74,7 +74,7 @@ extension EditorSession {
 
     func canvasSelectionTarget(_ hit: UUID, direct: Bool) -> UUID {
         guard !direct else { return hit }
-        return ancestors(of: hit).last(where: { $0.kind == .group })?.id ?? hit
+        return ancestors(of: hit).last(where: { $0.kind == .group || $0.componentDefinitionID != nil })?.id ?? hit
     }
 
     func selectLayer(_ id: UUID, event: NSEvent?, fallbackModifiers: NSEvent.ModifierFlags) {

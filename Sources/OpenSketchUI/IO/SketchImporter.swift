@@ -136,6 +136,10 @@ final class SketchImporter {
                 if instance {
                     if source.base == nil { source.base = try baseNode(source.item) }
                     if let base = source.base {
+                        if base.clipsContent {
+                            node.kind = .frame
+                            node.clipsContent = true
+                        }
                         if (layer.item["style"] as? Object)?["corners"] == nil {
                             node.style.cornerRadius = base.style.cornerRadius
                             node.style.cornerRadii = base.style.cornerRadii
@@ -147,8 +151,7 @@ final class SketchImporter {
                         }
                         if node.style.fill == nil && node.style.linearGradient == nil && node.style.fillPattern == nil {
                             paintSource = source.item
-                            if source.item["includeBackgroundColorInInstance"] as? Bool == true ||
-                                (source.item["style"] as? Object)?["fills"] != nil {
+                            if source.item["includeBackgroundColorInInstance"] as? Bool != false {
                                 node.style.fill = base.style.fill
                                 node.style.fillPattern = base.style.fillPattern
                                 node.style.linearGradient = base.style.linearGradient
@@ -181,6 +184,12 @@ final class SketchImporter {
             if !keys.isEmpty {
                 install(try fills(paintSource, overrides: fields, name: node.name), on: &node.style)
                 for key in keys { fields.removeValue(forKey: key) }
+            }
+        }
+        if template && master {
+            node.omitsBackgroundOnExport = false
+            if layer.item["includeBackgroundColorInInstance"] as? Bool == false {
+                node.removeBackgroundPaints()
             }
         }
         try apply(fields, to: &node)
@@ -319,10 +328,14 @@ final class SketchImporter {
         let type = item["_class"] as? String ?? "?"
         let name = item["name"] as? String ?? type
         let kind: NodeKind
+        let frameBehavior = (item["groupBehavior"] as? Int ?? 0) != 0
+        let clipping = item["clippingBehavior"] as? Int ?? 0
+        let clips = clipping == 1 || (clipping == 0 && frameBehavior)
         switch type {
-        case "group": kind = (item["groupBehavior"] as? Int ?? 0) == 0 ? .group : .frame
+        case "group": kind = frameBehavior || clips ? .frame : .group
         case "artboard": kind = .frame
-        case "symbolMaster", "symbolInstance": kind = .group
+        case "symbolMaster": kind = clips ? .frame : .group
+        case "symbolInstance": kind = .group
         case "shapeGroup": kind = .group; note(name, type)
         case "rectangle", "bitmap": kind = .rectangle
         case "oval": kind = .ellipse
@@ -368,7 +381,11 @@ final class SketchImporter {
 
         var result = DesignNode(name: name, kind: kind, frame: frame, rotation: -(item["rotation"] as? Double ?? 0),
             isVisible: item["isVisible"] as? Bool ?? true, isLocked: item["isLocked"] as? Bool ?? false,
-            clipsContent: type == "artboard" || (kind == .frame && item["clippingBehavior"] as? Int == 1), style: paint)
+            clipsContent: type == "artboard" || (kind == .frame && clips), style: paint)
+        if (type == "symbolMaster" || type == "group" || type == "artboard"),
+           item["includeBackgroundColorInExport"] as? Bool == false {
+            result.omitsBackgroundOnExport = true
+        }
         try installEffects(style, on: &result)
         let flipX = item["isFlippedHorizontal"] as? Bool == true
         let flipY = item["isFlippedVertical"] as? Bool == true

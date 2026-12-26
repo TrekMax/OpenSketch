@@ -48,7 +48,7 @@ import OpenSketchCore
         c.translateBy(x: 0, y: size.height); c.scaleBy(x: scale, y: -scale); c.translateBy(x: -bounds.minX, y: -bounds.minY)
         c.clip(to: bounds)
         NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
-        CanvasRenderer.draw(page: page, in: c)
+        CanvasRenderer.draw(page: page.exportPage, in: c)
         guard let data = bitmap.representation(using: .png, properties: [:]) else { throw EditorError.invalid("PNG 编码失败") }; return data
     }
     static func jpg(page: DesignPage, bounds: CGRect, scale: Double = 1, quality: Double = 0.92) throws -> Data {
@@ -60,7 +60,7 @@ import OpenSketchCore
         c.translateBy(x: 0, y: size.height); c.scaleBy(x: scale, y: -scale); c.translateBy(x: -bounds.minX, y: -bounds.minY)
         c.clip(to: bounds)
         NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
-        CanvasRenderer.draw(page: page, in: c)
+        CanvasRenderer.draw(page: page.exportPage, in: c)
         guard let data = bitmap.representation(using: .jpeg, properties: [.compressionFactor: min(1, max(0, quality))]) else { throw EditorError.invalid("JPEG 编码失败") }
         return data
     }
@@ -69,6 +69,28 @@ import OpenSketchCore
         guard let consumer = CGDataConsumer(data: data), let c = CGContext(consumer: consumer, mediaBox: &box, nil) else { throw EditorError.invalid("PDF 创建失败") }
         c.beginPDFPage(nil); c.translateBy(x: 0, y: bounds.height); c.scaleBy(x: 1, y: -1); c.translateBy(x: -bounds.minX, y: -bounds.minY)
         NSGraphicsContext.saveGraphicsState(); NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
-        CanvasRenderer.draw(page: page, in: c); NSGraphicsContext.restoreGraphicsState(); c.endPDFPage(); c.closePDF(); return data as Data
+        CanvasRenderer.draw(page: page.exportPage, in: c); NSGraphicsContext.restoreGraphicsState(); c.endPDFPage(); c.closePDF(); return data as Data
+    }
+}
+
+extension DesignNode {
+    mutating func removeBackgroundPaints() {
+        style.fill = nil
+        style.fillPattern = nil
+        style.linearGradient = nil
+        style.lowerFills = nil
+        style.fillBlend = nil
+    }
+}
+
+extension DesignPage {
+    // Omit only the roots of the export. A child frame inside a larger
+    // selection is part of its parent's artwork, not a separate export.
+    var exportPage: DesignPage {
+        var copy = self
+        for i in nodes.indices where nodes[i].omitsBackgroundOnExport {
+            copy.nodes[i].removeBackgroundPaints()
+        }
+        return copy
     }
 }

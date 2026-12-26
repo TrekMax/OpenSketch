@@ -83,7 +83,9 @@ def visit(layer, node, overrides, comparable):
     backdrop = lambda s: [v for v in enabled(s, 'blurs') if v['type'] in (3, 4)]
     effects = shadows(style) or shadows(base)
     blurs = backdrop(style) or backdrop(base)
-    fills = enabled(style, 'fills') or enabled(base, 'fills')
+    own = enabled(style, 'fills')
+    inherited = [] if instance and source.get('includeBackgroundColorInInstance') is False else enabled(base, 'fills')
+    fills = own or inherited
     stats['shadows'] += len(effects)
     stats['backdrops'] += len(blurs)
     stats['glass'] += sum(v['type'] == 4 for v in blurs)
