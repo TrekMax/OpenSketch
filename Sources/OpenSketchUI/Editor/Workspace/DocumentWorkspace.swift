@@ -3,11 +3,19 @@ import Observation
 import OpenSketchCore
 
 @MainActor struct EditorDocument: Identifiable {
-    let id = UUID()
+    let id: UUID
     let session: EditorSession
     let untitledNumber: Int
+    let copyTitle: String?
+
+    init(id: UUID = UUID(), session: EditorSession, untitledNumber: Int, copyTitle: String? = nil) {
+        self.id = id
+        self.session = session
+        self.untitledNumber = untitledNumber
+        self.copyTitle = copyTitle
+    }
     var untitledTitle: String { L10n.format("未命名 %d", untitledNumber) }
-    var title: String { session.url?.deletingPathExtension().lastPathComponent ?? untitledTitle }
+    var title: String { session.url?.deletingPathExtension().lastPathComponent ?? copyTitle ?? untitledTitle }
 }
 
 enum DocumentCloseDecision { case save, discard, cancel }
@@ -36,6 +44,19 @@ enum DocumentCloseDecision { case save, discard, cancel }
         documents.append(document)
         currentID = document.id
         return document
+    }
+
+    func openCopy(_ snapshot: DesignDocument, id: UUID = UUID(), title: String) {
+        current.session.finishInput?()
+        let session = EditorSession(document: snapshot)
+        session.history.markUnsaved()
+        session.needsInitialFit = true
+        let copy = EditorDocument(id: id, session: session, untitledNumber: nextUntitledNumber, copyTitle: title)
+        nextUntitledNumber += 1
+        if isPlaceholder && !current.session.isDirty { documents = [copy] }
+        else { documents.append(copy) }
+        currentID = id
+        isPlaceholder = false
     }
 
     @discardableResult func select(_ id: UUID) -> Bool {

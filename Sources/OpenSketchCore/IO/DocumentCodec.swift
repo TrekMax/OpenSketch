@@ -30,9 +30,15 @@ public enum DocumentCodec {
     /// Validates and encodes before touching the destination. FileWrapper's atomic
     /// write creates a sibling temporary package and replaces the old package.
     public static func save(_ document: DesignDocument, to url: URL) throws {
+        try save(document, to: url, beforeWrite: {})
+    }
+
+    /// Only rotate a backup after the new document passes validation and encoding.
+    package static func save(_ document: DesignDocument, to url: URL, beforeWrite: () throws -> Void) throws {
         let data = try encode(document)
         guard url.isFileURL else { throw DocumentCodecError.invalidContent("fileURL") }
         let package = FileWrapper(directoryWithFileWrappers: ["document.json": FileWrapper(regularFileWithContents: data)])
+        try beforeWrite()
         try package.write(to: url, options: .atomic, originalContentsURL: nil)
     }
 

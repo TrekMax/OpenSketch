@@ -4,9 +4,11 @@ public struct DocumentHistory: Sendable {
     private var undoStack: [DesignDocument] = []
     private var redoStack: [DesignDocument] = []
     private var pending: DesignDocument?
-    private var saved: DesignDocument
+    private var saved: DesignDocument?
 
     public init(document: DesignDocument) { saved = document }
+    /// A recovered copy has no saved baseline and no synthetic undo step.
+    public mutating func markUnsaved() { saved = nil }
     public var canUndo: Bool { pending == nil && !undoStack.isEmpty }
     public var canRedo: Bool { pending == nil && !redoStack.isEmpty }
     public var isEditing: Bool { pending != nil }
@@ -64,6 +66,6 @@ public struct DocumentHistory: Sendable {
             return result
         }
         undoStack = compact(undoStack); redoStack = compact(redoStack)
-        pending = pending.map(clean); saved = clean(saved)
+        pending = pending.map(clean); saved = saved.map(clean)
     }
 }

@@ -120,6 +120,9 @@ extension AppController {
     @discardableResult func closeDocuments(_ ids: Set<UUID>) -> Bool {
         finishDocumentInput()
         let closed = workspace.close(ids, decide: decisionForClosing, save: { saveDocument($0, forcePanel: false) })
+        if closed {
+            for id in ids { clearDraft(id) }
+        }
         if closed && workspace.isPlaceholder { window?.orderOut(nil) }
         return closed
     }
@@ -175,9 +178,14 @@ extension AppController {
             throw EditorError.documentAlreadyOpen(other.title)
         }
         let snapshot = document.session.publishedDocument
-        try DocumentCodec.save(snapshot, to: url)
+        if let protection {
+            try protection.save(snapshot, to: url, session: document.session)
+        } else {
+            try DocumentCodec.save(snapshot, to: url)
+        }
         document.session.url = url
         document.session.history.markSaved(document: snapshot)
+        clearDraft(document.id)
     }
 }
 
