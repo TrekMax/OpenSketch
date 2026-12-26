@@ -8,7 +8,10 @@ let package = Package(
     products: [.library(name: "OpenSketchCore", targets: ["OpenSketchCore"]), .executable(name: "OpenSketch", targets: ["OpenSketchApp"])],
     targets: [
         .target(name: "OpenSketchCore"),
-        .target(name: "OpenSketchUI", dependencies: ["OpenSketchCore"], resources: [.process("Localization/Resources")]),
+        .target(name: "OpenSketchUI", dependencies: ["OpenSketchCore"], resources: [
+            .process("Localization/Resources"),
+            .copy("../../Resources/AppIcon/AppIcon.svg")
+        ]),
         .executableTarget(name: "OpenSketchApp", dependencies: ["OpenSketchUI"]),
         .testTarget(name: "OpenSketchUITests", dependencies: ["OpenSketchUI"]),
         .testTarget(name: "OpenSketchCoreTests", dependencies: ["OpenSketchCore"])

@@ -254,12 +254,27 @@ import OpenSketchCore
     }
     func addPage() { finishInput?(); let p = DesignPage(name: L10n.format("页面 %d", document.pages.count + 1)); change { $0.pages.append(p) }; pageID = p.id; selection = [] }
     func replace(_ d: DesignDocument, url: URL? = nil) { finishInput?(); discardEffectDrafts(); sketchReport = ""; svgImportDiagnostics = []; svgImportPluginDiagnostics = []; exportDiagnostics = []; document = d; history = DocumentHistory(document: d); pageID = d.pages[0].id; selectedPageIDs = [pageID]; selection = []; self.url = url; pan = CGPoint(x: 60, y: 60); zoom = 1 }
-    static func exampleDocument() -> DesignDocument {
-        let title = DesignNode(name: L10n.text("问候"), kind: .text, frame: CGRect(x: 48, y: 44, width: 480, height: 68), text: L10n.text("你好，OpenSketch ✨"), fontSize: 36)
-        let subtitle = DesignNode(name: L10n.text("说明"), kind: .text, frame: CGRect(x: 48, y: 116, width: 480, height: 56), text: L10n.text("选择图层，调整颜色与形状。"), fontSize: 22)
-        let card = DesignNode(name: L10n.text("紫色卡片"), kind: .rectangle, frame: CGRect(x: 48, y: 204, width: 286, height: 156), style: NodeStyle(fill: RGBAColor(red: 0.58, green: 0.36, blue: 0.9), cornerRadius: 24))
-        let circle = DesignNode(name: L10n.text("暖色圆形"), kind: .ellipse, frame: CGRect(x: 358, y: 214, width: 136, height: 136), style: NodeStyle(fill: RGBAColor(red: 1, green: 0.67, blue: 0.38)))
-        let frame = DesignNode(name: L10n.text("初次设计"), kind: .frame, frame: CGRect(x: 0, y: 0, width: 560, height: 408), clipsContent: true, children: [title, subtitle, card, circle])
+    static func exampleDocument() throws -> DesignDocument {
+        guard let url = L10n.resourceBundle.url(forResource: "AppIcon", withExtension: "svg") else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+        let source = try SVGImporter.document(data: Data(contentsOf: url), name: "OpenSketch")
+        let artwork = source.pages[0]
+        var icon = DesignNode(name: "OpenSketch", kind: .group,
+                              frame: CGRect(x: 152, y: 12, width: 256, height: 256), children: artwork.nodes)
+        icon.isSVGContainer = true
+        icon.svgContainerBaseSize = artwork.size
+        icon.syncSVGScale()
+
+        let title = DesignNode(name: L10n.text("问候"), kind: .text,
+                               frame: CGRect(x: 32, y: 272, width: 496, height: 52),
+                               text: L10n.text("你好，OpenSketch ✨"), fontSize: 36, textAlignment: .center)
+        let subtitle = DesignNode(name: L10n.text("说明"), kind: .text,
+                                  frame: CGRect(x: 32, y: 334, width: 496, height: 44),
+                                  text: L10n.text("选择图层，调整颜色与形状。"), fontSize: 22, textAlignment: .center)
+        let frame = DesignNode(name: L10n.text("初次设计"), kind: .frame,
+                               frame: CGRect(x: 0, y: 0, width: 560, height: 408),
+                               clipsContent: true, children: [icon, title, subtitle])
         return DesignDocument(name: L10n.text("示例设计"), pages: [DesignPage(name: L10n.text("欢迎"), nodes: [frame])])
     }
 

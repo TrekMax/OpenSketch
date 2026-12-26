@@ -22,10 +22,13 @@ extension AppController {
     }
 
     @objc func openExample(_ sender: Any?) {
+        let example: DesignDocument
+        do { example = try EditorSession.exampleDocument() }
+        catch { self.error(error, during: .open); return }
         finishDocumentInput()
         let document = workspace.newDocument()
         document.session.needsInitialFit = true
-        document.session.change { $0 = EditorSession.exampleDocument() }
+        document.session.change { $0 = example }
         document.session.reconcilePage()
         window?.makeKeyAndOrderFront(nil)
     }

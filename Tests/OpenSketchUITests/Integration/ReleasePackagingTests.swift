@@ -47,6 +47,9 @@ struct ReleasePackagingTests {
             .filter { $0.hasSuffix("/Localizable.strings") }
         #expect(catalogs.count == 2)
         let bundle = try #require(Bundle(url: resources))
+        let svg = try #require(bundle.url(forResource: "AppIcon", withExtension: "svg"))
+        #expect(try svg.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true)
+        #expect(try Data(contentsOf: svg) == Data(contentsOf: root.appendingPathComponent("Resources/AppIcon/AppIcon.svg")))
         for (language, expected) in [("en", "Diagnostic Report"), ("zh-Hans", "诊断报告")] {
             let url = try #require(bundle.url(forResource: language, withExtension: "lproj"))
             let catalog = try #require(Bundle(url: url))

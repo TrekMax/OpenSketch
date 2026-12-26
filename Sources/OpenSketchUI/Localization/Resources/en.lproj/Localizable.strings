@@ -296,7 +296,6 @@
 "无法重命名：文档数据无效或超出格式大小限制。" = "Unable to rename: the document is invalid or exceeds format size limits.";
 "显示图层" = "Show layer";
 "暂无图层\n在画布上绘制第一个对象" = "No layers yet\nDraw your first object on the canvas";
-"暖色圆形" = "Warm Circle";
 "暗色" = "Dark";
 "更改立即生效并自动保存。" = "Changes take effect immediately and are saved automatically.";
 "未保存" = "Unsaved";
@@ -326,7 +325,6 @@
 "示例设计" = "Example Design";
 "等距分布" = "Distribute";
 "粘贴" = "Paste";
-"紫色卡片" = "Purple Card";
 "线宽" = "Stroke Width";
 "编组" = "Group";
 "编组包含填充、描边或不透明度效果" = "The group has a fill, stroke, or opacity effect";

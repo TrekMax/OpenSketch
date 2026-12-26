@@ -372,12 +372,47 @@ import OpenSketchCore
     }
 
     @Test func exampleIsOriginalEditableDocument() throws {
-        let document = EditorSession.exampleDocument()
+        let document = try EditorSession.exampleDocument()
         let restored = try DocumentCodec.decode(DocumentCodec.encode(document))
         #expect(restored.pages.count == 1)
         #expect(restored.pages[0].nodes.first?.kind == .frame)
         #expect(SceneGeometry.traversal(in: restored.pages[0]).contains { $0.kind == .text && $0.text.contains("你好") })
     }
+    @Test func exampleShowsEditableOpenSketchIconAfterReopening() throws {
+        let controller = AppController()
+        controller.openExample(nil)
+        let data = try DocumentCodec.encode(controller.session.document)
+        let page = try #require(DocumentCodec.decode(data).pages.first)
+        let frame = try #require(page.nodes.first)
+        let artwork = frame.children.filter { $0.kind != .text }
+        #expect(artwork.count == 1)
+        let icon = try #require(artwork.first { $0.isSVGContainer })
+        #expect(icon.frame.width == icon.frame.height)
+        #expect(CGRect(origin: .zero, size: frame.frame.size).contains(icon.frame))
+        #expect(!frame.children.contains { $0.kind == .text && $0.frame.intersects(icon.frame) })
+        let layers = SceneGeometry.traversal(in: DesignPage(nodes: [icon]))
+        #expect(layers.contains { $0.kind == .path && $0.style.linearGradient != nil })
+        #expect(layers.allSatisfy { $0.image == nil })
+
+        // Compare the two wings and the tile with the independently rendered app icon.
+        let reference = try TestPaths.repositoryRoot().appendingPathComponent("Resources/AppIcon/AppIcon.png")
+        let original = try #require(NSBitmapImageRep(data: Data(contentsOf: reference)))
+        let png = try Exporter.png(page: page, bounds: frame.frame)
+        let sample = try #require(NSBitmapImageRep(data: png))
+        for (x, y) in [(448, 440), (552, 612), (160, 640)] {
+            let expected = try #require(original.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+            let px = Int(icon.frame.minX + CGFloat(x) * icon.frame.width / 1024)
+            let py = Int(icon.frame.minY + CGFloat(y) * icon.frame.height / 1024)
+            let actual = try #require(sample.colorAt(x: px, y: py)?.usingColorSpace(.sRGB))
+            #expect(abs(expected.redComponent - actual.redComponent) < 0.12)
+            #expect(abs(expected.greenComponent - actual.greenComponent) < 0.12)
+            #expect(abs(expected.blueComponent - actual.blueComponent) < 0.12)
+        }
+        if ProcessInfo.processInfo.environment["OPENSKETCH_WRITE_SVG_PREVIEW"] == "1" {
+            try png.write(to: TestPaths.repositoryRoot().appendingPathComponent("build/example-design.png"))
+        }
+    }
+
     @Test func failedInsertionKeepsSelectionAndDocument() {
         let s = EditorSession(); let node = DesignNode(kind: .rectangle)
         s.insert([node]); let before = s.document; let selected = s.selection
