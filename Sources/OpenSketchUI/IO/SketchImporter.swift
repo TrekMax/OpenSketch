@@ -203,7 +203,6 @@ final class SketchImporter {
     }
 
     private func scaleChildren(_ node: inout DesignNode, from size: CGSize) {
-        guard size != node.frame.size else { return }
         guard size.width > 0, size.height > 0, node.frame.width > 0, node.frame.height > 0 else {
             if node.frame.isEmpty { node.isVisible = false }
             symbolNote(node.name, "symbolSize")
@@ -214,6 +213,17 @@ final class SketchImporter {
         // scale its selection bounds, background and placement.
         for i in node.children.indices {
             let child = node.children[i]
+            // A full-size rounded material is a capsule in the resized
+            // instance. Scaling its local path would produce an ellipse.
+            if child.children.isEmpty, child.rotation == 0, child.affineTransform == nil,
+               [.rectangle, .frame, .group].contains(child.kind), child.style.cornerRadius > 0,
+               child.frame == CGRect(origin: .zero, size: size) {
+                node.children[i].frame.size = node.frame.size
+                node.children[i].constraints = NodeConstraints(pinLeft: true, pinRight: true, pinTop: true,
+                                                             pinBottom: true, fixedWidth: false, fixedHeight: false)
+                continue
+            }
+            guard size != node.frame.size else { continue }
             let transform = SceneGeometry.localTransform(for: child).concatenating(scale)
             node.children[i] = SceneGeometry.settingLocalTransform(transform, on: child)
         }

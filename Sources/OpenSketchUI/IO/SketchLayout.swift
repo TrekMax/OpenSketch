@@ -110,7 +110,20 @@ enum SketchLayout {
             if node.children[i].kind == .text && (inferred || child["horizontalSizing"] as? Int == 1) {
                 pins.fitsTextWidth = true
             }
-            if flex?["ignoreLayout"] as? Bool == true { pins.ignoresStack = true }
+            if flex?["ignoreLayout"] as? Bool == true {
+                pins.ignoresStack = true
+                // An edge-pinned background occupies the whole slot but
+                // contributes nothing to the stack's intrinsic size.
+                if child["resizingConstraint"] as? Int == 18,
+                   sizes[i] == CGRect(origin: .zero, size: original) {
+                    pins.pinLeft = true
+                    pins.pinRight = true
+                    pins.pinTop = true
+                    pins.pinBottom = true
+                    pins.fixedWidth = false
+                    pins.fixedHeight = false
+                }
+            }
             pins.reservesHiddenSpace = flex?["preserveSpaceWhenHidden"] as? Bool
             node.children[i].constraints = pins
         }

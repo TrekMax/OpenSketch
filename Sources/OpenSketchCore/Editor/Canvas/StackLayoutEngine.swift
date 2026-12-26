@@ -182,5 +182,24 @@ public enum StackLayoutEngine {
             }
             origin += crossSpace + step
         }
+        for i in node.children.indices where node.children[i].constraints?.ignoresStack == true {
+            guard let pins = node.children[i].constraints,
+                  pins.pinLeft && pins.pinRight && pins.pinTop && pins.pinBottom,
+                  !pins.fixedWidth && !pins.fixedHeight else { continue }
+            let size = node.frame.size
+            guard size != node.children[i].frame.size else { continue }
+            var background = node.children[i]
+            let old = background.frame.size
+            background.frame.size = size
+            for j in background.children.indices {
+                let paint = background.children[j]
+                guard paint.frame == CGRect(origin: .zero, size: old), let edges = paint.constraints,
+                      edges.pinLeft && edges.pinRight && edges.pinTop && edges.pinBottom,
+                      !edges.fixedWidth && !edges.fixedHeight else { continue }
+                background.children[j].frame.size = size
+            }
+            arrange(&background)
+            node.children[i] = background
+        }
     }
 }
