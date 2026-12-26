@@ -80,7 +80,19 @@ import OpenSketchCore
         }
         if !tinted { drawPaints(node, rect: rect, path: path, in: c) }
         if node.kind == .frame && node.clipsContent { c.clip(to: rect) }
+        let tints = node.style.contentTints
+        if tints != nil { c.beginTransparencyLayer(auxiliaryInfo: nil) }
         for child in node.children { draw(child, in: c, visible: visible) }
+        if let tints {
+            // Tint only this container's child pixels, including antialiased
+            // edges. Never tint siblings or the container's own background.
+            c.setBlendMode(.sourceAtop)
+            for tint in tints {
+                c.setFillColor(tint.nsColor.cgColor)
+                c.fill(c.boundingBoxOfClipPath)
+            }
+            c.endTransparencyLayer()
+        }
         for shadow in node.style.shadows ?? [] where shadow.inner {
             MaterialRenderer.shadow(shadow, path: silhouette, in: c)
         }

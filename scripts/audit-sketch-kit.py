@@ -83,9 +83,16 @@ def visit(layer, node, overrides, comparable):
     backdrop = lambda s: [v for v in enabled(s, 'blurs') if v['type'] in (3, 4)]
     effects = shadows(style) or shadows(base)
     blurs = backdrop(style) or backdrop(base)
-    own = enabled(style, 'fills')
-    inherited = [] if instance and source.get('includeBackgroundColorInInstance') is False else enabled(base, 'fills')
-    fills = own or inherited
+    def paints_for(item, mode):
+        container = item['_class'] in ('group', 'artboard', 'symbolMaster', 'symbolInstance')
+        return [v for v in enabled(item.get('style', {}), 'fills')
+                if (v.get('layeringType', 0) if container else 0) == mode]
+    inherited = [] if instance and source.get('includeBackgroundColorInInstance') is False else paints_for(source, 0)
+    fills = paints_for(layer, 0) or inherited
+    tints = paints_for(layer, 1) or paints_for(source, 1)
+    stats['contentTints'] += len(tints)
+    if len(tints) != len(actual.get('contentTints', [])):
+        error('tintMismatch', layer, len(tints), len(actual.get('contentTints', [])))
     stats['shadows'] += len(effects)
     stats['backdrops'] += len(blurs)
     stats['glass'] += sum(v['type'] == 4 for v in blurs)
@@ -95,7 +102,7 @@ def visit(layer, node, overrides, comparable):
     if [(v['type'] == 4, v['radius']) for v in blurs] != [(v['glass'], v['radius']) for v in actual.get('backdrops', [])]:
         error('blurMismatch', layer, len(blurs), len(actual.get('backdrops', [])))
     paints = len(actual.get('lowerFills', [])) + int(any(k in actual for k in ['fill', 'linearGradient', 'fillPattern']))
-    if fills and paints != len(fills):
+    if (fills or layer['_class'] in ('group', 'symbolMaster', 'symbolInstance')) and paints != len(fills):
         error('paintMismatch', layer, len(fills), paints)
     radii = (style.get('corners') or base.get('corners') or {}).get('radii', [])
     if len(radii) in (1, 4):
@@ -135,7 +142,7 @@ def write(name, data, keys):
         for row in data:
             out.writerow({k: "'" + v if isinstance(v,str) and v.startswith(('=', '+', '-', '@')) else v for k,v in row.items()})
 
-fields = 'nodes instances hiddenSwaps unknownSwap linkMismatch frameChecks frameMismatch contextualFrames textMismatch visibilityMismatch shadows backdrops glass patterns shadowMismatch blurMismatch paintMismatch cornerMismatch maskSources childrenMismatch'.split()
+fields = 'nodes instances hiddenSwaps unknownSwap linkMismatch frameChecks frameMismatch contextualFrames textMismatch visibilityMismatch shadows backdrops glass patterns contentTints tintMismatch shadowMismatch blurMismatch paintMismatch cornerMismatch maskSources childrenMismatch'.split()
 write('boards', rows, ['number','page','board','kind','objectID'] + fields)
 write('pages', summary, ['number','page','roots'] + fields)
 write('differences', issues, ['page','board','layer','objectID','issue','source','imported'])

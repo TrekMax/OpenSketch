@@ -284,6 +284,10 @@ public enum DocumentCodec {
                     try number(value, in: -16...16, field: "backdropParameter")
                 }
             }
+            if let tints = style.contentTints {
+                guard tints.count <= 64 else { throw DocumentCodecError.limitExceeded("contentTints") }
+                for tint in tints { try color(tint) }
+            }
             try validatePattern(style.fillPattern)
             guard let fills = style.lowerFills else { return }
             guard fills.count < 64 else { throw DocumentCodecError.limitExceeded("fills") }

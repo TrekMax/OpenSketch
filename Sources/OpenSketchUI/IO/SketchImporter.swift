@@ -107,6 +107,7 @@ final class SketchImporter {
         if !template && !stack.isEmpty { node.componentSourceID = layer.id }
         var fields = scope?.fields(layer.objectID) ?? [:]
         var paintSource = layer.item
+        var includeBackground = true
         let instance = layer.type == "symbolInstance"
         let master = layer.type == "symbolMaster" && !layer.symbol.isEmpty
         if instance || master {
@@ -150,7 +151,11 @@ final class SketchImporter {
                             node.filter = layerBlur(filter.primitives, size: node.frame.size, name: node.name)
                         }
                         if node.style.fill == nil && node.style.linearGradient == nil && node.style.fillPattern == nil {
-                            paintSource = source.item
+                            if node.style.contentTints == nil {
+                                paintSource = source.item
+                                node.style.contentTints = base.style.contentTints
+                                includeBackground = source.item["includeBackgroundColorInInstance"] as? Bool != false
+                            }
                             if source.item["includeBackgroundColorInInstance"] as? Bool != false {
                                 node.style.fill = base.style.fill
                                 node.style.fillPattern = base.style.fillPattern
@@ -182,7 +187,8 @@ final class SketchImporter {
                 return color(fields[key]) != nil
             }
             if !keys.isEmpty {
-                install(try fills(paintSource, overrides: fields, name: node.name), on: &node.style)
+                try installFills(paintSource, overrides: fields, name: node.name, on: &node.style,
+                                 includeBackground: includeBackground)
                 for key in keys { fields.removeValue(forKey: key) }
             }
         }
@@ -285,24 +291,38 @@ final class SketchImporter {
         }
     }
 
-    private func fills(_ item: Object, overrides: Object, name: String) throws -> [FillLayer] {
+    private func installFills(_ item: Object, overrides: Object, name: String, on paint: inout NodeStyle,
+                              includeBackground: Bool = true) throws {
         let styles = item["style"] as? Object
         let raw = styles?["fills"] as? [Object] ?? []
         guard raw.count <= 64 else { throw DocumentCodecError.limitExceeded("fills") }
         var paints: [FillLayer] = []
-        // Background paints are behind the regular stack even if stored last.
-        // Partition indices, not the records, so override paths stay valid.
+        var tints: [RGBAColor] = []
+        let container = ["symbolInstance", "symbolMaster", "group", "artboard"].contains(item["_class"] as? String ?? "")
+        // Keep original fill indices for overrides. On containers, type 1
+        // tints child alpha and type 2 does not paint a visible background.
+        // Standalone shape paints retain their existing underlay ordering.
         let background = raw.indices.filter { raw[$0]["layeringType"] as? Int == 2 }
         let regular = raw.indices.filter { raw[$0]["layeringType"] as? Int != 2 }
         for index in background + regular where raw[index]["isEnabled"] as? Bool != false {
             let layer = raw[index]
+            if container && layer["layeringType"] as? Int == 2 { continue }
+            let tint = container && layer["layeringType"] as? Int == 1
+            if !includeBackground && !tint { continue }
             let context = layer["contextSettings"] as? Object
             let opacity = context?["opacity"] as? Double ?? 1
             let blend = FillBlend(rawValue: context?["blendMode"] as? Int ?? 0)
             if blend == nil { note(name, "fill.blendMode") }
             let type = layer["fillType"] as? Int ?? 0
             let replacement = color(overrides["color:fill-\(index)"])
-            if var c = replacement ?? (type == 0 ? color(layer["color"]) : nil) {
+            if tint {
+                guard var c = replacement ?? (type == 0 ? color(layer["color"]) : nil), blend == .normal else {
+                    note(name, "fill.contentTint")
+                    continue
+                }
+                c.alpha *= opacity
+                tints.append(c)
+            } else if var c = replacement ?? (type == 0 ? color(layer["color"]) : nil) {
                 c.alpha *= opacity
                 paints.append(FillLayer(color: c, blend: blend ?? .normal))
             } else if type == 4, let ref = (layer["image"] as? Object)?["_ref"] as? String,
@@ -322,12 +342,9 @@ final class SketchImporter {
                 paints.append(FillLayer(gradient: gradient, blend: blend ?? .normal))
             } else { note(name, "fill.\(type)") }
         }
-        return paints
-    }
-
-    private func install(_ layers: [FillLayer], on paint: inout NodeStyle) {
-        guard let top = layers.last else { return }
-        paint.lowerFills = layers.count > 1 ? Array(layers.dropLast()) : nil
+        if !tints.isEmpty { paint.contentTints = tints }
+        guard let top = paints.last else { return }
+        paint.lowerFills = paints.count > 1 ? Array(paints.dropLast()) : nil
         paint.fillBlend = top.blend == .normal ? nil : top.blend
         paint.fillPattern = top.pattern
         paint.fill = top.color
@@ -360,7 +377,7 @@ final class SketchImporter {
         let context = style["contextSettings"] as? Object
         var paint = NodeStyle(opacity: context?["opacity"] as? Double ?? 1)
         if item["hasBackgroundColor"] as? Bool == true { paint.fill = color(item["backgroundColor"]) }
-        install(try fills(item, overrides: [:], name: name), on: &paint)
+        try installFills(item, overrides: [:], name: name, on: &paint)
         let key = "borders"
         if let enabled = (style[key] as? [Object])?.filter({ $0["isEnabled"] as? Bool != false }),
            let layer = enabled.last {
