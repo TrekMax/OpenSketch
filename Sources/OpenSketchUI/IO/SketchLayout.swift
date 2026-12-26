@@ -6,7 +6,7 @@ enum SketchLayout {
 
     /// Inferred layouts have no explicit padding or gap. Recover these from
     /// the master geometry, before applying text and visibility overrides.
-    static func apply(to node: inout DesignNode, source: SketchLayer, instance: Bool) -> Bool {
+    static func apply(to node: inout DesignNode, source: SketchLayer, instance: Bool, reflow: Bool) -> Bool {
         guard let raw = source.item["groupLayout"] as? Object,
               let kind = raw["_class"] as? String, !node.children.isEmpty,
               node.children.count == source.children.count else { return false }
@@ -77,6 +77,13 @@ enum SketchLayout {
             layout.spacing = gaps.first ?? 0
             layout.sizing = .fit
             layout.fitAnchor = alignment("layoutAnchor")
+            if instance && (horizontal ? node.frame.width : node.frame.height) != length {
+                // An explicitly resized instance is a fixed slot. Distribute
+                // its free space according to the master's original anchor.
+                layout.sizing = .fixed
+                if layout.fitAnchor == .center { layout.distribution = .center }
+                if layout.fitAnchor == .trailing { layout.distribution = .trailing }
+            }
             layout.preserveCrossPosition = true
             if horizontal { layout.padding = StackPadding(right: length - end(sizes[last]), left: start(sizes[first])) }
             else { layout.padding = StackPadding(top: start(sizes[first]), bottom: length - end(sizes[last])) }
@@ -108,6 +115,9 @@ enum SketchLayout {
             node.children[i].constraints = pins
         }
         node.stackLayout = layout
+        // The archive already contains solved frames, including subpixel
+        // adjustments and hidden spacers. Do not reinterpret them on open.
+        guard wraps || reflow || node.frame.size != original else { return true }
         StackLayoutEngine.arrange(&node)
         return true
     }

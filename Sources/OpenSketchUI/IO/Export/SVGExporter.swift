@@ -65,12 +65,11 @@ import OpenSketchCore
         if let position = node.style.strokePosition, position != .center,
            let stroke = node.style.stroke, node.style.strokeGradient == nil, node.style.strokeWidth > 0 {
             let rect = CGRect(origin: .zero, size: node.frame.size)
-            let radius = min(node.style.cornerRadius, min(rect.width, rect.height) / 2)
             let geometry: CGPath = switch node.kind {
             case .ellipse: CGPath(ellipseIn: rect, transform: nil)
             case .path: SceneGeometry.cgPath(for: node.path)
             case .text: TextLayout.outline(node)
-            default: CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            default: SceneGeometry.rectanglePath(rect, style: node.style)
             }
             var content = node
             content.style.stroke = nil
@@ -90,6 +89,10 @@ import OpenSketchCore
         }
         switch node.kind {
         case .rectangle, .frame, .group:
+            if node.style.cornerRadii != nil {
+                let geometry = SceneGeometry.rectanglePath(rect, style: node.style)
+                return "<path d=\"\(path(NodeClip.vectorPath(geometry)))\"/>"
+            }
             return node.kind == .group && node.style.fill == nil && node.style.fillPattern == nil && node.style.linearGradient == nil && node.style.lowerFills == nil && node.style.stroke == nil ? nil : "<rect x=\"0\" y=\"0\" width=\"\(number(rect.width))\" height=\"\(number(rect.height))\" rx=\"\(number(min(node.style.cornerRadius, min(rect.width, rect.height) / 2)))\"/>"
         case .ellipse:
             return "<ellipse cx=\"\(number(rect.midX))\" cy=\"\(number(rect.midY))\" rx=\"\(number(rect.width / 2))\" ry=\"\(number(rect.height / 2))\"/>"

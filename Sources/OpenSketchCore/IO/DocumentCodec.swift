@@ -263,6 +263,10 @@ public enum DocumentCodec {
             try validateImage(pattern.image)
         }
         func validatePaints(_ style: NodeStyle) throws {
+            if let radii = style.cornerRadii {
+                guard radii.count == 4 else { throw DocumentCodecError.invalidContent("cornerRadii") }
+                for radius in radii { try number(radius, in: 0...1e7, field: "cornerRadii") }
+            }
             guard (style.shadows?.count ?? 0) <= 32, (style.backdrops?.count ?? 0) <= 8 else {
                 throw DocumentCodecError.limitExceeded("effects")
             }

@@ -58,7 +58,6 @@ import OpenSketchCore
         if let mask = node.mask, MaskRenderer.draw(node, mask: mask, in: c) { return }
         if let filter = node.filter, FilterRenderer.draw(node, filter: filter, in: c) { return }
         let rect = CGRect(origin: .zero, size: node.frame.size)
-        let radius = min(node.style.cornerRadius, min(rect.width, rect.height) / 2)
         let path: CGPath = switch node.kind {
         case .ellipse: CGPath(ellipseIn: rect, transform: nil)
         case .path: SceneGeometry.cgPath(for: node.path)
@@ -66,7 +65,7 @@ import OpenSketchCore
             node.style.backdrops != nil || node.style.shadows != nil || node.style.fillPattern != nil ||
                 node.style.lowerFills != nil || node.style.linearGradient != nil || node.style.stroke != nil ||
                 node.style.strokeGradient != nil ? TextLayout.outline(node) : CGMutablePath()
-        default: CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        default: SceneGeometry.rectanglePath(rect, style: node.style)
         }
         let silhouette = node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path
         for shadow in node.style.shadows ?? [] where !shadow.inner {

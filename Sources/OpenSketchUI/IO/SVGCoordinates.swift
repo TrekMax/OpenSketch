@@ -118,7 +118,7 @@ enum SVGCoordinates {
                 let path: CGPath = switch node.kind {
                 case .path: SceneGeometry.cgPath(for: node.path)
                 case .ellipse: CGPath(ellipseIn: rect, transform: nil)
-                default: CGPath(roundedRect: rect, cornerWidth: node.style.cornerRadius, cornerHeight: node.style.cornerRadius, transform: nil)
+                default: SceneGeometry.rectanglePath(rect, style: node.style)
                 }
                 let outline = SceneGeometry.strokeOutline(path, style: node.style)
                 guard let mapped = outline.copy(using: &world) else { throw SVGParseError.invalidTransform }
@@ -163,7 +163,7 @@ enum SVGCoordinates {
         switch node.kind {
         case .path: path = SceneGeometry.cgPath(for: node.path)
         case .ellipse: path = CGPath(ellipseIn: rect, transform: nil)
-        default: path = CGPath(roundedRect: rect, cornerWidth: node.style.cornerRadius, cornerHeight: node.style.cornerRadius, transform: nil)
+        default: path = SceneGeometry.rectanglePath(rect, style: node.style)
         }
         guard let transformed = path.copy(using: &world) else { throw SVGParseError.invalidTransform }
         var commands: [PathCommand] = []

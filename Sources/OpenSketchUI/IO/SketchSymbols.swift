@@ -54,6 +54,7 @@ final class SketchOverrides {
     typealias Object = SketchLayer.Object
     private var direct: [String: Object] = [:]
     private var descendants: [String: Object] = [:]
+    let affectsLayout: Bool
     var unused: String? { direct.keys.first ?? descendants.keys.first }
 
     init(_ values: [Object], inherited: Object, note: (String) -> Void) {
@@ -66,6 +67,10 @@ final class SketchOverrides {
             merged[key] = v
         }
         merged.merge(inherited) { _, outer in outer }
+        let layoutKeys = ["symbolID", "isVisible", "stringValue", "textWeight", "textSize"]
+        affectsLayout = merged.keys.contains { key in
+            layoutKeys.contains { key.hasSuffix("_" + $0) }
+        }
         for (path, value) in merged {
             if let slash = path.firstIndex(of: "/") {
                 descendants[String(path[..<slash]), default: [:]][String(path[path.index(after: slash)...])] = value

@@ -67,9 +67,7 @@ public enum SceneGeometry {
                     let dy = (local.y - bounds.midY) / (bounds.height / 2)
                     contains = dx * dx + dy * dy <= 1
                 case .rectangle:
-                    let radius = min(node.style.cornerRadius, min(bounds.width, bounds.height) / 2)
-                    contains = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius,
-                                      transform: nil).contains(local)
+                    contains = rectanglePath(bounds, style: node.style).contains(local)
                 case .path:
                     let path = cgPath(for: node.path)
                     let fillHit = (node.style.fill != nil || node.style.fillPattern != nil || node.style.linearGradient != nil || node.style.lowerFills?.isEmpty == false) && path.contains(local, using: node.style.evenOddFill == true ? .evenOdd : .winding)

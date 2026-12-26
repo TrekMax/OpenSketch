@@ -136,6 +136,10 @@ final class SketchImporter {
                 if instance {
                     if source.base == nil { source.base = try baseNode(source.item) }
                     if let base = source.base {
+                        if (layer.item["style"] as? Object)?["corners"] == nil {
+                            node.style.cornerRadius = base.style.cornerRadius
+                            node.style.cornerRadii = base.style.cornerRadii
+                        }
                         if node.style.shadows == nil { node.style.shadows = base.style.shadows }
                         if node.style.backdrops == nil { node.style.backdrops = base.style.backdrops }
                         if node.filter == nil, let filter = base.filter {
@@ -150,10 +154,9 @@ final class SketchImporter {
                                 node.style.linearGradient = base.style.linearGradient
                                 node.style.lowerFills = base.style.lowerFills
                                 node.style.fillBlend = base.style.fillBlend
-                                node.style.cornerRadius = base.style.cornerRadius
                             }
                         }
-                        if !SketchLayout.apply(to: &node, source: source, instance: true) {
+                        if !SketchLayout.apply(to: &node, source: source, instance: true, reflow: overrides.affectsLayout) {
                             scaleChildren(&node, from: base.frame.size)
                         }
                     }
@@ -167,7 +170,7 @@ final class SketchImporter {
             }
         }
         if !instance, !node.children.isEmpty {
-            _ = SketchLayout.apply(to: &node, source: layer, instance: false)
+            _ = SketchLayout.apply(to: &node, source: layer, instance: false, reflow: scope?.affectsLayout == true)
         }
         if let paints = (paintSource["style"] as? Object)?["fills"] as? [Object] {
             let keys = fields.keys.filter { key in
@@ -353,7 +356,10 @@ final class SketchImporter {
         let corners = style["corners"] as? Object
         let radii = corners?["radii"] as? [Double] ?? points.compactMap { $0["cornerRadius"] as? Double }
         paint.cornerRadius = radii.first ?? item["fixedRadius"] as? Double ?? 0
-        if Set(radii).count > 1 || (corners?["smoothing"] as? Double ?? 0) > 0 { note(name, "corners") }
+        if radii.count == 4, Set(radii).count > 1, corners != nil {
+            paint.cornerRadii = radii
+        } else if Set(radii).count > 1 { note(name, "corners") }
+        if (corners?["smoothing"] as? Double ?? 0) > 0 { note(name, "corners") }
         if item["hasClippingMask"] as? Bool == true { note(name, "mask") }
         if let mode = context?["blendMode"] as? Int, mode != 0 {
             paint.compositeBlend = FillBlend(rawValue: mode)
@@ -451,7 +457,13 @@ final class SketchImporter {
         if let image = images[ref] { return image }
         imageCount += 1
         guard imageCount <= 256 else { throw DocumentCodecError.limitExceeded("Sketch images") }
-        let data = try read(ref, maximum: 8 * 1024 * 1024)
+        var data = try read(ref, maximum: 8 * 1024 * 1024)
+        if ref.lowercased().hasSuffix(".pdf") {
+            guard let raster = SketchPDFPaint.png(data) else { return nil }
+            guard raster.count <= budget else { throw DocumentCodecError.limitExceeded("Sketch image") }
+            budget -= raster.count
+            data = raster
+        }
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
               let typeID = CGImageSourceGetType(source) as String?,
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any],

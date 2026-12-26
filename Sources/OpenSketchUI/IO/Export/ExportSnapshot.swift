@@ -105,13 +105,12 @@ struct ExportOptions: Equatable {
         if let mask = node.mask { return [CGPath(rect: mask.region, transform: nil)] }
         if let filter = node.filter { return [CGPath(rect: filter.region, transform: nil)] }
         let rect = CGRect(origin: .zero, size: node.frame.size)
-        let radius = min(node.style.cornerRadius, min(rect.width, rect.height) / 2)
         let path: CGPath = switch node.kind {
         case .ellipse: CGPath(ellipseIn: rect, transform: nil)
         case .path: SceneGeometry.cgPath(for: node.path)
         // TextLayout draws into a rectangular text box without applying corner radius.
         case .text: CGPath(rect: rect, transform: nil)
-        default: CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        default: SceneGeometry.rectanglePath(rect, style: node.style)
         }
         var paths: [CGPath] = []
         if node.image != nil || (node.style.fillPattern?.opacity ?? 0) > 0 ||

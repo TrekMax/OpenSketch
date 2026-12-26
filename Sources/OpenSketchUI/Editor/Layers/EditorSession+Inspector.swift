@@ -47,7 +47,10 @@ enum InspectorNumberProperty: String, CaseIterable {
     }
     func restore(from original: DesignNode, to node: inout DesignNode) {
         if self == .opacity { node.style.opacity = original.style.opacity }
-        else { write(value(in: original), to: &node) }
+        else if self == .cornerRadius {
+            node.style.cornerRadius = original.style.cornerRadius
+            node.style.cornerRadii = original.style.cornerRadii
+        } else { write(value(in: original), to: &node) }
     }
     func write(_ value: Double, to node: inout DesignNode) {
         switch self {
@@ -55,7 +58,7 @@ enum InspectorNumberProperty: String, CaseIterable {
         case .width: node.frame.size.width = value; node.syncSVGScale()
         case .height: node.frame.size.height = value; node.syncSVGScale()
         case .rotation: node.rotation = value; case .opacity: node.style.opacity = value / 100
-        case .strokeWidth: node.style.strokeWidth = value; case .cornerRadius: node.style.cornerRadius = value
+        case .strokeWidth: node.style.strokeWidth = value; case .cornerRadius: node.style.cornerRadii = nil; node.style.cornerRadius = value
         case .fontSize: node.fontSize = value; FontWeights.fit(&node)
         }
     }

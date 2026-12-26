@@ -172,6 +172,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     public var shadows: [LayerShadow]?
     public var backdrops: [BackdropEffect]?
     public var strokePosition: StrokePosition?
+    public var cornerRadii: [Double]?
     public var lowerFills: [FillLayer]?
     public var fillBlend: FillBlend?
     public var compositeBlend: FillBlend?
@@ -210,6 +211,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
         case shadows
         case backdrops
         case strokePosition
+        case cornerRadii
         case lowerFills, fillBlend, compositeBlend, fill, linearGradient, strokeGradient, stroke, strokeWidth, opacity, cornerRadius
         case strokeLineCap, strokeLineJoin, miterLimit, dashArray, dashOffset, evenOddFill, nonScalingStroke
     }
@@ -220,6 +222,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
         shadows = try container.decodeIfPresent([LayerShadow].self, forKey: .shadows)
         backdrops = try container.decodeIfPresent([BackdropEffect].self, forKey: .backdrops)
         strokePosition = try container.decodeIfPresent(StrokePosition.self, forKey: .strokePosition)
+        cornerRadii = try container.decodeIfPresent([Double].self, forKey: .cornerRadii)
         lowerFills = try container.decodeIfPresent([FillLayer].self, forKey: .lowerFills)
         compositeBlend = try container.decodeIfPresent(FillBlend.self, forKey: .compositeBlend)
         fillBlend = try container.decodeIfPresent(FillBlend.self, forKey: .fillBlend)
