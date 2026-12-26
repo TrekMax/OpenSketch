@@ -317,7 +317,7 @@ init 将初始文档作为已保存快照。新建未命名空文档初始为干
 enum DocumentCodec {
     static let maximumDataBytes: Int       // 256 MiB，原生 document.json
     package static let maximumInputBytes: Int // 16 MiB，单个外部 JSON、SVG 或剪贴板输入
-    static let maximumNodeCount: Int       // 50,000 (全部页面合计)
+    static let maximumNodeCount: Int       // 50,000（全部页面合计，组件模板另有同额上限）
     static let maximumDepth: Int           // 64 (根节点深度 1)
     static let maximumPathCommands: Int    // 200,000 (全部节点合计)
     static let maximumPageCount: Int       // 128
@@ -337,7 +337,9 @@ enum DocumentCodecError: Error, Equatable {
 
 `.opensketch` 为目录包，仅存 `document.json`（JSONEncoder，prettyPrinted + sortedKeys）。编码前验证全部值；解码先验证字节量及 JSON 嵌套上限（208，忽略字符串中的括号），再解码并验证树。保存先完成验证/编码，随后用 Foundation FileWrapper `.atomic` 写包替换，支持首次创建和覆盖。加载拒绝包/JSON 符号链接，先检查文件大小，再按 64 KiB 有界读取。错误由上述枚举、JSONDecoder 或 Foundation 文件错误抛出，UI 应呈现本地化错误。
 
-拒绝未知格式、任何非 v1 版本、空页面列表、重复 UUID（文档/页面/全部节点统一空间）、非法枚举/缺字段、叶节点 children、非法路径顺序、非有限数字。位置/路径坐标限定 ±1e9；节点宽高 0...1e7；页面宽高 0.1...1e7；旋转 ±1e9 度；字号 0.1...1e5；描边宽 0...1e5；圆角 0...1e7；颜色/透明度 0...1。路径非空时必须以 move 开始，close 后的新段须另起 move。原型不做跨版本迁移。
+拒绝未知格式、未知存储版本、空页面列表、重复 UUID（文档/页面/全部节点统一空间）、非法枚举/缺字段、叶节点 children、非法路径顺序、非有限数字。位置/路径坐标限定 ±1e9；节点宽高 0...1e7；页面宽高 0.1...1e7；旋转 ±1e9 度；字号 0.1...1e5；描边宽 0...1e5；圆角 0...1e7；颜色/透明度 0...1。路径非空时必须以 move 开始，close 后的新段须另起 move。
+
+M5.6.1 保持内存模型 v1。含组件定义且存在重复位图的文档由 DocumentCodec 写出存储版本 2，顶层 imageResources 数组按首次出现顺序保存 Base64，图片 data 为从零开始的资源索引。读取时检查索引并还原值模型。其它文档仍写 v1。旧版应用不能读 v2，请保留原件。两种格式都限制为 256 MiB，位图按引用展开后的累计字节不超过 1 GiB，路径命令预算和 UUID 唯一性仍跨所有模板及页面共享。
 
 ## Sketch 元数据
 

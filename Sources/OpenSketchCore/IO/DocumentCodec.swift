@@ -15,18 +15,46 @@ public enum DocumentCodec {
     public static let maximumPageCount = 128
     public static let maximumStringBytes = 1024 * 1024
     public static func encode(_ document: DesignDocument) throws -> Data {
-        try validate(document)
+        let images = try validate(document)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(document)
+        let data: Data
+        if images.hasDuplicates {
+            // Version 2 keeps node metadata inline and indexes only bitmap bytes.
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            encoder.dataEncodingStrategy = .custom { bytes, encoder in
+                guard let index = images.indices[bytes] else { throw DocumentCodecError.invalidContent("imageResource") }
+                var value = encoder.singleValueContainer()
+                try value.encode(index)
+            }
+            var pooled = document
+            pooled.version = 2
+            data = try encoder.encode(PooledDocument(document: pooled, imageResources: images.resources.map { $0.base64EncodedString() }))
+        } else {
+            data = try encoder.encode(document)
+        }
         guard data.count <= maximumDataBytes else { throw DocumentCodecError.limitExceeded("dataBytes") }
         return data
     }
 
     public static func decode(_ data: Data) throws -> DesignDocument {
         try checkJSONEnvelope(data, maximumBytes: maximumDataBytes)
-        let document = try JSONDecoder().decode(DesignDocument.self, from: data)
-        try validate(document)
+        let decoder = JSONDecoder()
+        let header = try decoder.decode(Header.self, from: data)
+        if header.version == 2 {
+            guard let resources = header.imageResources, resources.count <= 2 * maximumNodeCount,
+                  resources.allSatisfy({ $0.count <= 8 * 1024 * 1024 }) else {
+                throw DocumentCodecError.invalidContent("imageResources")
+            }
+            decoder.dataDecodingStrategy = .custom { decoder in
+                let index = try decoder.singleValueContainer().decode(Int.self)
+                guard resources.indices.contains(index) else { throw DocumentCodecError.invalidContent("imageResource") }
+                return resources[index]
+            }
+        }
+        var document = try decoder.decode(DesignDocument.self, from: data)
+        if header.version == 2 { document.version = DesignDocument.currentVersion }
+        _ = try validate(document)
         return document
     }
 
@@ -100,7 +128,44 @@ public enum DocumentCodec {
         // JSONDecoder remains responsible for grammar and matching delimiters.
     }
 
-    private static func validate(_ document: DesignDocument) throws {
+    private struct Header: Decodable {
+        let version: Int
+        let imageResources: [Data]?
+    }
+
+    private struct PooledDocument: Encodable {
+        let document: DesignDocument
+        let imageResources: [String]
+        enum Key: CodingKey { case imageResources }
+
+        func encode(to encoder: Encoder) throws {
+            try document.encode(to: encoder)
+            var container = encoder.container(keyedBy: Key.self)
+            try container.encode(imageResources, forKey: .imageResources)
+        }
+    }
+
+    private struct ImageTable {
+        var indices: [Data: Int] = [:]
+        var resources: [Data] = []
+        var hasDuplicates = false
+        var encodedBytes = 0
+        var logicalBytes = 0
+
+        mutating func account(_ data: Data, share: Bool) throws {
+            logicalBytes += data.count
+            guard logicalBytes <= 4 * maximumDataBytes else { throw DocumentCodecError.limitExceeded("dataBytes") }
+            if share {
+                if indices[data] != nil { hasDuplicates = true; return }
+                indices[data] = resources.count
+                resources.append(data)
+            }
+            encodedBytes += ((data.count + 2) / 3) * 4
+            guard encodedBytes <= maximumDataBytes else { throw DocumentCodecError.limitExceeded("dataBytes") }
+        }
+    }
+
+    private static func validate(_ document: DesignDocument) throws -> ImageTable {
         guard document.format == DesignDocument.formatIdentifier else { throw DocumentCodecError.unsupportedFormat }
         guard document.version == DesignDocument.currentVersion else {
             throw DocumentCodecError.unsupportedVersion(document.version)
@@ -110,7 +175,7 @@ public enum DocumentCodec {
         var ids = Set<UUID>()
         var nodeCount = 0
         var commandCount = 0
-        var encodedImageBytes = 0
+        var images = ImageTable()
 
         func unique(_ id: UUID) throws {
             guard ids.insert(id).inserted else { throw DocumentCodecError.invalidContent("duplicateID") }
@@ -187,9 +252,7 @@ public enum DocumentCodec {
                     guard image.data.count <= 8 * 1024 * 1024, ["image/png", "image/jpeg"].contains(image.mimeType),
                           image.pixelSize.width > 0, image.pixelSize.height > 0,
                           image.pixelSize.width * image.pixelSize.height <= 16_000_000 else { throw DocumentCodecError.invalidContent("image") }
-                    // Reject repeated large images before JSONEncoder allocates their Base64 copies.
-                    encodedImageBytes += ((image.data.count + 2) / 3) * 4
-                    guard encodedImageBytes <= maximumDataBytes else { throw DocumentCodecError.limitExceeded("dataBytes") }
+                    try images.account(image.data, share: !document.componentDefinitions.isEmpty)
                     try number(image.pixelSize.width, in: 1...16384, field: "imageSize")
                     try number(image.pixelSize.height, in: 1...16384, field: "imageSize")
                     try string(image.preserveAspectRatio)
@@ -274,6 +337,8 @@ public enum DocumentCodec {
             }
             if let offset = shared.style.dashOffset { try number(offset, in: -1e9...1e9, field: "strokeDashOffset") }
         }
+        // Templates and editable page nodes have independent, bounded trees.
+        nodeCount = 0
         for page in document.pages {
             try unique(page.id)
             try string(page.name)
@@ -281,5 +346,6 @@ public enum DocumentCodec {
             try number(page.size.height, in: 0.1...1e7, field: "pageSize")
             try validateNodes(page.nodes, depth: 1)
         }
+        return images
     }
 }

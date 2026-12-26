@@ -186,3 +186,27 @@ private func temporaryPackage() -> URL {
     #expect(throws: DocumentCodecError.invalidContent("documentJSONFile")) { try DocumentCodec.load(from: url) }
     #expect(try DocumentCodec.load(from: external) == original)
 }
+
+@Test func componentImagesShareStorageAndRejectBrokenReferences() throws {
+    var photo = DesignNode(kind: .rectangle)
+    photo.image = EmbeddedImage(data: Data(repeating: 7, count: 65536), mimeType: "image/png",
+                                pixelSize: CGSize(width: 100, height: 100))
+    var doc = DesignDocument(pages: [DesignPage(nodes: [photo])])
+    let master = try doc.makeComponentDefinition(from: photo.id, name: "Photo")
+    for _ in 0..<4 { _ = try doc.makeComponentInstance(definitionID: master.id, in: doc.pages[0].id) }
+    let bytes = try DocumentCodec.encode(doc)
+    #expect(bytes.count < 110_000)
+    #expect(try DocumentCodec.decode(bytes) == doc)
+    #expect(try DocumentCodec.decode(JSONEncoder().encode(doc)) == doc)
+    var json = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    json["imageResources"] = []
+    let damaged = try JSONSerialization.data(withJSONObject: json)
+    #expect(throws: (any Error).self) { try DocumentCodec.decode(damaged) }
+}
+
+@Test func componentTemplateLimitIsSeparateFromPageLayerLimit() throws {
+    let nodes = (0..<(DocumentCodec.maximumNodeCount / 2)).map { _ in DesignNode(kind: .rectangle) }
+    var doc = DesignDocument(pages: [DesignPage(nodes: nodes)])
+    doc.componentDefinitions = [ComponentDefinition(name: "Large", root: DesignNode(kind: .group, children: nodes.map { $0.cloned() }))]
+    _ = try DocumentCodec.encode(doc)
+}
