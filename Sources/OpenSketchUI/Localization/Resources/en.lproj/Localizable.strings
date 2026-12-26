@@ -473,3 +473,9 @@
 "环绕分布" = "Space around";
 "均匀分布" = "Space evenly";
 "适应行高" = "Fit lines";
+"图案" = "Pattern";
+"平铺" = "Tile";
+"填满" = "Fill";
+"拉伸" = "Stretch";
+"平铺比例" = "Tile scale";
+"不透明度" = "Opacity";

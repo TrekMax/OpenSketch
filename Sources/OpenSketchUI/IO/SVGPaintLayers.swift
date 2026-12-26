@@ -31,8 +31,8 @@ enum SVGPaintLayers {
                   lower.filter == nil, lower.mask == nil, lower.clip == nil, lower.image == nil, top.image == nil,
                   lower.style.stroke == nil, lower.style.strokeGradient == nil,
                   lower.style.lowerFills == nil, top.style.lowerFills == nil,
-                  (lower.style.fill != nil) != (lower.style.linearGradient != nil) else { return nil }
-            layers.append(FillLayer(color: lower.style.fill, gradient: lower.style.linearGradient, blend: lower.style.compositeBlend ?? .normal))
+                  [lower.style.fill != nil, lower.style.linearGradient != nil, lower.style.fillPattern != nil].filter({ $0 }).count == 1 else { return nil }
+            layers.append(FillLayer(color: lower.style.fill, gradient: lower.style.linearGradient, pattern: lower.style.fillPattern, blend: lower.style.compositeBlend ?? .normal))
         }
         if !layers.isEmpty {
             top.style.lowerFills = layers

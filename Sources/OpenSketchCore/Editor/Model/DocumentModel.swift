@@ -123,19 +123,51 @@ public enum FillBlend: Int, Codable, Sendable {
     case hardLight, difference, exclusion, hue, saturation, color, luminosity, plusDarker, plusLighter
 }
 
+public struct ImagePattern: Codable, Equatable, Sendable {
+    public enum Mode: Int, Codable, Sendable { case tile, fill, stretch, fit }
+    public var image: EmbeddedImage
+    public var mode: Mode
+    public var scale: Double
+    public var opacity: Double
+
+    public init(image: EmbeddedImage, mode: Mode, scale: Double = 1, opacity: Double = 1) {
+        self.image = image
+        self.mode = mode
+        self.scale = scale
+        self.opacity = opacity
+    }
+
+    public func destination(in rect: CGRect) -> CGRect {
+        let size = image.pixelSize
+        switch mode {
+        case .stretch: return rect
+        case .tile:
+            return CGRect(x: rect.minX, y: rect.minY, width: size.width * scale, height: size.height * scale)
+        case .fill, .fit:
+            let x = rect.width / size.width, y = rect.height / size.height
+            let factor = mode == .fill ? max(x,y) : min(x,y)
+            let w = size.width * factor, h = size.height * factor
+            return CGRect(x: rect.midX - w/2, y: rect.midY - h/2, width: w, height: h)
+        }
+    }
+}
+
 public struct FillLayer: Codable, Equatable, Sendable {
     public var color: RGBAColor?
     public var gradient: LinearGradient?
+    public var pattern: ImagePattern?
     public var blend: FillBlend
-    public init(color: RGBAColor? = nil, gradient: LinearGradient? = nil, blend: FillBlend = .normal) {
+    public init(color: RGBAColor? = nil, gradient: LinearGradient? = nil, pattern: ImagePattern? = nil, blend: FillBlend = .normal) {
         self.color = color
         self.gradient = gradient
+        self.pattern = pattern
         self.blend = blend
     }
 }
 
 public struct NodeStyle: Codable, Equatable, Sendable {
     // Existing fill/linearGradient remain the top paint and the primary editing target.
+    public var fillPattern: ImagePattern?
     public var lowerFills: [FillLayer]?
     public var fillBlend: FillBlend?
     public var compositeBlend: FillBlend?
@@ -170,12 +202,14 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
+        case fillPattern
         case lowerFills, fillBlend, compositeBlend, fill, linearGradient, strokeGradient, stroke, strokeWidth, opacity, cornerRadius
         case strokeLineCap, strokeLineJoin, miterLimit, dashArray, dashOffset, evenOddFill, nonScalingStroke
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
+        fillPattern = try container.decodeIfPresent(ImagePattern.self, forKey: .fillPattern)
         lowerFills = try container.decodeIfPresent([FillLayer].self, forKey: .lowerFills)
         compositeBlend = try container.decodeIfPresent(FillBlend.self, forKey: .compositeBlend)
         fillBlend = try container.decodeIfPresent(FillBlend.self, forKey: .fillBlend)

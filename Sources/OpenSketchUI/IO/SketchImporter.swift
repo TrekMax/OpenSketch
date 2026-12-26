@@ -135,11 +135,12 @@ final class SketchImporter {
                 if instance {
                     if source.base == nil { source.base = try baseNode(source.item) }
                     if let base = source.base {
-                        if node.style.fill == nil && node.style.linearGradient == nil {
+                        if node.style.fill == nil && node.style.linearGradient == nil && node.style.fillPattern == nil {
                             paintSource = source.item
                             if source.item["includeBackgroundColorInInstance"] as? Bool == true ||
                                 (source.item["style"] as? Object)?["fills"] != nil {
                                 node.style.fill = base.style.fill
+                                node.style.fillPattern = base.style.fillPattern
                                 node.style.linearGradient = base.style.linearGradient
                                 node.style.lowerFills = base.style.lowerFills
                                 node.style.fillBlend = base.style.fillBlend
@@ -229,12 +230,16 @@ final class SketchImporter {
             case "textColor" where node.kind == .text, "color:fill-0", "fillColor":
                 if let fill = color(value) {
                     node.style.fill = fill
+                    node.style.fillPattern = nil
                     node.style.linearGradient = nil
                     continue
                 }
             case "image":
                 if let ref = (value as? Object)?["_ref"] as? String, let image = try bitmap(ref) {
-                    node.image = image
+                    if node.style.fillPattern != nil { node.style.fillPattern?.image = image }
+                    else if let i = node.style.lowerFills?.lastIndex(where: { $0.pattern != nil }) {
+                        node.style.lowerFills?[i].pattern?.image = image
+                    } else { node.image = image }
                     continue
                 }
             default: break
@@ -257,7 +262,12 @@ final class SketchImporter {
         let raw = styles?["fills"] as? [Object] ?? []
         guard raw.count <= 64 else { throw DocumentCodecError.limitExceeded("fills") }
         var paints: [FillLayer] = []
-        for (index, layer) in raw.enumerated() where layer["isEnabled"] as? Bool != false {
+        // Background paints are behind the regular stack even if stored last.
+        // Partition indices, not the records, so override paths stay valid.
+        let background = raw.indices.filter { raw[$0]["layeringType"] as? Int == 2 }
+        let regular = raw.indices.filter { raw[$0]["layeringType"] as? Int != 2 }
+        for index in background + regular where raw[index]["isEnabled"] as? Bool != false {
+            let layer = raw[index]
             let context = layer["contextSettings"] as? Object
             let opacity = context?["opacity"] as? Double ?? 1
             let blend = FillBlend(rawValue: context?["blendMode"] as? Int ?? 0)
@@ -267,6 +277,12 @@ final class SketchImporter {
             if var c = replacement ?? (type == 0 ? color(layer["color"]) : nil) {
                 c.alpha *= opacity
                 paints.append(FillLayer(color: c, blend: blend ?? .normal))
+            } else if type == 4, let ref = (layer["image"] as? Object)?["_ref"] as? String,
+                      let mode = ImagePattern.Mode(rawValue: layer["patternFillType"] as? Int ?? 0),
+                      let image = try bitmap(ref) {
+                let pattern = ImagePattern(image: image, mode: mode,
+                                           scale: layer["patternTileScale"] as? Double ?? 1, opacity: opacity)
+                paints.append(FillLayer(pattern: pattern, blend: blend ?? .normal))
             } else if type == 1, let gradient = layer["gradient"] as? Object,
                       gradient["gradientType"] as? Int == 0, let stops = gradient["stops"] as? [Object],
                       let start = point(gradient["from"]), let end = point(gradient["to"]) {
@@ -285,6 +301,7 @@ final class SketchImporter {
         guard let top = layers.last else { return }
         paint.lowerFills = layers.count > 1 ? Array(layers.dropLast()) : nil
         paint.fillBlend = top.blend == .normal ? nil : top.blend
+        paint.fillPattern = top.pattern
         paint.fill = top.color
         paint.linearGradient = top.gradient
     }

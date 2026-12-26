@@ -132,7 +132,7 @@ enum SVGCoordinates {
                 fill.style.stroke = nil; fill.style.strokeGradient = nil; fill.style.opacity = 1
                 fill.clip = nil; fill.mask = nil; fill.filter = nil
                 var children: [DesignNode] = []
-                if fill.style.fill != nil || fill.style.linearGradient != nil || fill.style.lowerFills != nil { children.append(try applying(transform, to: fill)) }
+                if fill.style.fill != nil || fill.style.fillPattern != nil || fill.style.linearGradient != nil || fill.style.lowerFills != nil { children.append(try applying(transform, to: fill)) }
                 children.append(stroke)
                 var group = DesignNode(id: original.id, name: original.name, kind: .group, style: NodeStyle(opacity: original.style.opacity), children: children)
                 if !children.isEmpty, children[0].id == group.id { group.children[0].id = UUID() }

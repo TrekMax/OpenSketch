@@ -72,7 +72,7 @@ public enum SceneGeometry {
                                       transform: nil).contains(local)
                 case .path:
                     let path = cgPath(for: node.path)
-                    let fillHit = (node.style.fill != nil || node.style.linearGradient != nil || node.style.lowerFills?.isEmpty == false) && path.contains(local, using: node.style.evenOddFill == true ? .evenOdd : .winding)
+                    let fillHit = (node.style.fill != nil || node.style.fillPattern != nil || node.style.linearGradient != nil || node.style.lowerFills?.isEmpty == false) && path.contains(local, using: node.style.evenOddFill == true ? .evenOdd : .winding)
                     let strokeHit = (node.style.stroke != nil || node.style.strokeGradient != nil) && node.style.strokeWidth > 0 &&
                         strokeOutline(path, style: node.style).contains(local)
                     contains = fillHit || strokeHit

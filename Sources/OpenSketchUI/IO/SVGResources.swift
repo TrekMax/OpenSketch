@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import OpenSketchCore
 
 /// Bounded XML resource index; references are resolved locally, never fetched.
@@ -68,6 +69,49 @@ final class SVGResources: NSObject, XMLParserDelegate {
         guard value.hasPrefix("url("), value.hasSuffix(")") else { return nil }
         let inner = value.dropFirst(4).dropLast().trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "\"'")))
         return inner.hasPrefix("#") ? String(inner.dropFirst()) : nil
+    }
+
+    static func raster(_ attributes: [String: String]) throws -> EmbeddedImage {
+        let href = attributes["href"] ?? attributes["xlink:href"] ?? ""
+        guard let comma = href.firstIndex(of: ","), href[..<comma].hasSuffix(";base64"),
+              ["data:image/png;base64", "data:image/jpeg;base64"].contains(String(href[..<comma])),
+              let data = Data(base64Encoded: String(href[href.index(after: comma)...])), data.count <= 8 * 1024 * 1024,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let pixelWidth = properties[kCGImagePropertyPixelWidth] as? Double,
+              let pixelHeight = properties[kCGImagePropertyPixelHeight] as? Double,
+              pixelWidth > 0, pixelHeight > 0, pixelWidth * pixelHeight <= 16_000_000 else { throw SVGParseError.invalidDocument }
+        return EmbeddedImage(data: data, mimeType: href.hasPrefix("data:image/png") ? "image/png" : "image/jpeg",
+                             pixelSize: CGSize(width: pixelWidth, height: pixelHeight),
+                             preserveAspectRatio: attributes["preserveAspectRatio"] ?? "xMidYMid meet")
+    }
+
+    // Only a local, single raster covering the entire cell maps to this model.
+    func pattern(_ paint: String, node: DesignNode, opacity: Double) throws -> ImagePattern? {
+        guard let id = Self.reference(paint), let tile = ids[id], tile.name == "pattern",
+              tile.children.count == 1, let child = tile.children.first, child.name == "image" else { return nil }
+        let a = tile.attributes, b = child.attributes
+        guard a["patternUnits"] == "userSpaceOnUse", (a["patternContentUnits"] ?? "userSpaceOnUse") == "userSpaceOnUse",
+              a["patternTransform"] == nil, a["viewBox"] == nil, b["transform"] == nil,
+              let w = Double(a["width"] ?? ""), let h = Double(a["height"] ?? ""), w > 0, h > 0,
+              Double(b["width"] ?? "") == w, Double(b["height"] ?? "") == h,
+              Double(a["x"] ?? "0") == node.frame.minX, Double(a["y"] ?? "0") == node.frame.minY,
+              Double(b["x"] ?? "0") == 0, Double(b["y"] ?? "0") == 0 else { return nil }
+        let image = try Self.raster(b)
+        let alpha = try opacity * SVGValues.opacity(b["opacity"])
+        if abs(node.frame.width - w) < 1e-6 && abs(node.frame.height - h) < 1e-6 {
+            let mode: ImagePattern.Mode
+            switch image.preserveAspectRatio {
+            case "xMidYMid slice": mode = .fill
+            case "xMidYMid", "xMidYMid meet": mode = .fit
+            case "none": mode = .stretch
+            default: return nil
+            }
+            return ImagePattern(image: image, mode: mode, opacity: alpha)
+        }
+        let scale = w / image.pixelSize.width
+        guard (0.0001...10000).contains(scale), abs(scale * image.pixelSize.height - h) < 1e-5 else { return nil }
+        return ImagePattern(image: image, mode: .tile, scale: scale, opacity: alpha)
     }
 
     func gradient(_ paint: String, node: DesignNode, viewport: CGSize, opacity: Double) throws -> LinearGradient? {

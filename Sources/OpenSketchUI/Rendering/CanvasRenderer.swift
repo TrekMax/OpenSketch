@@ -64,13 +64,26 @@ import OpenSketchCore
             c.clip(to:CGRect(origin:.zero,size:image.viewportSize ?? rect.size)); c.concatenate(mapping)
             c.translateBy(x: 0, y: image.pixelSize.height); c.scaleBy(x: 1, y: -1)
             c.draw(cgImage, in: CGRect(origin: .zero, size: image.pixelSize)); c.restoreGState()
-        } else if node.kind == .text && node.style.lowerFills == nil && node.style.linearGradient == nil && node.style.stroke == nil && node.style.strokeGradient == nil { TextLayout.draw(node) }
+        } else if node.kind == .text && node.style.fillPattern == nil && node.style.lowerFills == nil && node.style.linearGradient == nil && node.style.stroke == nil && node.style.strokeGradient == nil { TextLayout.draw(node) }
         else {
             func paint(_ layer: FillLayer) {
                 c.saveGState()
                 defer { c.restoreGState() }
                 c.setBlendMode(modes[layer.blend.rawValue])
-                if let gradient = layer.gradient, gradient.stops.count >= 2 {
+                if let pattern = layer.pattern {
+                    guard let source = CGImageSourceCreateWithData(pattern.image.data as CFData, nil),
+                          let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any],
+                          info[kCGImagePropertyPixelWidth] as? Int == Int(pattern.image.pixelSize.width),
+                          info[kCGImagePropertyPixelHeight] as? Int == Int(pattern.image.pixelSize.height),
+                          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
+                    let box = pattern.destination(in: rect)
+                    c.addPath(path)
+                    c.clip(using: node.style.evenOddFill == true ? .evenOdd : .winding)
+                    c.setAlpha(pattern.opacity)
+                    c.translateBy(x: box.minX, y: box.maxY)
+                    c.scaleBy(x: 1, y: -1)
+                    c.draw(image, in: CGRect(origin: .zero, size: box.size), byTiling: pattern.mode == .tile)
+                } else if let gradient = layer.gradient, gradient.stops.count >= 2 {
                     drawGradient(gradient, clippedTo: node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path, rect: rect, in: c)
                 } else if let fill = layer.color {
                     c.setFillColor(fill.nsColor.cgColor)
@@ -79,7 +92,7 @@ import OpenSketchCore
                 }
             }
             for layer in node.style.lowerFills ?? [] { paint(layer) }
-            paint(FillLayer(color: node.style.fill, gradient: node.style.linearGradient, blend: node.style.fillBlend ?? .normal))
+            paint(FillLayer(color: node.style.fill, gradient: node.style.linearGradient, pattern: node.style.fillPattern, blend: node.style.fillBlend ?? .normal))
             if let gradient = node.style.strokeGradient, node.style.strokeWidth > 0 {
                 let outline = SceneGeometry.strokeOutline(path, style: node.style)
                 drawGradient(gradient, clippedTo: outline, rect: rect, in: c)

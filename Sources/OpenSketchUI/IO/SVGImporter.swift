@@ -159,22 +159,15 @@ import OpenSketchCore
             if name == "image" {
                 diagnose(name, attributes: attributes, parser: parser)
                 do {
-                    let href = attributes["href"] ?? attributes["xlink:href"] ?? ""
-                    guard let comma = href.firstIndex(of: ","), href[..<comma].hasSuffix(";base64"),
-                          ["data:image/png;base64", "data:image/jpeg;base64"].contains(String(href[..<comma])),
-                          let data = Data(base64Encoded: String(href[href.index(after: comma)...])), data.count <= 8 * 1024 * 1024,
-                          let source = CGImageSourceCreateWithData(data as CFData, nil),
-                          let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                          let pixelWidth = properties[kCGImagePropertyPixelWidth] as? Double,
-                          let pixelHeight = properties[kCGImagePropertyPixelHeight] as? Double,
-                          pixelWidth > 0, pixelHeight > 0, pixelWidth * pixelHeight <= 16_000_000 else { throw SVGParseError.invalidDocument }
+                    let image = try SVGResources.raster(attributes)
+                    let pixelWidth = Double(image.pixelSize.width), pixelHeight = Double(image.pixelSize.height)
                     let size = viewBox?.size ?? CGSize(width: width ?? 1440, height: height ?? 900)
                     let x = try SVGValues.length(attributes["x"] ?? "0", reference: size.width), y = try SVGValues.length(attributes["y"] ?? "0", reference: size.height)
                     let w = try SVGValues.length(attributes["width"] ?? String(pixelWidth), reference: size.width), h = try SVGValues.length(attributes["height"] ?? String(pixelHeight), reference: size.height)
                     let aspect = attributes["preserveAspectRatio"] ?? "xMidYMid meet"
                     _ = try SVGCoordinates.viewport(CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight), size: CGSize(width: w, height: h), aspect: aspect)
                     var node = DesignNode(name: attributes["id"] ?? "SVG Image", kind: .rectangle, frame: CGRect(x: x, y: y, width: w, height: h), style: NodeStyle(opacity: try SVGValues.opacity(attributes["opacity"])))
-                    node.image = EmbeddedImage(data: data, mimeType: href.hasPrefix("data:image/png") ? "image/png" : "image/jpeg", pixelSize: CGSize(width: pixelWidth, height: pixelHeight), preserveAspectRatio: aspect)
+                    node.image = image
                     applyFilter(to: &node, attributes: attributes, element: name, line: parser.lineNumber)
                     applyClip(to: &node, attributes: attributes, element: name, line: parser.lineNumber)
                     applyMask(to: &node, attributes: attributes, element: name, line: parser.lineNumber)
@@ -277,6 +270,11 @@ import OpenSketchCore
             let values = inheritedStyle(attributes, parent: styleContexts.last ?? [:])
             for paint in ["fill", "stroke"] {
                 guard let raw = values[paint], SVGResources.reference(raw) != nil else { continue }
+                if paint == "fill", let pattern = try? resources.pattern(raw, node: node, opacity: SVGValues.opacity(values["fill-opacity"])) {
+                    node.style.fill = nil
+                    node.style.fillPattern = pattern
+                    continue
+                }
                 let gradient = try? resources.gradient(raw, node: node,
                     viewport: CGSize(width: viewBox?.width ?? width ?? 1440, height: viewBox?.height ?? height ?? 900),
                     opacity: SVGValues.opacity(values[paint + "-opacity"]))

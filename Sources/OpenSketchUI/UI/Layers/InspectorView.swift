@@ -94,7 +94,7 @@ struct InspectorView: View {
                     if node.kind != .group { number(.cornerRadius, node: node) }
                     else { Color.clear.frame(maxWidth: .infinity).frame(height: 26) }
                 }
-                if node.kind != .group || node.style.fill != nil || node.style.lowerFills != nil || node.style.linearGradient != nil {
+                if node.kind != .group || node.style.fill != nil || node.style.fillPattern != nil || node.style.lowerFills != nil || node.style.linearGradient != nil {
                     paintSection(node: node, stroke: false)
                     lowerPaints(node)
                     paintSection(node: node, stroke: true)
@@ -223,6 +223,13 @@ struct InspectorView: View {
                             guard current.style.lowerFills?.indices.contains(i) == true else { return }
                             current.style.lowerFills?[i].color = RGBAColor(NSColor(value))
                         }}))
+                } else if let pattern = layers[i].pattern {
+                    patternControls(pattern) { value in
+                        session.update(node.id) { current in
+                            guard current.style.lowerFills?.indices.contains(i) == true else { return }
+                            current.style.lowerFills?[i].pattern = value
+                        }
+                    }
                 } else { Text(L10n.text("线性渐变")) }
                 Spacer()
                 Button {
@@ -231,10 +238,11 @@ struct InspectorView: View {
                         let layer = paints.remove(at: i)
                         if i < paints.count { paints.insert(layer, at: i + 1) }
                         else {
-                            if current.style.fill != nil || current.style.linearGradient != nil {
+                            if current.style.fill != nil || current.style.linearGradient != nil || current.style.fillPattern != nil {
                                 paints.append(FillLayer(color: current.style.linearGradient == nil ? current.style.fill : nil,
-                                    gradient: current.style.linearGradient, blend: current.style.fillBlend ?? .normal))
+                                    gradient: current.style.linearGradient, pattern: current.style.fillPattern, blend: current.style.fillBlend ?? .normal))
                             }
+                            current.style.fillPattern = layer.pattern
                             current.style.fill = layer.color
                             current.style.linearGradient = layer.gradient
                             current.style.fillBlend = layer.blend
@@ -260,6 +268,36 @@ struct InspectorView: View {
         }.disabled(layers.count >= 63)
     }
 
+    private func patternControls(_ pattern: ImagePattern, update: @escaping (ImagePattern) -> Void) -> some View {
+        VStack(alignment: .leading) {
+            Picker(L10n.text("图案"), selection: Binding(get: { pattern.mode }, set: { mode in
+                var value = pattern
+                value.mode = mode
+                update(value)
+            })) {
+                Text(L10n.text("平铺")).tag(ImagePattern.Mode.tile)
+                Text(L10n.text("填满")).tag(ImagePattern.Mode.fill)
+                Text(L10n.text("拉伸")).tag(ImagePattern.Mode.stretch)
+                Text(L10n.text("适应")).tag(ImagePattern.Mode.fit)
+            }
+            if pattern.mode == .tile {
+                HStack {
+                    Text(L10n.text("平铺比例"))
+                    TextField("1", value: Binding(get: { pattern.scale }, set: { scale in
+                        var value = pattern
+                        value.scale = min(10000, max(0.0001, scale))
+                        update(value)
+                    }), format: .number).textFieldStyle(.roundedBorder)
+                }
+            }
+            Slider(value: Binding(get: { pattern.opacity }, set: { opacity in
+                var value = pattern
+                value.opacity = opacity
+                update(value)
+            }), in: 0...1) { Text(L10n.text("不透明度")) }
+        }
+    }
+
     private func paintSection(node: DesignNode, stroke: Bool) -> some View {
         let title = stroke ? L10n.text("边框") : L10n.text("填充")
         let color = stroke ? node.style.stroke : node.style.fill
@@ -268,16 +306,18 @@ struct InspectorView: View {
             HStack {
                 Text(title).fontWeight(.medium).foregroundStyle(.secondary)
                 Spacer()
-                Toggle(title, isOn: Binding(get: { color != nil || (stroke ? node.style.strokeGradient != nil : node.style.linearGradient != nil) }, set: { enabled in
+                Toggle(title, isOn: Binding(get: { color != nil || (stroke ? node.style.strokeGradient != nil : node.style.linearGradient != nil || node.style.fillPattern != nil) }, set: { enabled in
                     session.update(node.id) {
                         if stroke { $0.style.stroke = enabled ? .black : nil; if !enabled {$0.style.strokeGradient=nil} }
-                        else { $0.style.fill = enabled ? .white : nil; if !enabled {$0.style.linearGradient=nil} }
+                        else { $0.style.fill = enabled ? .white : nil; if !enabled { $0.style.linearGradient = nil; $0.style.fillPattern = nil } }
                     }
                 }))
                 .labelsHidden().toggleStyle(.switch)
                 .accessibilityIdentifier("inspector.\(identifier)Enabled")
             }.padding(.top, 8)
-            if let color {
+            if !stroke, let pattern = node.style.fillPattern {
+                patternControls(pattern) { value in session.update(node.id) { $0.style.fillPattern = value } }
+            } else if let color {
                 ColorPicker(stroke ? L10n.text("描边颜色") : L10n.text("填充颜色"), selection: Binding(get: { Color(nsColor: color.nsColor) }, set: { value in
                     session.update(node.id) {
                         if stroke { $0.style.stroke = RGBAColor(NSColor(value)) }

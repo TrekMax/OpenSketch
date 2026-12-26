@@ -241,11 +241,34 @@ public enum DocumentCodec {
                 }
             }
         }
+        func validateImage(_ image: EmbeddedImage) throws {
+            guard image.data.count <= 8 * 1024 * 1024, ["image/png", "image/jpeg"].contains(image.mimeType),
+                  image.pixelSize.width > 0, image.pixelSize.height > 0,
+                  image.pixelSize.width * image.pixelSize.height <= 16_000_000 else { throw DocumentCodecError.invalidContent("image") }
+            try images.account(image.data, share: !document.componentDefinitions.isEmpty)
+            try number(image.pixelSize.width, in: 1...16384, field: "imageSize")
+            try number(image.pixelSize.height, in: 1...16384, field: "imageSize")
+            try string(image.preserveAspectRatio)
+            if let transform=image.transform {
+                guard transform.count==6,transform.allSatisfy({$0.isFinite && abs($0)<=1e9}) else{throw DocumentCodecError.invalidContent("imageTransform")}
+            }
+            if let size=image.viewportSize {
+                try number(size.width,in:0.1...1e7,field:"imageViewport");try number(size.height,in:0.1...1e7,field:"imageViewport")
+            }
+        }
+        func validatePattern(_ pattern: ImagePattern?) throws {
+            guard let pattern else { return }
+            try number(pattern.scale, in: 0.0001...10_000, field: "tileScale")
+            try number(pattern.opacity, in: 0...1, field: "patternOpacity")
+            try validateImage(pattern.image)
+        }
         func validatePaints(_ style: NodeStyle) throws {
+            try validatePattern(style.fillPattern)
             guard let fills = style.lowerFills else { return }
             guard fills.count < 64 else { throw DocumentCodecError.limitExceeded("fills") }
             for fill in fills {
-                guard (fill.color == nil) != (fill.gradient == nil) else { throw DocumentCodecError.invalidContent("fill") }
+                try validatePattern(fill.pattern)
+                guard [fill.color != nil, fill.gradient != nil, fill.pattern != nil].filter({ $0 }).count == 1 else { throw DocumentCodecError.invalidContent("fill") }
                 try color(fill.color)
                 try gradient(fill.gradient)
             }
@@ -263,21 +286,7 @@ public enum DocumentCodec {
                 guard nodeCount <= maximumNodeCount else { throw DocumentCodecError.limitExceeded("nodeCount") }
                 try unique(node.id)
                 try string(node.name); try string(node.text); try string(node.fontName)
-                if let image = node.image {
-                    guard image.data.count <= 8 * 1024 * 1024, ["image/png", "image/jpeg"].contains(image.mimeType),
-                          image.pixelSize.width > 0, image.pixelSize.height > 0,
-                          image.pixelSize.width * image.pixelSize.height <= 16_000_000 else { throw DocumentCodecError.invalidContent("image") }
-                    try images.account(image.data, share: !document.componentDefinitions.isEmpty)
-                    try number(image.pixelSize.width, in: 1...16384, field: "imageSize")
-                    try number(image.pixelSize.height, in: 1...16384, field: "imageSize")
-                    try string(image.preserveAspectRatio)
-                    if let transform=image.transform {
-                        guard transform.count==6,transform.allSatisfy({$0.isFinite && abs($0)<=1e9}) else{throw DocumentCodecError.invalidContent("imageTransform")}
-                    }
-                    if let size=image.viewportSize {
-                        try number(size.width,in:0.1...1e7,field:"imageViewport");try number(size.height,in:0.1...1e7,field:"imageViewport")
-                    }
-                }
+                if let image = node.image { try validateImage(image) }
                 try point(node.frame.origin)
                 try number(node.frame.size.width, in: 0...1e7, field: "nodeSize")
                 try number(node.frame.size.height, in: 0...1e7, field: "nodeSize")

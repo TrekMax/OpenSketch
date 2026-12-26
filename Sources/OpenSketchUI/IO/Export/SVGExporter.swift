@@ -12,6 +12,7 @@ import OpenSketchCore
             output += "<defs>\(gradients)</defs>\n"
         }
         output += "<defs>\(filterDefinitions(page.nodes))</defs>\n"
+        output += patternDefinitions(page.nodes)
         output += maskDefinitions(page.nodes)
         output += nodes(page.nodes, parent: .identity)
         output += "</svg>\n"
@@ -49,6 +50,7 @@ import OpenSketchCore
         if node.image == nil {
             for (index, fill) in (node.style.lowerFills ?? []).enumerated() {
                 var paint = node
+                paint.style.fillPattern = fill.pattern
                 paint.style.fill = fill.color
                 paint.style.linearGradient = fill.gradient
                 paint.style.fillBlend = fill.blend
@@ -69,7 +71,7 @@ import OpenSketchCore
         }
         switch node.kind {
         case .rectangle, .frame, .group:
-            return node.kind == .group && node.style.fill == nil && node.style.linearGradient == nil && node.style.lowerFills == nil && node.style.stroke == nil ? nil : "<rect x=\"0\" y=\"0\" width=\"\(number(rect.width))\" height=\"\(number(rect.height))\" rx=\"\(number(min(node.style.cornerRadius, min(rect.width, rect.height) / 2)))\"/>"
+            return node.kind == .group && node.style.fill == nil && node.style.fillPattern == nil && node.style.linearGradient == nil && node.style.lowerFills == nil && node.style.stroke == nil ? nil : "<rect x=\"0\" y=\"0\" width=\"\(number(rect.width))\" height=\"\(number(rect.height))\" rx=\"\(number(min(node.style.cornerRadius, min(rect.width, rect.height) / 2)))\"/>"
         case .ellipse:
             return "<ellipse cx=\"\(number(rect.midX))\" cy=\"\(number(rect.midY))\" rx=\"\(number(rect.width / 2))\" ry=\"\(number(rect.height / 2))\"/>"
         case .path:
@@ -88,7 +90,10 @@ import OpenSketchCore
         if let blend = node.style.fillBlend, blend != .normal { values.append("mix-blend-mode:\(blend.cssName)") }
         if node.style.evenOddFill == true { values.append("fill-rule:evenodd") }
         if node.style.nonScalingStroke == true { values.append("vector-effect:non-scaling-stroke") }
-        if node.style.linearGradient != nil { values.append("fill:url(#\(gradientPrefix)\(node.id.uuidString))") }
+        if let pattern = node.style.fillPattern {
+            values.append("fill:url(#pattern-\(gradientPrefix)\(node.id.uuidString))")
+            values.append("fill-opacity:\(number(pattern.opacity))")
+        } else if node.style.linearGradient != nil { values.append("fill:url(#\(gradientPrefix)\(node.id.uuidString))") }
         else if let fill = node.style.fill { values.append("fill:\(color(fill))"); values.append("fill-opacity:\(number(fill.alpha))") }
         else { values.append("fill:none") }
         if node.style.stroke != nil || node.style.strokeGradient != nil {
@@ -105,6 +110,26 @@ import OpenSketchCore
             if let offset = node.style.dashOffset { values.append("stroke-dashoffset:\(number(offset))") }
         } else { values.append("stroke:none") }
         return values.joined(separator: ";")
+    }
+
+    private static func patternDefinitions(_ nodes: [DesignNode]) -> String {
+        var defs = ""
+        for node in SceneGeometry.traversal(in: DesignPage(nodes: nodes)) {
+            var patterns = [("gradient-", node.style.fillPattern)]
+            for (i, layer) in (node.style.lowerFills ?? []).enumerated() {
+                patterns.append(("paint-\(i)-", layer.pattern))
+            }
+            for (prefix, resource) in patterns {
+                guard let pattern = resource else { continue }
+                let rect = CGRect(origin: .zero, size: node.frame.size)
+                let box = pattern.mode == .tile ? pattern.destination(in: rect) : rect
+                let size = "width=\"\(number(box.width))\" height=\"\(number(box.height))\""
+                let aspect = pattern.mode == .fill ? "xMidYMid slice" : pattern.mode == .fit ? "xMidYMid meet" : "none"
+                defs += "<pattern id=\"pattern-\(prefix)\(node.id.uuidString)\" patternUnits=\"userSpaceOnUse\" \(size)>"
+                defs += "<image \(size) preserveAspectRatio=\"\(aspect)\" href=\"data:\(pattern.image.mimeType);base64,\(pattern.image.data.base64EncodedString())\"/></pattern>"
+            }
+        }
+        return defs.isEmpty ? "" : "<defs>\(defs)</defs>\n"
     }
 
     private static func gradientDefinitions(_ nodes: [DesignNode]) -> String? {
