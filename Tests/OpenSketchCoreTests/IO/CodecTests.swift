@@ -210,3 +210,20 @@ private func temporaryPackage() -> URL {
     doc.componentDefinitions = [ComponentDefinition(name: "Large", root: DesignNode(kind: .group, children: nodes.map { $0.cloned() }))]
     _ = try DocumentCodec.encode(doc)
 }
+
+// Regression coverage for the shared iterative depth check across masks and children.
+@Test func mixedMaskAndGroupDepthIsBounded() throws {
+    var node = DesignNode(kind: .rectangle)
+    for level in 0..<DocumentCodec.maximumDepth {
+        var group = DesignNode(kind: .group)
+        if level.isMultiple(of: 2) {
+            group.mask = .content(region: group.frame, nodes: [node], alphaOnly: true)
+        } else {
+            group.children = [node]
+        }
+        node = group
+    }
+    #expect(throws: DocumentCodecError.limitExceeded("nodeDepth")) {
+        try DocumentCodec.encode(DesignDocument(pages: [DesignPage(nodes: [node])]))
+    }
+}

@@ -251,8 +251,14 @@ public enum DocumentCodec {
             }
         }
         func validateNodes(_ nodes: [DesignNode], depth: Int) throws {
-            guard depth <= maximumDepth else { throw DocumentCodecError.limitExceeded("nodeDepth") }
-            for node in nodes {
+            // A DesignNode can hold multiple paints and effects. Keep tree depth
+            // off the thread stack, including mask subtrees, even in debug builds.
+            var pending = [(nodes, 0, depth)]
+            while let (siblings, index, level) = pending.popLast() {
+                guard level <= maximumDepth else { throw DocumentCodecError.limitExceeded("nodeDepth") }
+                guard index < siblings.count else { continue }
+                let node = siblings[index]
+                if index + 1 < siblings.count { pending.append((siblings, index + 1, level)) }
                 nodeCount += 1
                 guard nodeCount <= maximumNodeCount else { throw DocumentCodecError.limitExceeded("nodeCount") }
                 try unique(node.id)
@@ -319,12 +325,12 @@ public enum DocumentCodec {
                     try number(mask.region.width, in: 0.1...16384, field: "maskSize")
                     try number(mask.region.height, in: 0.1...16384, field: "maskSize")
                     guard mask.region.width * mask.region.height <= 16_000_000 else { throw DocumentCodecError.limitExceeded("maskPixels") }
-                    try validateNodes(mask.nodes, depth: depth + 1)
                 }
                 guard node.children.isEmpty || node.kind == .frame || node.kind == .group else {
                     throw DocumentCodecError.invalidContent("leafChildren")
                 }
-                if !node.children.isEmpty { try validateNodes(node.children, depth: depth + 1) }
+                if !node.children.isEmpty { pending.append((node.children, 0, level + 1)) }
+                if let mask = node.mask { pending.append((mask.nodes, 0, level + 1)) }
             }
         }
         try unique(document.id)
