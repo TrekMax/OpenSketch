@@ -466,3 +466,10 @@
 "下层填充 %d" = "Lower Fill %d";
 "添加下层填充" = "Add Fill Below";
 "移除填充" = "Remove Fill";
+"自动换行" = "Wrap";
+"行间距" = "Line gap";
+"行分布" = "Align lines";
+"两端分布" = "Space between";
+"环绕分布" = "Space around";
+"均匀分布" = "Space evenly";
+"适应行高" = "Fit lines";

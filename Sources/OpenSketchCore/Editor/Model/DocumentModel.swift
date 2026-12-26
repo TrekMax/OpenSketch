@@ -30,6 +30,9 @@ public struct StackLayout: Codable, Equatable, Sendable {
     public var alignment: StackAlignment
     public var sizing: StackSizing
     public var distribution: StackDistribution?
+    public var wraps: Bool?
+    public var lineSpacing: Double?
+    public var lineDistribution: StackDistribution?
     public var fitCrossAxis: Bool?
     public var fitAnchor: StackAlignment?
     public var preserveCrossPosition: Bool?
@@ -49,6 +52,9 @@ public struct NodeConstraints: Codable, Equatable, Sendable {
     public var fixedHeight: Bool
     public var fitsTextWidth: Bool?
     public var layoutOrder: Int?
+    /// Intrinsic size for line breaking. A stretched child must not feed its
+    /// last allocated width or height back into the next layout pass.
+    public var wrapBasis: CGSize?
     public var ignoresStack: Bool?
     public var reservesHiddenSpace: Bool?
     public init(pinLeft: Bool = false, pinRight: Bool = false, pinTop: Bool = false,

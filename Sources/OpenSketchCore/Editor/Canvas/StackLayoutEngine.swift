@@ -53,7 +53,8 @@ public enum StackLayoutEngine {
         let after = horizontal ? pad.right : pad.bottom
         let near = horizontal ? pad.top : pad.left
         let far = horizontal ? pad.bottom : pad.right
-        let flow = layout.distribution
+        let wrapping = layout.wraps == true && layout.sizing != .fit
+        let flow = layout.distribution ?? (wrapping ? .leading : nil)
         let children = node.children
         func main(_ n: DesignNode) -> Double { horizontal ? n.frame.width : n.frame.height }
         func cross(_ n: DesignNode) -> Double { horizontal ? n.frame.height : n.frame.width }
@@ -67,51 +68,97 @@ public enum StackLayoutEngine {
         if flow != nil {
             indices.sort { (children[$0].constraints?.layoutOrder ?? $0) < (children[$1].constraints?.layoutOrder ?? $1) }
         }
-        let count = Double(indices.count)
-        var gap = layout.spacing
-        let fixed = indices.reduce(0.0) { $0 + (fills(children[$1]) ? 0 : main(children[$1])) }
-        let fillCount = Double(indices.filter { fills(children[$0]) }.count)
-        let content = fixed + gap * max(0, count - 1)
-        if layout.sizing == .fit {
-            let newSize = max(0.1, content + before + after)
-            let shift = (main(node) - newSize) * (layout.fitAnchor == .center ? 0.5 : layout.fitAnchor == .trailing ? 1 : 0)
-            if horizontal { node.frame.origin.x += shift; node.frame.size.width = newSize }
-            else { node.frame.origin.y += shift; node.frame.size.height = newSize }
-        }
-        if layout.fitCrossAxis == true {
-            let extent = max(0.1, near + far + (indices.map { cross(children[$0]) }.max() ?? 0))
-            if horizontal { node.frame.size.height = extent } else { node.frame.size.width = extent }
-        }
-        let available = main(node) - before - after
-        let crossSpace = cross(node) - near - far
-        let free = available - content
-        var cursor = before
-        if fillCount == 0 && count > 0 {
-            switch flow {
-            case .center: cursor += free / 2
-            case .trailing: cursor += free
-            case .spaceBetween where count > 1: gap += max(0, free) / (count - 1)
-            case .spaceAround: gap += max(0, free) / count; cursor += max(0, free) / (2 * count)
-            case .spaceEvenly: gap += max(0, free) / (count + 1); cursor += max(0, free) / (count + 1)
-            default: break
+
+        func distributed(_ mode: StackDistribution?, _ count: Int, _ free: Double, _ gap: Double) -> (Double, Double) {
+            let extra = max(0, free), n = Double(count)
+            switch mode {
+            case .center: return (free / 2, gap)
+            case .trailing: return (free, gap)
+            case .spaceBetween where count > 1: return (0, gap + extra / (n - 1))
+            case .spaceAround where count > 0: return (extra / (2 * n), gap + extra / n)
+            case .spaceEvenly: return (extra / (n + 1), gap + extra / (n + 1))
+            default: return (0, gap)
             }
         }
-        for i in indices {
-            var child = children[i]
-            let old = child.frame.size
-            let length = fills(child) ? max(0.1, free / fillCount) : main(child)
-            let stretch = flow != nil && (horizontal ? child.constraints?.fixedHeight : child.constraints?.fixedWidth) == false
-            let thickness = layout.alignment == .fill || stretch ? max(0.1, crossSpace) : cross(child)
-            var offset = near
-            if layout.preserveCrossPosition == true { offset = horizontal ? child.frame.minY : child.frame.minX }
-            else if layout.alignment == .center { offset += (crossSpace - thickness) / 2 }
-            else if layout.alignment == .trailing { offset += crossSpace - thickness }
-            child.frame = horizontal
-                ? CGRect(x: cursor, y: offset, width: length, height: thickness)
-                : CGRect(x: offset, y: cursor, width: thickness, height: length)
-            if child.frame.size != old { arrange(&child) }
-            node.children[i] = child
-            cursor += length + gap
+
+        let available = main(node) - before - after
+        var lines: [ArraySlice<Int>] = []
+        var start = 0, used = 0.0
+        if wrapping {
+            for (offset, i) in indices.enumerated() {
+                let basis = children[i].constraints?.wrapBasis ?? children[i].frame.size
+                let length = fills(children[i]) ? (horizontal ? basis.width : basis.height) : main(children[i])
+                if offset > start && used + layout.spacing + length > available + 1e-8 {
+                    lines.append(indices[start..<offset])
+                    start = offset
+                    used = 0
+                }
+                used += (offset == start ? 0 : layout.spacing) + length
+            }
+        }
+        lines.append(indices[start...])
+        let lineGap = layout.lineSpacing ?? layout.spacing
+        var heights: [Double] = []
+        for line in lines {
+            let fixed = line.reduce(0.0) { $0 + (fills(children[$1]) ? 0 : main(children[$1])) }
+            let fillCount = Double(line.filter { fills(children[$0]) }.count)
+            let content = fixed + layout.spacing * Double(max(0, line.count - 1))
+            if layout.sizing == .fit {
+                let newSize = max(0.1, content + before + after)
+                let shift = (main(node) - newSize) * (layout.fitAnchor == .center ? 0.5 : layout.fitAnchor == .trailing ? 1 : 0)
+                if horizontal { node.frame.origin.x += shift; node.frame.size.width = newSize }
+                else { node.frame.origin.y += shift; node.frame.size.height = newSize }
+            }
+            let free = main(node) - before - after - content
+            let (indent, gap) = distributed(fillCount == 0 ? flow : nil, line.count, free, layout.spacing)
+            var cursor = before + indent, height = 0.0
+            for i in line {
+                var child = children[i]
+                let length = fills(child) ? max(0.1, free / fillCount) : main(child)
+                let stretch = layout.alignment == .fill || (flow != nil &&
+                    (horizontal ? child.constraints?.fixedHeight : child.constraints?.fixedWidth) == false)
+                if wrapping && (fills(child) || stretch) && child.constraints?.wrapBasis == nil {
+                    var pins = child.constraints ?? NodeConstraints()
+                    pins.wrapBasis = child.frame.size
+                    child.constraints = pins
+                }
+                if horizontal { child.frame.origin.x = cursor; child.frame.size.width = length }
+                else { child.frame.origin.y = cursor; child.frame.size.height = length }
+                if length != main(children[i]) && !stretch { arrange(&child) }
+                if wrapping && stretch, let basis = child.constraints?.wrapBasis {
+                    height = max(height, horizontal ? basis.height : basis.width)
+                } else { height = max(height, cross(child)) }
+                node.children[i] = child
+                cursor += length + gap
+            }
+            heights.append(height)
+        }
+
+        let extent = heights.reduce(0, +) + lineGap * Double(lines.count - 1)
+        if layout.fitCrossAxis == true {
+            let size = max(0.1, near + far + extent)
+            if horizontal { node.frame.size.height = size } else { node.frame.size.width = size }
+        }
+        let space = cross(node) - near - far
+        let (inset, step) = distributed(wrapping ? layout.lineDistribution : nil, lines.count, space - extent, lineGap)
+        var origin = near + inset
+        for (index, line) in lines.enumerated() {
+            let crossSpace = wrapping ? heights[index] : space
+            for i in line {
+                var child = node.children[i]
+                let stretch = layout.alignment == .fill || (flow != nil &&
+                    (horizontal ? child.constraints?.fixedHeight : child.constraints?.fixedWidth) == false)
+                let thickness = stretch ? max(0.1, crossSpace) : cross(child)
+                var offset = origin
+                if layout.preserveCrossPosition == true && !wrapping { offset = horizontal ? child.frame.minY : child.frame.minX }
+                else if layout.alignment == .center { offset += (crossSpace - thickness) / 2 }
+                else if layout.alignment == .trailing { offset += crossSpace - thickness }
+                if horizontal { child.frame.origin.y = offset; child.frame.size.height = thickness }
+                else { child.frame.origin.x = offset; child.frame.size.width = thickness }
+                if stretch && child.frame.size != children[i].frame.size { arrange(&child) }
+                node.children[i] = child
+            }
+            origin += crossSpace + step
         }
     }
 }

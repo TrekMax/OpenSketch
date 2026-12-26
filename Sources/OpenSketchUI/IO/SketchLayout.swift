@@ -11,14 +11,38 @@ enum SketchLayout {
               let kind = raw["_class"] as? String, !node.children.isEmpty,
               node.children.count == source.children.count else { return false }
         let inferred = kind.hasSuffix("InferredGroupLayout")
-        guard inferred || kind.hasSuffix("FlexGroupLayout"), raw["wrappingEnabled"] as? Bool != true else { return false }
+        guard inferred || kind.hasSuffix("FlexGroupLayout") else { return false }
         let horizontal = (raw[inferred ? "axis" : "flexDirection"] as? Int ?? 0) == 0
         let main = horizontal ? "horizontalSizing" : "verticalSizing"
         let cross = horizontal ? "verticalSizing" : "horizontalSizing"
         let sizes = source.children.map { $0.base?.frame ?? .zero }
         func start(_ r: CGRect) -> Double { horizontal ? r.minX : r.minY }
         func end(_ r: CGRect) -> Double { horizontal ? r.maxX : r.maxY }
-        let order = sizes.indices.sorted { start(sizes[$0]) < start(sizes[$1]) }
+        let wraps = !inferred && raw["wrappingEnabled"] as? Bool == true
+        var order = sizes.indices.sorted { start(sizes[$0]) < start(sizes[$1]) }
+        if wraps {
+            // Sort within each visual band. Paint order can be reversed and
+            // center-aligned siblings can start at different cross positions.
+            func near(_ i: Int) -> Double { horizontal ? sizes[i].minY : sizes[i].minX }
+            func far(_ i: Int) -> Double { horizontal ? sizes[i].maxY : sizes[i].maxX }
+            let byBand = sizes.indices.sorted { near($0) < near($1) }
+            var band: [Int] = []
+            var limit = -Double.infinity
+            order.removeAll(keepingCapacity: true)
+            for i in byBand {
+                if (source.children[i].item["flexItem"] as? Object)?["ignoreLayout"] as? Bool == true {
+                    order.append(i)
+                    continue
+                }
+                if near(i) >= limit {
+                    order += band.sorted { start(sizes[$0]) < start(sizes[$1]) }
+                    band.removeAll(keepingCapacity: true)
+                    limit = far(i)
+                } else { limit = min(limit, far(i)) }
+                band.append(i)
+            }
+            order += band.sorted { start(sizes[$0]) < start(sizes[$1]) }
+        }
         let alignments: [StackAlignment] = [.leading, .center, .trailing]
         let distributions: [StackDistribution] = [.leading, .center, .trailing, .spaceBetween, .spaceAround, .spaceEvenly]
         func alignment(_ key: String) -> StackAlignment {
@@ -34,6 +58,12 @@ enum SketchLayout {
             alignment: alignment("alignItems"))
         let distribution = raw["justifyContent"] as? Int ?? 0
         layout.distribution = distributions.indices.contains(distribution) ? distributions[distribution] : .leading
+        if wraps {
+            layout.wraps = true
+            layout.lineSpacing = raw["crossAxisGutterGap"] as? Double
+            let lines = raw["alignContent"] as? Int ?? 0
+            layout.lineDistribution = distributions.indices.contains(lines) ? distributions[lines] : .leading
+        }
         let original = source.base?.frame.size ?? node.frame.size
         if inferred {
             // A containing background isn't a sibling to advance past.
@@ -69,6 +99,7 @@ enum SketchLayout {
             pins.fixedWidth = child["horizontalSizing"] as? Int != 2
             pins.fixedHeight = child["verticalSizing"] as? Int != 2
             pins.layoutOrder = position
+            if wraps && (!pins.fixedWidth || !pins.fixedHeight) { pins.wrapBasis = sizes[i].size }
             if node.children[i].kind == .text && (inferred || child["horizontalSizing"] as? Int == 1) {
                 pins.fitsTextWidth = true
             }

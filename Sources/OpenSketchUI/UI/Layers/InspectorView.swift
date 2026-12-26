@@ -159,7 +159,38 @@ struct InspectorView: View {
                 TextField("0", value: Binding(get: { layout.spacing }, set: { value in session.update(node.id) { $0.stackLayout?.spacing = max(0, value) } }), format: .number)
                     .textFieldStyle(.roundedBorder).accessibilityIdentifier("inspector.stackSpacing")
             }
-            Picker(L10n.text("尺寸"), selection: Binding(get: { layout.sizing }, set: { value in session.update(node.id) { $0.stackLayout?.sizing = value } })) {
+            Toggle(L10n.text("自动换行"), isOn: Binding(
+                get: { layout.wraps == true },
+                set: { enabled in session.update(node.id) {
+                    $0.stackLayout?.wraps = enabled
+                    if enabled && layout.sizing == .fit { $0.stackLayout?.sizing = .fixed }
+                }}))
+                .accessibilityIdentifier("inspector.stackWrap")
+            if layout.wraps == true {
+                HStack {
+                    Text(L10n.text("行间距"))
+                    TextField("0", value: Binding(get: { layout.lineSpacing ?? layout.spacing }, set: { value in
+                        session.update(node.id) { $0.stackLayout?.lineSpacing = value }
+                    }), format: .number).textFieldStyle(.roundedBorder)
+                }
+                Picker(L10n.text("行分布"), selection: Binding(get: { layout.lineDistribution ?? .leading }, set: { value in
+                    session.update(node.id) { $0.stackLayout?.lineDistribution = value }
+                })) {
+                    Text(L10n.text("起始")).tag(StackDistribution.leading)
+                    Text(L10n.text("居中")).tag(StackDistribution.center)
+                    Text(L10n.text("结束")).tag(StackDistribution.trailing)
+                    Text(L10n.text("两端分布")).tag(StackDistribution.spaceBetween)
+                    Text(L10n.text("环绕分布")).tag(StackDistribution.spaceAround)
+                    Text(L10n.text("均匀分布")).tag(StackDistribution.spaceEvenly)
+                }
+                Toggle(L10n.text("适应行高"), isOn: Binding(get: { layout.fitCrossAxis == true }, set: { value in
+                    session.update(node.id) { $0.stackLayout?.fitCrossAxis = value }
+                }))
+            }
+            Picker(L10n.text("尺寸"), selection: Binding(get: { layout.sizing }, set: { value in session.update(node.id) {
+                $0.stackLayout?.sizing = value
+                if value == .fit { $0.stackLayout?.wraps = nil }
+            } })) {
                 Text(L10n.text("固定")).tag(StackSizing.fixed)
                 Text(L10n.text("适应")).tag(StackSizing.fit)
                 Text(L10n.text("填充")).tag(StackSizing.fill)

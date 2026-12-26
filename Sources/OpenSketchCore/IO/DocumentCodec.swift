@@ -312,7 +312,12 @@ public enum DocumentCodec {
                 }
                 if let offset = node.style.dashOffset { try number(offset, in: -1e9...1e9, field: "strokeDashOffset") }
                 try node.filter?.validate()
+                if let basis = node.constraints?.wrapBasis {
+                    try number(basis.width, in: 0...1e7, field: "wrapWidth")
+                    try number(basis.height, in: 0...1e7, field: "wrapHeight")
+                }
                 if let layout = node.stackLayout {
+                    if let gap = layout.lineSpacing { try number(gap, in: -1e7...1e7, field: "lineSpacing") }
                     guard node.kind == .frame || node.kind == .group else { throw DocumentCodecError.invalidContent("stackContainer") }
                     for value in [layout.spacing, layout.padding.top, layout.padding.right, layout.padding.bottom, layout.padding.left] {
                         try number(value, in: (layout.distribution == nil ? 0 : -1e7)...1e7, field: "stackSpacing")
