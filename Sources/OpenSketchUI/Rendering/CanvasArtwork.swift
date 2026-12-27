@@ -99,6 +99,7 @@ import OpenSketchCore
     }
 
     func draw(_ key: Key, into output: CGContext, contentBounds: CGRect? = nil,
+              previewOnMiss: (() -> Bool)? = nil,
               background: ((CGContext) -> Void)? = nil, render: (CGContext) -> Void) -> Bool {
         let viewport = key.bounds
         guard !viewport.isEmpty, key.scale > 0, key.scale.isFinite else { return false }
@@ -131,6 +132,7 @@ import OpenSketchCore
             history.removeAll()
         }
 
+        if previewOnMiss?() == true { return true }
         let content = contentBounds.map {
             $0.applying(CGAffineTransform(translationX: key.pan.x, y: key.pan.y)
                 .scaledBy(x: key.zoom, y: key.zoom)).insetBy(dx: -2, dy: -2)

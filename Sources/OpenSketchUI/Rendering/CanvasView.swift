@@ -83,6 +83,7 @@ struct CanvasHost: NSViewRepresentable {
         session.panChanged = { [weak self] in
             guard let self else { return }
             self.clearHover()
+            self.travel.moved { [weak self] in self?.needsDisplay = true }
             self.needsDisplay = true
             if let map = self.overview, !map.isHidden { map.needsDisplay = true }
         }
@@ -132,6 +133,7 @@ struct CanvasHost: NSViewRepresentable {
         if window == nil {
             clearHover()
             artwork.discard()
+            travel.discard()
             filters = FilterRenderer.Cache()
             session.finishInput?()
         }
@@ -143,6 +145,7 @@ struct CanvasHost: NSViewRepresentable {
     }
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        travel.discard()
         artwork.discard()
         if let view = editor as? InlineTextView, let id = textID,
            let world = SceneGeometry.worldTransform(id: id, in: textPreview ?? session.page) {
@@ -202,7 +205,8 @@ struct CanvasHost: NSViewRepresentable {
         setNeedsDisplay(rect.insetBy(dx: -10, dy: -24))
     }
 
-    private let artwork = CanvasArtwork()
+    let artwork = CanvasArtwork()
+    let travel = CanvasTravelPreview()
     private var showsPixelGrid: Bool { session.grid && session.zoom >= 10 }
 
     /// The grid is a view overlay, so opaque frames cannot hide it and it
@@ -299,8 +303,11 @@ struct CanvasHost: NSViewRepresentable {
         // Only the input branch may outgrow its indexed bounds during a draft.
         renderCache.update(session.page)
         let key = artworkKey(for: page, in: graphics)
+        travel.prepare(key, content: renderCache.contentBounds,
+                       enabled: window != nil && renderCache.benefitsFromRaster && textID == nil)
         if !renderCache.benefitsFromRaster || !artwork.draw(key, into: c,
             contentBounds: textID == nil ? renderCache.contentBounds : nil,
+            previewOnMiss: { self.travel.draw(key, into: c) },
             background: { Self.drawBackground(key, in: $0) }, render: { self.drawArtwork(key, in: $0) }) {
             artwork.discard()
             drawArtwork(key, in: c)
