@@ -1,7 +1,7 @@
 import AppKit
 import OpenSketchCore
 
-/// One bounded, native-resolution backing store per canvas. Selection handles,
+/// Bounded, native-resolution viewport history per canvas. Selection handles,
 /// guides, text input and marquee stay live on top of the cached artwork.
 @MainActor final class CanvasArtwork {
     struct Key: Equatable {
@@ -62,11 +62,23 @@ import OpenSketchCore
         let viewport: CGRect
         let image: CGImage
         let coversPage: Bool
+        var bytes: Int { image.bytesPerRow * image.height }
     }
     private var cached: Preview?
+    private var history: [Preview] = []
+    private static let historyBudget = 64 * 1024 * 1024
+    var retainedBytes: Int { history.reduce(cached?.bytes ?? 0) { $0 + $1.bytes } }
+
+    private func promote(_ preview: Preview, retaining previous: Preview?) {
+        cached = preview
+        if let previous { history.append(previous) }
+        while !history.isEmpty && (history.count > 11 || retainedBytes > Self.historyBudget) {
+            history.removeFirst()
+        }
+    }
     private static let pixelLimit: CGFloat = 16_000_000
 
-    func discard() { cached = nil }
+    func discard() { cached = nil; history.removeAll() }
 
     // Keep a guard band for local pans. A fitted page already has all of
     // its artwork in the image, so it only needs the original viewport.
@@ -103,6 +115,22 @@ import OpenSketchCore
             return true
         }
 
+        // Never retain pages across edits, appearance changes or inline drafts.
+        let keep = !changed && moved != nil && key.omittedBranch == nil && previous?.key.omittedBranch == nil
+        if keep {
+            for index in history.indices.reversed() {
+                let old = history[index]
+                guard let shift = key.translation(from: old.key) else { continue }
+                let area = old.key.bounds.offsetBy(dx: shift.x, dy: shift.y)
+                guard area.contains(viewport) || (old.coversPage && background != nil) else { continue }
+                promote(history.remove(at: index), retaining: previous)
+                composite(old, at: area, viewport: viewport, into: output, background: background)
+                return true
+            }
+        } else {
+            history.removeAll()
+        }
+
         let content = contentBounds.map {
             $0.applying(CGAffineTransform(translationX: key.pan.x, y: key.pan.y)
                 .scaledBy(x: key.zoom, y: key.zoom)).insetBy(dx: -2, dy: -2)
@@ -118,7 +146,14 @@ import OpenSketchCore
         } else if editing && !key.samplesBackdrop {
             rect = viewport
         } else {
-            rect = surface(for: key, content: content)
+            var next = surface(for: key, content: content)
+            // If only one edge needs more pixels, leave the other axis
+            // anchored in document space. Avoid drawing two long strips.
+            if keep, !key.samplesBackdrop, let moved, moved.size == next.size {
+                if moved.minX <= viewport.minX && moved.maxX >= viewport.maxX { next.origin.x = moved.minX }
+                if moved.minY <= viewport.minY && moved.maxY >= viewport.maxY { next.origin.y = moved.minY }
+            }
+            rect = next
         }
         let width = ceil(rect.width * key.scale), height = ceil(rect.height * key.scale)
         guard width > 0, height > 0, width * height <= Self.pixelLimit else { return false }
@@ -148,7 +183,7 @@ import OpenSketchCore
         NSGraphicsContext.restoreGraphicsState()
         guard let image = bitmap.makeImage() else { return false }
         let preview = Preview(key: source, viewport: viewport, image: image, coversPage: content.map(rect.contains) ?? false)
-        cached = preview
+        promote(preview, retaining: keep ? previous : nil)
         composite(preview, at: rect, viewport: viewport, into: output, background: background)
         return true
     }
