@@ -232,12 +232,12 @@ struct CanvasHost: NSViewRepresentable {
         c.fill(lines)
     }
 
-    private func drawBackground(_ key: CanvasArtwork.Key, in c: CGContext) {
+    static func drawBackground(_ key: CanvasArtwork.Key, in c: CGContext) {
         c.saveGState()
         defer { c.restoreGState() }
         c.setFillColor(EditorPalette.canvas.cgColor)
         c.fill(c.boundingBoxOfClipPath)
-        guard key.grid, !showsPixelGrid, key.zoom >= 0.25 else { return }
+        guard key.grid, key.zoom < 10, key.zoom >= 0.25 else { return }
         c.translateBy(x: key.pan.x, y: key.pan.y)
         c.scaleBy(x: key.zoom, y: key.zoom)
         let clip = c.boundingBoxOfClipPath
@@ -255,6 +255,11 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     private func drawArtwork(_ key: CanvasArtwork.Key, in c: CGContext) {
+        Self.drawArtwork(key, in: c, renderCache: renderCache, filters: filters, draftBranch: draftBranch)
+    }
+
+    static func drawArtwork(_ key: CanvasArtwork.Key, in c: CGContext, renderCache: CanvasRenderCache,
+                            filters: FilterRenderer.Cache, draftBranch: Set<UUID> = []) {
         drawBackground(key, in: c)
         c.saveGState()
         c.translateBy(x: key.pan.x, y: key.pan.y)
@@ -296,7 +301,7 @@ struct CanvasHost: NSViewRepresentable {
         let key = artworkKey(for: page, in: graphics)
         if !renderCache.benefitsFromRaster || !artwork.draw(key, into: c,
             contentBounds: textID == nil ? renderCache.contentBounds : nil,
-            background: { self.drawBackground(key, in: $0) }, render: { self.drawArtwork(key, in: $0) }) {
+            background: { Self.drawBackground(key, in: $0) }, render: { self.drawArtwork(key, in: $0) }) {
             artwork.discard()
             drawArtwork(key, in: c)
         }
