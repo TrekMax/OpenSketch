@@ -3,6 +3,25 @@ import Foundation
 @testable import OpenSketchCore
 
 struct DocumentEditValidationTests {
+    @Test func validationBudgetMatchesSavedBytesWithAndWithoutImagePooling() throws {
+        for n in 1...5 {
+            var photo = DesignNode(name: "A/B 预览", kind: .rectangle)
+            photo.image = EmbeddedImage(data: Data(repeating: 255, count: n), mimeType: "image/png",
+                                        pixelSize: CGSize(width: 1, height: 1))
+            var doc = DesignDocument(pages: [DesignPage(nodes: [photo])])
+            #expect(try DocumentCodec.validatedByteCount(doc) == DocumentCodec.encode(doc).count)
+            photo.id = UUID()
+            doc.componentDefinitions = [ComponentDefinition(name: "样本", root: photo)]
+            doc.pages.append(DesignPage(name: "Another / page"))
+            if n == 5 {
+                for i in 1...260 {
+                    doc.componentDefinitions.append(ComponentDefinition(name: "item \(i)", root: DesignNode(kind: .group)))
+                }
+            }
+            #expect(try DocumentCodec.validatedByteCount(doc) == DocumentCodec.encode(doc).count)
+        }
+    }
+
     @Test func snapshotChecksFieldsAndFallsBackForStructuralChanges() throws {
         let child = DesignNode(kind: .text, text: "Title")
         let root = DesignNode(kind: .group, children: [child])

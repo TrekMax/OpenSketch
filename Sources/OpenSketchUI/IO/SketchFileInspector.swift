@@ -4,14 +4,14 @@ import Darwin
 
 enum SketchFileInspector {
     static func inspect(_ url: URL) throws -> SketchMetadata {
-        let values = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
-        guard values.isRegularFile == true, values.isSymbolicLink != true, (values.fileSize ?? Int.max) <= 512 * 1024 * 1024 else { throw EditorError.invalid("Sketch 文件超过 512 MiB 或不是普通文件") }
-        return try SketchMetadata.decode(read(url, member: "meta.json", limit: 1_048_576))
+        try SketchMetadata.decode(read(url, member: "meta.json", limit: 1_048_576))
     }
 
     static func read(_ url: URL, member: String, limit: Int) throws -> Data {
-        guard limit > 0, member.range(of: #"^(previews/preview\.png|meta\.json|document\.json|pages/[A-Za-z0-9_-]+\.json|images/[A-Za-z0-9_-]+(\.[A-Za-z0-9]+)?)$"#, options: .regularExpression) != nil,
-              !member.contains("\n") else { throw DocumentCodecError.invalidContent("Sketch reference") }
+        try SketchArchive(url).read(member, limit: limit)
+    }
+
+    static func systemRead(_ url: URL, member: String, limit: Int) throws -> Data {
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/unzip"); process.arguments = ["-p", url.path, member]
         process.standardOutput = pipe; process.standardError = FileHandle.nullDevice

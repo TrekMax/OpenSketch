@@ -7,7 +7,7 @@ struct EditorRootView: View {
     var exportDocument: ((UUID) -> Void)? = nil
     var body: some View {
         let document = workspace.current
-        DocumentEditorView(session: document.session, export: exportDocument.map { action in { action(document.id) } })
+        DocumentEditorView(session: document.session, importing: workspace.importingSketch, export: exportDocument.map { action in { action(document.id) } })
             .id(document.id)
             .environment(\.locale, LanguageSettings.shared.locale)
     }
@@ -16,6 +16,7 @@ struct EditorRootView: View {
 private struct DocumentEditorView: View {
     @Bindable var session: EditorSession
     @State private var showMigration = false
+    let importing: String?
     var export: (() -> Void)?
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
@@ -43,7 +44,13 @@ private struct DocumentEditorView: View {
             HStack(spacing: 0) { LayersSidebar(session: session).frame(width: 220); EditorDivider(); CanvasHost(session: session).frame(maxWidth: .infinity, maxHeight: .infinity); EditorDivider(); InspectorView(session: session, export: export).frame(width: 260) }
             EditorDivider()
             HStack {
-                Text(session.message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if let importing {
+                    ProgressView().controlSize(.small)
+                    Text(L10n.format("正在导入 %@…", importing)).font(.caption).lineLimit(1)
+                        .truncationMode(.middle).accessibilityIdentifier("sketch.importing")
+                } else {
+                    Text(session.message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
                 Spacer()
                 if !session.sketchReport.isEmpty {
                     Button(L10n.text("迁移报告")) { showMigration = true }

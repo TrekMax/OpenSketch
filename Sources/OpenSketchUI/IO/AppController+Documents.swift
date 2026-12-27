@@ -41,7 +41,7 @@ extension AppController {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK else { return }
-        openURLs(panel.urls)
+        queueOpen(panel.urls)
     }
 
     @objc func importSVG(_ sender: Any?) {
@@ -87,17 +87,48 @@ extension AppController {
         } catch { self.error(error, during: url.pathExtension.lowercased() == "sketch" ? .importSketch : .open); return false }
     }
 
-    @discardableResult func openURLs(_ urls: [URL]) -> Bool {
+    /// Preserve the order of mixed multi-file requests and bound the number
+    /// of large imports in memory, including requests arriving from Finder.
+    func queueOpen(_ urls: [URL], reply: ((Bool) -> Void)? = nil) {
+        if openRequests.isEmpty && !urls.contains(where: { $0.pathExtension.lowercased() == "sketch" }) {
+            var succeeded = true
+            for url in urls where !openURL(url) { succeeded = false }
+            reply?(succeeded)
+            return
+        }
+        openRequests.append((urls, reply))
+        guard openRequests.count == 1 else { return }
+        Task {
+            while let request = openRequests.first {
+                let success = await openURLs(request.urls)
+                request.reply?(success)
+                openRequests.removeFirst()
+            }
+        }
+    }
+
+    @discardableResult func openURLs(_ urls: [URL]) async -> Bool {
         var succeeded = true
         for url in urls {
-            if !openURL(url) { succeeded = false }
+            guard url.pathExtension.lowercased() == "sketch" else {
+                if !openURL(url) { succeeded = false }
+                continue
+            }
+            workspace.importingSketch = url.lastPathComponent
+            defer { workspace.importingSketch = nil }
+            do { presentSketch(try await SketchImporter.loadInBackground(url)) }
+            catch {
+                succeeded = false
+                self.error(error, during: .importSketch)
+            }
         }
         return succeeded
     }
 
     public func application(_ sender: NSApplication, openFiles filenames: [String]) {
-        let succeeded = openURLs(filenames.map { URL(fileURLWithPath: $0) })
-        sender.reply(toOpenOrPrint: succeeded ? .success : .failure)
+        queueOpen(filenames.map { URL(fileURLWithPath: $0) }) { succeeded in
+            sender.reply(toOpenOrPrint: succeeded ? .success : .failure)
+        }
     }
 
     public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

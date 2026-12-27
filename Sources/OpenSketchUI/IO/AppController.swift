@@ -9,6 +9,7 @@ import OpenSketchCore
     var protection: DocumentProtection?
     var autosaveTask: Task<Void, Never>?
     var autosaving = false
+    var openRequests: [(urls: [URL], reply: ((Bool) -> Void)?)] = []
     var session: EditorSession { workspace.current.session }
     let appearance = AppAppearance()
     var settingsController: SettingsWindowController?

@@ -63,6 +63,19 @@ import OpenSketchCore
         #expect(try Data(contentsOf: file) == original)
     }
 
+    @Test func openingSketchYieldsToUIBeforePresentingTheCopy() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = try fixture()
+        let app = AppController()
+        let first = app.workspace.currentID
+        let responsive = Task { @MainActor in app.workspace.currentID == first && app.workspace.importingSketch == file.lastPathComponent }
+        let success = await app.openURLs([file])
+        #expect(success)
+        #expect(await responsive.value)
+        #expect(app.workspace.importingSketch == nil)
+        #expect(app.workspace.currentID != first && app.session.document.pages.count == 2)
+    }
+
     @Test func badPageReferenceDoesNotChangeWorkspace() throws {
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = try fixture(ref: "pages/../meta")

@@ -24,6 +24,7 @@ enum DocumentCloseDecision { case save, discard, cancel }
     private(set) var documents: [EditorDocument]
     private(set) var currentID: UUID
     private(set) var isPlaceholder = false
+    var importingSketch: String?
     private var nextUntitledNumber = 2
     var current: EditorDocument { documents.first { $0.id == currentID }! }
 

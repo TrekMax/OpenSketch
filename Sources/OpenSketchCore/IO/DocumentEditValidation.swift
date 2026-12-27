@@ -8,7 +8,7 @@ extension DocumentCodec {
         private let remaining: Int
 
         package init(validating document: DesignDocument) throws {
-            remaining = maximumDataBytes - (try DocumentCodec.encode(document)).count
+            remaining = maximumDataBytes - (try DocumentCodec.validatedByteCount(document))
             snapshot = document
         }
 

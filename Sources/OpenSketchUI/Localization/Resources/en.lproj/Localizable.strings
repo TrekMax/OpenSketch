@@ -444,6 +444,7 @@
 "磁盘上的文档已更改。请另存为新文件。" = "The document changed on disk. Use Save As to save a new file.";
 "部分恢复副本无法读取，已保留在恢复目录中。" = "Some drafts could not be read. They remain in the recovery folder.";
 "请选择恢复目录以外的位置。" = "Choose a location outside the recovery folder.";
+"正在导入 %@…" = "Importing %@…";
 "导入 Sketch…" = "Import Sketch…";
 "Sketch 格式 %d · %d 页" = "Sketch format %d · %d pages";
 "已导入可编辑副本。请核对文字、样式、布局和未支持的图层。" = "Editable copy imported. Review text, styles, layout, and unsupported layers.";

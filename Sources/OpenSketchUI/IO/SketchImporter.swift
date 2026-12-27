@@ -16,6 +16,7 @@ struct SketchImport: Sendable {
 final class SketchImporter {
     private typealias Object = [String: Any]
     private let url: URL
+    private var archive: SketchArchive?
     private let symbols = SketchSymbolIndex()
     private var importantNotices: [String] = []
     private var symbolNotices: [String] = []
@@ -36,7 +37,8 @@ final class SketchImporter {
     private func read(_ member: String, maximum: Int) throws -> Data {
         guard Date() < deadline else { throw EditorError.invalid("Sketch 文件读取超时") }
         guard budget > 0 else { throw DocumentCodecError.limitExceeded("Sketch entry") }
-        let data = try SketchFileInspector.read(url, member: member, limit: min(maximum, budget))
+        guard let archive else { throw invalid }
+        let data = try archive.read(member, limit: min(maximum, budget))
         budget -= data.count
         return data
     }
@@ -48,8 +50,25 @@ final class SketchImporter {
         return json
     }
 
+    /// Expansion is recursive even for ordinary library components. A Swift
+    /// cooperative-pool worker can exhaust its small stack before depth 64.
+    static func loadInBackground(_ url: URL) async throws -> SketchImport {
+        try await withCheckedThrowingContinuation { continuation in
+            let worker = Thread {
+                let result = autoreleasepool { Result { try SketchImporter(url).load() } }
+                continuation.resume(with: result)
+            }
+            worker.name = "OpenSketch.SketchImport"
+            worker.qualityOfService = .userInitiated
+            worker.stackSize = 16 * 1024 * 1024
+            worker.start()
+        }
+    }
+
     func load() throws -> SketchImport {
-        let metadata = try SketchFileInspector.inspect(url)
+        archive = try SketchArchive(url)
+        defer { archive = nil }
+        let metadata = try SketchMetadata.decode(read("meta.json", maximum: 1_048_576))
         let document = try object("document.json")
         guard let refs = document["pages"] as? [Object], !refs.isEmpty,
               refs.count <= DocumentCodec.maximumPageCount else { throw invalid }
@@ -567,17 +586,12 @@ extension AppController {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "sketch") ?? .data]
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        Task {
-            do {
-                let imported = try await Task.detached(priority: .userInitiated) { try SketchImporter(url).load() }.value
-                presentSketch(imported)
-            } catch { self.error(error, during: .importSketch) }
-        }
+        queueOpen([url])
     }
 
     func importSketch(_ url: URL) throws { presentSketch(try SketchImporter(url).load()) }
 
-    private func presentSketch(_ imported: SketchImport) {
+    func presentSketch(_ imported: SketchImport) {
         finishDocumentInput()
         workspace.openCopy(imported.document, title: imported.document.name)
         session.editValidation = imported.validation

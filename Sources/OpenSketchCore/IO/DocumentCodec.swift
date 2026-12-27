@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 public enum DocumentCodecError: Error, Equatable {
     case unsupportedFormat, unsupportedVersion(Int), invalidContent(String), limitExceeded(String)
@@ -15,26 +16,83 @@ public enum DocumentCodec {
     public static let maximumPageCount = 128
     public static let maximumStringBytes = 1024 * 1024
     public static func encode(_ document: DesignDocument) throws -> Data {
-        let images = try validate(document)
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoded(document, images: validate(document))
+    }
+
+    private static func encoded(_ document: DesignDocument, images: ImageTable) throws -> Data {
         let data: Data
         if images.hasDuplicates {
-            // Version 2 keeps node metadata inline and indexes only bitmap bytes.
-            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-            encoder.dataEncodingStrategy = .custom { bytes, encoder in
-                guard let index = images.indices[bytes] else { throw DocumentCodecError.invalidContent("imageResource") }
-                var value = encoder.singleValueContainer()
-                try value.encode(index)
-            }
             var pooled = document
             pooled.version = 2
+            let encoder = pooledEncoder(images)
+            encoder.outputFormatting.insert(.sortedKeys)
             data = try encoder.encode(PooledDocument(document: pooled, imageResources: images.resources.map { $0.base64EncodedString() }))
         } else {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             data = try encoder.encode(document)
         }
         guard data.count <= maximumDataBytes else { throw DocumentCodecError.limitExceeded("dataBytes") }
         return data
+    }
+
+    private static func pooledEncoder(_ images: ImageTable) -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        encoder.dataEncodingStrategy = .custom { bytes, encoder in
+            guard let index = images.indices[bytes] else { throw DocumentCodecError.invalidContent("imageResource") }
+            var value = encoder.singleValueContainer()
+            try value.encode(index)
+        }
+        return encoder
+    }
+
+    /// Compact v2 has no indentation or escaped Base64 slashes. Count its
+    /// envelope once, then each array element and the separating commas.
+    /// All partitions use the same validated resource indices as save().
+    static func validatedByteCount(_ document: DesignDocument) throws -> Int {
+        let images = try validate(document)
+        guard images.hasDuplicates else { return try encoded(document, images: images).count }
+        let pages = document.pages, definitions = document.componentDefinitions
+        var header = document
+        header.version = 2
+        header.pages = []
+        header.componentDefinitions = []
+        let empty = Array(repeating: "", count: images.resources.count)
+        let envelope = try pooledEncoder(images).encode(PooledDocument(document: header, imageResources: empty))
+        var total = envelope.count + images.encodedBytes + max(0, pages.count - 1) + max(0, definitions.count - 1)
+        let workers = definitions.count < 256 ? 1 : min(4, ProcessInfo.processInfo.activeProcessorCount)
+        let results = Mutex<[Result<Int, Error>]>([])
+        let group = DispatchGroup()
+        @Sendable func measure(_ lane: Int) {
+            let result = Result<Int, Error> {
+                let encoder = pooledEncoder(images)
+                var count = 0
+                for i in stride(from: lane, to: pages.count, by: workers) {
+                    count += try encoder.encode(pages[i]).count
+                }
+                for i in stride(from: lane, to: definitions.count, by: workers) {
+                    count += try encoder.encode(definitions[i]).count
+                }
+                return count
+            }
+            results.withLock { $0.append(result) }
+        }
+        for lane in 1..<workers {
+            group.enter()
+            let worker = Thread {
+                defer { group.leave() }
+                measure(lane)
+            }
+            // Deep nested containers require more stack than a dispatch worker.
+            worker.stackSize = 8 * 1024 * 1024
+            worker.start()
+        }
+        measure(0)
+        group.wait()
+        for result in results.withLock({ $0 }) { total += try result.get() }
+        guard total <= maximumDataBytes else { throw DocumentCodecError.limitExceeded("dataBytes") }
+        return total
     }
 
     public static func decode(_ data: Data) throws -> DesignDocument {
