@@ -25,6 +25,23 @@ import OpenSketchCore
         private var entries: [UUID: Entry] = [:]
         private var pixels = 0
 
+        // Instances often share the same PNG. Cache by bytes, never the
+        // layer ID, so replacing an image invalidates it immediately.
+        private(set) var decoded: [Data: CGImage] = [:]
+        private var byteCount = 0
+
+        func remember(_ image: CGImage, data: Data) {
+            let cost = image.bytesPerRow * image.height + data.count
+            let limit = 48 * 1024 * 1024
+            guard cost <= limit else { return }
+            if decoded.count >= 64 || byteCount + cost > limit {
+                decoded.removeAll()
+                byteCount = 0
+            }
+            decoded[data] = image
+            byteCount += cost
+        }
+
         func image(for source: DesignNode, scale: CGFloat) -> CGImage? {
             guard let hit = entries[source.id], hit.scale == scale, hit.source == source else { return nil }
             return hit.image

@@ -4,7 +4,7 @@ import OpenSketchCore
 /// World-space paint bounds for one canvas. Export and effect intermediates
 /// always render the complete subtree in their own coordinate systems.
 @MainActor final class CanvasRenderCache {
-    private var hasBackdrops = false
+    private(set) var hasBackdrops = false
     var benefitsFromRaster: Bool { hasBackdrops || bounds.count >= 250 }
     private var previous: DesignPage?
     private var bounds: [UUID: CGRect] = [:]
@@ -27,6 +27,32 @@ import OpenSketchCore
             dirty = dirty.union(measure(after, parent: .identity))
         }
         return dirty.isInfinite ? nil : dirty
+    }
+
+    /// Compare the last *painted* page with this one. AppKit may coalesce
+    /// several model updates between draws. Filters can spread a change
+    /// across the whole parent, so only descend through unaffected groups.
+    static func damage(from old: DesignPage, to new: DesignPage) -> CGRect? {
+        guard old.nodes.count == new.nodes.count else { return nil }
+        let measure = CanvasRenderCache()
+        func changed(_ a: DesignNode, _ b: DesignNode, _ parent: CGAffineTransform) -> CGRect {
+            guard a != b else { return .null }
+            if !a.children.isEmpty, a.children.count == b.children.count, a.mask == nil, a.filter == nil {
+                var copy = a
+                copy.children = b.children
+                if copy == b {
+                    let world = SceneGeometry.localTransform(for: b).concatenating(parent)
+                    return zip(a.children, b.children).reduce(CGRect.null) {
+                        $0.union(changed($1.0, $1.1, world))
+                    }
+                }
+            }
+            return measure.measure(a, parent: parent).union(measure.measure(b, parent: parent))
+        }
+        let dirty = zip(old.nodes, new.nodes).reduce(CGRect.null) {
+            $0.union(changed($1.0, $1.1, .identity))
+        }
+        return dirty.isInfinite || measure.hasBackdrops ? nil : dirty
     }
 
     private func forget(_ node: DesignNode) {

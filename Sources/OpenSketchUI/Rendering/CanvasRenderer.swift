@@ -52,9 +52,22 @@ import OpenSketchCore
         // Read the completed siblings before isolating this node. Plain
         // containers must not hide their children from backdrop sampling.
         let background = node.style.backdrops == nil ? nil : c.makeImage()
-        let isolate = node.children.isEmpty || node.style.opacity != 1 || node.style.compositeBlend != nil ||
+        // A plain source-over leaf needs no viewport-sized intermediate.
+        // Preserve isolation for paints that blend with each other.
+        let blendsPaints = node.style.shadows != nil || node.style.lowerFills != nil ||
+            node.style.backdrops != nil || (node.style.fillBlend ?? .normal) != .normal
+        let isolate = (node.children.isEmpty && blendsPaints) || node.style.opacity != 1 || node.style.compositeBlend != nil ||
             node.mask != nil || node.filter != nil
-        if isolate { c.beginTransparencyLayer(auxiliaryInfo: nil) }
+        if isolate {
+            if node.children.isEmpty, node.kind != .text, node.filter == nil, node.mask == nil,
+               node.image?.transform == nil, node.image?.viewportSize == nil {
+                let padding = 2 / max(0.001, min(hypot(c.ctm.a, c.ctm.b), hypot(c.ctm.c, c.ctm.d)))
+                let area = localBounds(node).insetBy(dx: -padding, dy: -padding)
+                c.beginTransparencyLayer(in: area, auxiliaryInfo: nil)
+            } else {
+                c.beginTransparencyLayer(auxiliaryInfo: nil)
+            }
+        }
         defer { if isolate { c.endTransparencyLayer() } }
         if let mask = node.mask, MaskRenderer.draw(node, mask: mask, in: c) { return }
         if let filter = node.filter, FilterRenderer.draw(node, filter: filter, in: c, cache: filters) { return }
@@ -79,7 +92,7 @@ import OpenSketchCore
             tinted = MaterialRenderer.backdrop(effects, path: silhouette, source: background, in: c,
                 tint: simple ? node.style.fill : nil, blend: node.style.fillBlend ?? .normal)
         }
-        if !tinted { drawPaints(node, rect: rect, path: path, in: c) }
+        if !tinted { drawPaints(node, rect: rect, path: path, in: c, cache: filters) }
         if node.kind == .frame && node.clipsContent { c.clip(to: rect) }
         let tints = node.style.contentTints
         if tints != nil { c.beginTransparencyLayer(auxiliaryInfo: nil) }
@@ -99,9 +112,21 @@ import OpenSketchCore
         }
     }
 
-    private static func drawPaints(_ node: DesignNode, rect: CGRect, path: CGPath, in c: CGContext) {
+    private static func drawPaints(_ node: DesignNode, rect: CGRect, path: CGPath, in c: CGContext,
+                                   cache: FilterRenderer.Cache?) {
+        func decoded(_ image: EmbeddedImage) -> CGImage? {
+            if let hit = cache?.decoded[image.data], hit.width == Int(image.pixelSize.width),
+               hit.height == Int(image.pixelSize.height) { return hit }
+            guard let source = CGImageSourceCreateWithData(image.data as CFData, nil),
+                  let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any],
+                  info[kCGImagePropertyPixelWidth] as? Int == Int(image.pixelSize.width),
+                  info[kCGImagePropertyPixelHeight] as? Int == Int(image.pixelSize.height),
+                  let bitmap = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+            cache?.remember(bitmap, data: image.data)
+            return bitmap
+        }
         if let image = node.image,
-           let source = CGImageSourceCreateWithData(image.data as CFData, nil), let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil),
+           let cgImage = decoded(image),
            let mapping = try? SVGCoordinates.viewport(CGRect(origin: .zero, size: image.pixelSize), size: image.viewportSize ?? rect.size, aspect: image.preserveAspectRatio) {
             c.saveGState()
             if let v=image.transform {c.concatenate(CGAffineTransform(a:v[0],b:v[1],c:v[2],d:v[3],tx:v[4],ty:v[5]))}
@@ -118,11 +143,7 @@ import OpenSketchCore
                 defer { c.restoreGState() }
                 c.setBlendMode(modes[layer.blend.rawValue])
                 if let pattern = layer.pattern {
-                    guard let source = CGImageSourceCreateWithData(pattern.image.data as CFData, nil),
-                          let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any],
-                          info[kCGImagePropertyPixelWidth] as? Int == Int(pattern.image.pixelSize.width),
-                          info[kCGImagePropertyPixelHeight] as? Int == Int(pattern.image.pixelSize.height),
-                          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
+                    guard let image = decoded(pattern.image) else { return }
                     let box = pattern.destination(in: rect)
                     c.addPath(path)
                     c.clip(using: node.style.evenOddFill == true ? .evenOdd : .winding)

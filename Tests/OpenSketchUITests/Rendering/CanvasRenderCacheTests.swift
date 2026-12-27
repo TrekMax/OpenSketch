@@ -62,8 +62,9 @@ import OpenSketchCore
         let cache = CanvasArtwork()
         let output = try #require(CGContext(data: nil, width: 120, height: 60, bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        let node = DesignNode(kind: .rectangle)
+        let node = DesignNode(kind: .rectangle, frame: CGRect(x: 2, y: 3, width: 10, height: 10))
         let session = EditorSession(document: DesignDocument(pages: [DesignPage(nodes: [node])]))
+        session.pan = .zero // Offscreen changes need no new pixels.
         var paints = 0
         func draw() -> Bool {
             let key = CanvasArtwork.Key(page: session.page, bounds: CGRect(x: 0,y: 0,width: 60,height: 30),

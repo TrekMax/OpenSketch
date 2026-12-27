@@ -249,7 +249,7 @@ struct CanvasHost: NSViewRepresentable {
         let rect = CGRect(origin: aligned(bounds.origin), size: bounds.size)
         return CanvasArtwork.Key(page: page, bounds: rect, pan: aligned(session.pan), zoom: session.zoom,
                                  grid: session.grid, scale: scale, appearance: effectiveAppearance.name,
-                                 omittedBranch: textOverlay?.node.id)
+                                 omittedBranch: textOverlay?.node.id, samplesBackdrop: renderCache.hasBackdrops)
     }
 
     override func draw(_ dirtyRect: NSRect) {
