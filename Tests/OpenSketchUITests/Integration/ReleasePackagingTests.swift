@@ -100,4 +100,89 @@ struct ReleasePackagingTests {
         #expect(corrupt.1.contains("checksum mismatch"))
         #expect(!FileManager.default.fileExists(atPath: other.appendingPathComponent("OpenSketch.app").path))
     }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_RELEASE"] == "1"))
+    func standaloneInstallerUpgradesSameVersionAndRollsBackFailedLaunch() throws {
+        let root = try TestPaths.repositoryRoot()
+        let temp = root.appendingPathComponent("build/安装测试 \(UUID().uuidString)")
+        let files = FileManager.default
+        defer { try? files.removeItem(at: temp) }
+        try files.createDirectory(at: temp, withIntermediateDirectories: true)
+        let package = try execute("/bin/bash", ["scripts/package-release.sh", "local", temp.path], root: root)
+        try #require(package.0 == 0, "\(package.1)")
+        let installer = temp.appendingPathComponent("Install-OpenSketch.command")
+        try #require(files.isExecutableFile(atPath: installer.path))
+        // Keep just the .command, move it, and launch from another working directory.
+        let moved = temp.appendingPathComponent("独立 安装.command")
+        try files.moveItem(at: installer, to: moved)
+        for url in try files.contentsOfDirectory(at: temp, includingPropertiesForKeys: nil)
+            where url.lastPathComponent != moved.lastPathComponent { try files.removeItem(at: url) }
+        let check = try execute(moved.path, ["--check"], root: root)
+        try #require(check.0 == 0, "\(check.1)")
+
+        let destination = temp.appendingPathComponent("Applications")
+        let backups = temp.appendingPathComponent("Backups")
+        let target = destination.appendingPathComponent("OpenSketch.app")
+        try files.createDirectory(at: destination, withIntermediateDirectories: true)
+        // Exercise the real file transaction without addressing LaunchServices or the system folder.
+        func run(_ scenario: String, script: URL? = nil) throws -> (Int32, String) {
+            let transaction = #"""
+            source "$1"
+            request_quit() { [[ "$scenario" != cancel ]]; }
+            app_state() { echo stopped; }
+            launch_app() { [[ "$scenario" != fail ]]; }
+            scenario="$4"
+            install_release "$2" "$3"
+            """#
+            return try execute("/bin/bash", ["-c", transaction, "_", (script ?? moved).path,
+                destination.path, backups.path, scenario], root: root)
+        }
+        func backupList() throws -> [URL] {
+            if !files.fileExists(atPath: backups.path) { return [] }
+            return try files.contentsOfDirectory(at: backups, includingPropertiesForKeys: nil)
+        }
+        let fresh = try run("ok")
+        try #require(fresh.0 == 0, "\(fresh.1)")
+        let lock = destination.appendingPathComponent(".OpenSketch.install.lock")
+        #expect(!files.fileExists(atPath: lock.path), "\(fresh.1)")
+        #expect(try backupList().isEmpty)
+        let marker = "Contents/Resources/old-release.txt"
+        try Data("old".utf8).write(to: target.appendingPathComponent(marker))
+        let sign = try execute("/usr/bin/codesign", ["--force", "--sign", "-", target.path], root: root)
+        try #require(sign.0 == 0, "\(sign.1)")
+        let cancel = try run("cancel")
+        #expect(cancel.0 != 0 && cancel.1.contains("未替换应用"), "\(cancel.1)")
+        #expect(!files.fileExists(atPath: lock.path), "\(cancel.1)")
+        #expect(files.fileExists(atPath: target.appendingPathComponent(marker).path))
+        let failed = try run("fail")
+        #expect(failed.0 != 0 && failed.1.contains("已恢复旧版"), "\(failed.1)")
+        #expect(!files.fileExists(atPath: lock.path), "\(failed.1)")
+        #expect(files.fileExists(atPath: target.appendingPathComponent(marker).path))
+        let update = try run("ok")
+        try #require(update.0 == 0, "\(update.1)")
+        #expect(!files.fileExists(atPath: target.appendingPathComponent(marker).path))
+        let copies = try backupList()
+        #expect(copies.contains { files.fileExists(atPath: $0.appendingPathComponent("OpenSketch.app/" + marker).path) })
+        #expect(try run("ok").0 == 0)
+        #expect(try backupList().count == copies.count)
+        #expect(try execute("/usr/bin/codesign", ["--verify", "--strict", "--deep", target.path], root: root).0 == 0)
+
+        let corrupted = temp.appendingPathComponent("corrupt.command")
+        var contents = try Data(contentsOf: moved)
+        let start = try #require(contents.range(of: Data("# OPENSKETCH_PAYLOAD\n".utf8))?.upperBound)
+        contents[start] = contents[start] == 65 ? 66 : 65
+        try contents.write(to: corrupted)
+        let bad = try execute("/bin/bash", [corrupted.path, "--check"], root: temp)
+        #expect(bad.0 != 0 && bad.1.contains("SHA-256"))
+
+        let other = temp.appendingPathComponent("real.app")
+        try files.moveItem(at: target, to: other)
+        try files.createSymbolicLink(at: target, withDestinationURL: other)
+        #expect(try run("ok").0 != 0)
+        #expect(try files.destinationOfSymbolicLink(atPath: target.path) == other.path)
+        try files.removeItem(at: target)
+        try files.createDirectory(at: target, withIntermediateDirectories: true)
+        #expect(try run("ok").0 != 0)
+        #expect(try files.contentsOfDirectory(atPath: target.path).isEmpty)
+    }
 }

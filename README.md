@@ -30,7 +30,13 @@ open build/OpenSketch.app
 
 构建脚本从当前工具链选择 macOS SDK，并在替换应用包前检查可执行文件的 SDK 和最低系统版本。遇到 SDK 版本错误时，用 `xcrun --sdk macosx --show-sdk-version` 检查当前选择。安装了多个 Xcode 时，可通过 `DEVELOPER_DIR` 为本次构建指定版本。直接运行 `swift build` 不包含这些检查。
 
-运行 `scripts/package-release.sh local` 可为已构建的 Release 应用生成本地 ZIP 与 SHA-256 文件。使用 `scripts/install-local.sh <ZIP路径>` 安装到用户的 Applications 目录，已有同名应用时会停止。只安装自己构建的可信包。生产签名和公证流程见 [M5 开发记录](docs/development/2026-12-26-m5.md)。
+### 一键安装或替换
+
+运行 `scripts/package-release.sh local` 后，双击 `build/releases/Install-OpenSketch.command` 即可安装至 `/Applications/OpenSketch.app`。脚本内嵌本次 Release 的 ZIP，可以单独移动，安装时无需源码、Xcode 或联网。只运行自己构建的可信脚本。本地包为临时签名，未经 Apple 公证，需要当前用户对应用程序目录有写权限。
+
+如果旧版正在运行，请在 OpenSketch 中处理保存提示。取消退出或超过 60 秒仍未退出时，脚本停止替换。旧版会备份至 `~/Library/Application Support/OpenSketch/InstallBackups/` 的独立子目录。新版本通过校验后自动启动。若启动失败且已确认没有运行，脚本自动恢复旧版。相同构建再次执行只会打开应用。
+
+只验证内嵌包可运行 `bash build/releases/Install-OpenSketch.command --check`。对已有的本地 ZIP 和配套校验文件，可执行 `scripts/make-local-installer.sh <ZIP路径>` 在原目录生成安装脚本。原有 `scripts/install-local.sh <ZIP路径>` 仍安装至用户的 Applications 目录，已有同名应用时停止。生产签名和公证流程见 [M5 开发记录](docs/development/2026-12-26-m5.md)。
 
 ## 当前能力
 

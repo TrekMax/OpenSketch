@@ -50,5 +50,9 @@ fi
 codesign --verify --deep --strict "$app"
 ditto -c -k --keepParent "$app" "$stage/$name"
 (cd "$stage" && shasum -a 256 "$name" > "$name.sha256")
+if [[ "$mode" == local ]]; then
+    "$repo/scripts/make-local-installer.sh" "$stage/$name"
+    mv "$stage/Install-OpenSketch.command" "$out/"
+fi
 mv "$stage/$name" "$stage/$name.sha256" "$out/"
 echo "$out/$name"
