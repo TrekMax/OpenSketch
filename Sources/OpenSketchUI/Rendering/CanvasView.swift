@@ -225,19 +225,33 @@ struct CanvasHost: NSViewRepresentable {
         c.fill(lines)
     }
 
-    private func drawArtwork(_ key: CanvasArtwork.Key, in c: CGContext) {
-        EditorPalette.canvas.setFill(); key.bounds.fill()
-        c.saveGState(); c.translateBy(x: key.pan.x, y: key.pan.y); c.scaleBy(x: key.zoom, y: key.zoom)
-        if key.grid && !showsPixelGrid && key.zoom >= 0.25 {
-            c.setFillColor(EditorPalette.grid.cgColor)
-            let step: CGFloat = 20
-            let left = floor(-key.pan.x/key.zoom/step)*step, top = floor(-key.pan.y/key.zoom/step)*step
-            let columns = Int(ceil(key.bounds.width / key.zoom / step)) + 2
-            let rows = Int(ceil(key.bounds.height / key.zoom / step)) + 2
-            if columns * rows <= 50_000 {
-                for x in stride(from: left, through: left+key.bounds.width/key.zoom+step, by: step) { for y in stride(from: top, through: top+key.bounds.height/key.zoom+step, by: step) { c.fill(CGRect(x: x, y: y, width: 1/key.zoom, height: 1/key.zoom)) } }
+    private func drawBackground(_ key: CanvasArtwork.Key, in c: CGContext) {
+        c.saveGState()
+        defer { c.restoreGState() }
+        c.setFillColor(EditorPalette.canvas.cgColor)
+        c.fill(c.boundingBoxOfClipPath)
+        guard key.grid, !showsPixelGrid, key.zoom >= 0.25 else { return }
+        c.translateBy(x: key.pan.x, y: key.pan.y)
+        c.scaleBy(x: key.zoom, y: key.zoom)
+        let clip = c.boundingBoxOfClipPath
+        let step: CGFloat = 20, dot = 1 / key.zoom
+        let columns = ceil(key.bounds.width / key.zoom / step) + 2
+        let rows = ceil(key.bounds.height / key.zoom / step) + 2
+        guard columns * rows <= 50_000, !clip.isEmpty, !clip.isInfinite else { return }
+        c.setFillColor(EditorPalette.grid.cgColor)
+        let left = floor(clip.minX / step) * step, top = floor(clip.minY / step) * step
+        for x in stride(from: left, through: clip.maxX, by: step) {
+            for y in stride(from: top, through: clip.maxY, by: step) {
+                c.fill(CGRect(x: x, y: y, width: dot, height: dot))
             }
         }
+    }
+
+    private func drawArtwork(_ key: CanvasArtwork.Key, in c: CGContext) {
+        drawBackground(key, in: c)
+        c.saveGState()
+        c.translateBy(x: key.pan.x, y: key.pan.y)
+        c.scaleBy(x: key.zoom, y: key.zoom)
         let viewport = c.boundingBoxOfClipPath.insetBy(dx: -2/key.zoom, dy: -2/key.zoom)
         let omitted = key.omittedBranch
         let visible: (UUID) -> Bool = { [renderCache, draftBranch] id in
@@ -273,7 +287,9 @@ struct CanvasHost: NSViewRepresentable {
         // Only the input branch may outgrow its indexed bounds during a draft.
         renderCache.update(session.page)
         let key = artworkKey(for: page, in: graphics)
-        if !renderCache.benefitsFromRaster || !artwork.draw(key, into: c, render: { self.drawArtwork(key, in: $0) }) {
+        if !renderCache.benefitsFromRaster || !artwork.draw(key, into: c,
+            contentBounds: textID == nil ? renderCache.contentBounds : nil,
+            background: { self.drawBackground(key, in: $0) }, render: { self.drawArtwork(key, in: $0) }) {
             artwork.discard()
             drawArtwork(key, in: c)
         }

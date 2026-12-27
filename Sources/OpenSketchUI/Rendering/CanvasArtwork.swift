@@ -1,12 +1,12 @@
 import AppKit
 import OpenSketchCore
 
-/// One viewport-sized backing store per active canvas. Selection handles,
+/// One bounded, native-resolution backing store per canvas. Selection handles,
 /// guides, text input and marquee stay live on top of the cached artwork.
 @MainActor final class CanvasArtwork {
     struct Key: Equatable {
         let page: DesignPage
-        let bounds: CGRect
+        var bounds: CGRect
         let pan: CGPoint
         let zoom: CGFloat
         let grid: Bool
@@ -15,80 +15,157 @@ import OpenSketchCore
         var omittedBranch: UUID? = nil
         var samplesBackdrop = false
 
-        /// A fractional device-pixel translation would resample the previous
-        /// frame. A backdrop may read pixels outside the exposed strips.
-        @MainActor func reuse(from old: Key) -> (offset: CGPoint, dirty: [CGRect])? {
-            guard !samplesBackdrop, bounds == old.bounds, zoom == old.zoom, scale == old.scale,
-                  appearance == old.appearance, grid == old.grid, omittedBranch == old.omittedBranch,
-                  !old.samplesBackdrop, page.id == old.page.id else { return nil }
-            let dx = pan.x - old.pan.x, dy = pan.y - old.pan.y
-            guard abs(dx) < bounds.width, abs(dy) < bounds.height,
-                  [dx, dy, bounds.width, bounds.height].allSatisfy({ ($0 * scale).rounded() == $0 * scale })
+        /// Match the source of the pixels, independently of the viewport offset.
+        func translation(from old: Key) -> CGPoint? {
+            guard zoom == old.zoom, scale == old.scale, appearance == old.appearance,
+                  grid == old.grid, omittedBranch == old.omittedBranch,
+                  samplesBackdrop == old.samplesBackdrop, page.id == old.page.id else { return nil }
+            let dx = (pan.x - old.pan.x) * scale, dy = (pan.y - old.pan.y) * scale
+            // Fit-to-window origins can accumulate a few ulps during scrolling.
+            guard abs(dx - dx.rounded()) < 1e-6, abs(dy - dy.rounded()) < 1e-6 else { return nil }
+            return CGPoint(x: dx.rounded() / scale, y: dy.rounded() / scale)
+        }
+
+        /// Reuse only whole physical pixels. Material samples may depend on
+        /// siblings outside an exposed strip, so those misses need a fresh image.
+        @MainActor func reuse(from old: Key) -> (source: CGRect, dirty: [CGRect])? {
+            guard !samplesBackdrop, let offset = translation(from: old) else { return nil }
+            let source = old.bounds.offsetBy(dx: offset.x, dy: offset.y)
+            let overlap = source.intersection(bounds)
+            guard !overlap.isEmpty,
+                  [source.minX - bounds.minX, source.minY - bounds.minY, source.width, source.height,
+                   bounds.width, bounds.height].allSatisfy({ ($0 * scale).rounded() == $0 * scale })
             else { return nil }
-            if dx == 0, dy == 0 {
-                guard omittedBranch == nil, scale.rounded() == scale, let damage = CanvasRenderCache.damage(from: old.page, to: page)
-                else { return nil }
-                if damage.isNull { return (.zero, []) }
+            if page != old.page {
+                guard source.contains(bounds), omittedBranch == nil, scale.rounded() == scale,
+                      let damage = CanvasRenderCache.damage(from: old.page, to: page) else { return nil }
+                if damage.isNull { return (source, []) }
                 let view = damage.applying(CGAffineTransform(translationX: pan.x, y: pan.y)
                     .scaledBy(x: zoom, y: zoom)).insetBy(dx: -2, dy: -2).integral
-                return (.zero, [view.intersection(bounds)])
+                return (source, [view.intersection(bounds)])
             }
-            guard page == old.page else { return nil }
-            // Separate clips keep the renderer’s bounding-box cull tight
-            // even when scrolling diagonally.
-            let (side, rest) = bounds.divided(atDistance: abs(dx), from: dx > 0 ? .minXEdge : .maxXEdge)
-            let (end, _) = rest.divided(atDistance: abs(dy), from: dy > 0 ? .minYEdge : .maxYEdge)
-            return (CGPoint(x: dx, y: dy), [side, end])
+
+            // The first pan after editing can grow all four edges. Keep
+            // strips disjoint so diagonal movement never paints a corner twice.
+            let (left, rightPart) = bounds.divided(atDistance: overlap.minX - bounds.minX, from: .minXEdge)
+            let (right, middle) = rightPart.divided(atDistance: bounds.maxX - overlap.maxX, from: .maxXEdge)
+            let (top, _) = middle.divided(atDistance: overlap.minY - bounds.minY, from: .minYEdge)
+            let (bottom, _) = middle.divided(atDistance: bounds.maxY - overlap.maxY, from: .maxYEdge)
+            return (source, [left, right, top, bottom])
         }
     }
-    private var cached: (key: Key, image: CGImage)?
+
+    private struct Preview {
+        let key: Key
+        let viewport: CGRect
+        let image: CGImage
+        let coversPage: Bool
+    }
+    private var cached: Preview?
+    private static let pixelLimit: CGFloat = 16_000_000
 
     func discard() { cached = nil }
 
-    func draw(_ key: Key, into output: CGContext, render: (CGContext) -> Void) -> Bool {
-        let rect = key.bounds
-        let width = ceil(rect.width * key.scale), height = ceil(rect.height * key.scale)
-        guard width > 0, height > 0, width * height <= 16_000_000 else { return false }
-        if cached?.key != key {
-            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                  let bitmap = CGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8,
-                                         bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            else { return false }
-            bitmap.translateBy(x: 0, y: height)
-            bitmap.scaleBy(x: key.scale, y: -key.scale)
-            bitmap.translateBy(x: -rect.minX, y: -rect.minY)
-            NSGraphicsContext.saveGraphicsState()
-            NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: true)
-            if let cached, let (offset, dirty) = key.reuse(from: cached.key) {
-                bitmap.saveGState()
-                bitmap.translateBy(x: rect.minX + offset.x, y: rect.maxY + offset.y)
-                bitmap.scaleBy(x: 1 / key.scale, y: -1 / key.scale)
-                bitmap.interpolationQuality = .none
-                bitmap.draw(cached.image, in: CGRect(x: 0, y: 0, width: width, height: height))
-                bitmap.restoreGState()
-                for strip in dirty where !strip.isEmpty {
-                    bitmap.clear(strip)
-                    bitmap.saveGState()
-                    bitmap.clip(to: strip)
-                    render(bitmap)
-                    bitmap.restoreGState()
-                }
-            } else {
-                render(bitmap)
-            }
-            NSGraphicsContext.restoreGraphicsState()
-            guard let image = bitmap.makeImage() else { return false }
-            cached = (key, image)
+    // Keep a guard band for local pans. A fitted page already has all of
+    // its artwork in the image, so it only needs the original viewport.
+    private func surface(for key: Key, content: CGRect?) -> CGRect {
+        let view = key.bounds
+        if let content, view.contains(content) { return view }
+        guard key.omittedBranch == nil, key.scale.rounded() == key.scale else { return view }
+        // Spend at most ~10 MiB on surrounding pixels, also on large displays.
+        let budget = min(Self.pixelLimit, ceil(view.width * key.scale) * ceil(view.height * key.scale) + 2_500_000)
+        var margin = min(128, floor(min(view.width, view.height) / 4))
+        while margin >= 64 {
+            let area = view.insetBy(dx: -margin, dy: -margin)
+            let pixels = ceil(area.width * key.scale) * ceil(area.height * key.scale)
+            if pixels <= budget { return area }
+            margin /= 2
         }
-        guard let image = cached?.image else { return false }
-        output.saveGState()
-        output.translateBy(x: rect.minX, y: rect.minY + height / key.scale)
-        output.scaleBy(x: 1 / key.scale, y: -1 / key.scale)
-        // Only the final native-size copy bypasses interpolation. Images,
-        // material filters and glyphs were sampled inside the backing store.
-        if key.zoom == 1 { output.interpolationQuality = .none }
-        output.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        output.restoreGState()
+        return view
+    }
+
+    func draw(_ key: Key, into output: CGContext, contentBounds: CGRect? = nil,
+              background: ((CGContext) -> Void)? = nil, render: (CGContext) -> Void) -> Bool {
+        let viewport = key.bounds
+        guard !viewport.isEmpty, key.scale > 0, key.scale.isFinite else { return false }
+        // A cache hit doesn't allocate a new surface or move its pixels.
+        // Always translate from the original image, never from a prior blit.
+        let previous = cached.flatMap { $0.viewport == viewport ? $0 : nil }
+        let changed = previous.map { $0.key.page != key.page } ?? false
+        if let previous, !changed, let offset = key.translation(from: previous.key) {
+            let moved = previous.key.bounds.offsetBy(dx: offset.x, dy: offset.y)
+            if moved.contains(viewport) || (previous.coversPage && background != nil) {
+                composite(previous, at: moved, viewport: viewport, into: output, background: background)
+                return true
+            }
+        }
+
+        let content = contentBounds.map {
+            $0.applying(CGAffineTransform(translationX: key.pan.x, y: key.pan.y)
+                .scaledBy(x: key.zoom, y: key.zoom)).insetBy(dx: -2, dy: -2)
+        }
+        // During edits keep the hot surface small. The first edit can copy
+        // the visible portion of an already shifted preview and patch damage.
+        let editing = changed && previous?.key.page.id == key.page.id
+        let rect = editing ? viewport : surface(for: key, content: content)
+        let width = ceil(rect.width * key.scale), height = ceil(rect.height * key.scale)
+        guard width > 0, height > 0, width * height <= Self.pixelLimit else { return false }
+        var source = key
+        source.bounds = rect
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let bitmap = CGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8,
+                                     bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return false }
+        bitmap.translateBy(x: 0, y: height)
+        bitmap.scaleBy(x: key.scale, y: -key.scale)
+        bitmap.translateBy(x: -rect.minX, y: -rect.minY)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: true)
+        if let previous, let (moved, dirty) = source.reuse(from: previous.key) {
+            blit(previous, at: moved, into: bitmap)
+            for strip in dirty where !strip.isEmpty {
+                bitmap.clear(strip)
+                bitmap.saveGState()
+                bitmap.clip(to: strip)
+                render(bitmap)
+                bitmap.restoreGState()
+            }
+        } else {
+            render(bitmap)
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        guard let image = bitmap.makeImage() else { return false }
+        let preview = Preview(key: source, viewport: viewport, image: image, coversPage: content.map(rect.contains) ?? false)
+        cached = preview
+        composite(preview, at: rect, viewport: viewport, into: output, background: background)
         return true
+    }
+
+    private func composite(_ source: Preview, at rect: CGRect, viewport: CGRect, into output: CGContext,
+                           background: ((CGContext) -> Void)?) {
+        output.saveGState()
+        defer { output.restoreGState() }
+        output.clip(to: viewport)
+        if !rect.contains(viewport), let background {
+            // The entire page is cached. Only the canvas and its grid can
+            // appear outside this image, even after a very long pan.
+            output.saveGState()
+            output.addRect(viewport)
+            output.addRect(rect)
+            output.clip(using: .evenOdd)
+            background(output)
+            output.restoreGState()
+        }
+        if rect.intersects(viewport) { blit(source, at: rect, into: output) }
+    }
+
+    private func blit(_ source: Preview, at rect: CGRect, into c: CGContext) {
+        let scale = source.key.scale
+        c.saveGState()
+        defer { c.restoreGState() }
+        c.translateBy(x: rect.minX, y: rect.minY + CGFloat(source.image.height) / scale)
+        c.scaleBy(x: 1 / scale, y: -1 / scale)
+        c.interpolationQuality = .none
+        c.draw(source.image, in: CGRect(x: 0, y: 0, width: source.image.width, height: source.image.height))
     }
 }

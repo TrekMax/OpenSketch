@@ -6,13 +6,18 @@ import OpenSketchCore
 @MainActor final class CanvasRenderCache {
     private(set) var hasBackdrops = false
     var benefitsFromRaster: Bool { hasBackdrops || bounds.count >= 250 }
+    /// Conservative world-space extent, including text overhang and effects.
+    private(set) var contentBounds = CGRect.null
     private var previous: DesignPage?
     private var bounds: [UUID: CGRect] = [:]
 
     /// nil requires a full redraw. A null rect means nothing changed.
     @discardableResult func update(_ page: DesignPage) -> CGRect? {
         if previous == page { return .null }
-        defer { previous = page }
+        defer {
+            previous = page
+            contentBounds = page.nodes.reduce(CGRect.null) { $0.union(bounds[$1.id] ?? .null) }
+        }
         guard !hasBackdrops, let old = previous, old.id == page.id, old.nodes.count == page.nodes.count,
               old.nodes.indices.allSatisfy({ old.nodes[$0].id == page.nodes[$0].id }) else {
             hasBackdrops = false
