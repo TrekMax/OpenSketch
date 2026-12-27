@@ -15,6 +15,7 @@ struct NativeLayerTree: NSViewRepresentable {
         context.coordinator.update()
     }
     static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) {
+        (view.documentView as? NativeLayerOutline)?.clearPreview()
         coordinator.session.finishSidebarRename()
         coordinator.endDrag()
     }

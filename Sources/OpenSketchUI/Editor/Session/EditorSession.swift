@@ -35,6 +35,8 @@ import OpenSketchCore
     var inspectorEdit: InspectorNumberEdit?
     var sidebarRename: SidebarRenameEdit?
     var sidebarLayerDrag: SidebarLayerDrag?
+    // Hover is transient. Deliver it directly instead of invalidating the document UI.
+    @ObservationIgnored var previewSidebarLayer: ((UUID?) -> Void)?
     @ObservationIgnored var sidebarRenameText: (() -> String?)?
     /// Canvas keeps ownership of its callback; callers finish all input owners.
     var finishInput: (() -> Void)? {

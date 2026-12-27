@@ -65,13 +65,27 @@ extension CanvasView {
         setNeedsDisplay(hover.path.boundingBoxOfPath.applying(screenTransform).insetBy(dx: -3, dy: -3))
     }
 
+    // The tree already identifies a precise layer, even inside a component.
+    // Locked layers can be inspected here without making them editable.
+    func previewSidebarLayer(_ id: UUID?) {
+        if id == nil && !hoveringFromSidebar { return }
+        clearHover()
+        guard let id, canHover, session.sidebarLayerDrag == nil, session.sidebarRename == nil,
+              !session.selection.contains(id), let node = session.node(id), node.isVisible,
+              session.ancestors(of: id).allSatisfy(\.isVisible) else { return }
+        hoveringFromSidebar = true
+        hover = CanvasHover(node, session: session)
+        invalidateHover()
+    }
+
     func clearHover() {
+        hoveringFromSidebar = false
         invalidateHover()
         hover = nil
     }
 
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
-    override func mouseExited(with event: NSEvent) { clearHover() }
+    override func mouseExited(with event: NSEvent) { if !hoveringFromSidebar { clearHover() } }
 
     override func mouseMoved(with event: NSEvent) {
         guard canHover, bounds.contains(convert(event.locationInWindow, from: nil)) else {
@@ -84,7 +98,7 @@ extension CanvasView {
             clearHover()
             return
         }
-        guard hover?.id != id else { return }
+        guard hoveringFromSidebar || hover?.id != id else { return }
         clearHover()
         hover = CanvasHover(node, session: session)
         invalidateHover()

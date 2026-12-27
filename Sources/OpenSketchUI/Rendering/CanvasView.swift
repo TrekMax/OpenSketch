@@ -73,6 +73,7 @@ struct CanvasHost: NSViewRepresentable {
             candidate.commit(document: self.session.document)
             return candidate.canUndo
         }
+        session.previewSidebarLayer = { [weak self] id in self?.previewSidebarLayer(id) }
         session.fitCanvas = { [weak self] in self?.fit() }
         session.setCanvasZoom = { [weak self] value in
             guard let self else { return }
@@ -154,6 +155,7 @@ struct CanvasHost: NSViewRepresentable {
     }
     let renderCache = CanvasRenderCache()
     var hover: CanvasHover?
+    var hoveringFromSidebar = false
     var canHover: Bool {
         session.tool == .select && start == nil && precision == nil && pathEditingID == nil && textID == nil
     }

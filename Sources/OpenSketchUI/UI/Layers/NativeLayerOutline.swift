@@ -4,8 +4,85 @@ import AppKit
     var menuForItem: ((LayerTreeItem) -> NSMenu?)?
     var renameSelection: (() -> Void)?
     var deleteSelection: (() -> Void)?
+    var preview: ((UUID?) -> Void)?
+    private(set) var previewRow = -1
+    private var pointer: CGPoint?
+    // Keep our observers separate from the outline's own scrolling observers.
+    private let tracking = TrackingNotifications()
+
+    @MainActor private final class TrackingNotifications: NSObject {
+        weak var outline: NativeLayerOutline?
+        @objc func resigned(_ note: Notification) { outline?.clearPreview() }
+        @objc func scrolled(_ note: Notification) { outline?.updatePreview() }
+    }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow,
+            .mouseMoved, .mouseEnteredAndExited], owner: self, userInfo: nil))
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        clearPreview()
+        let center = NotificationCenter.default
+        center.removeObserver(tracking)
+        tracking.outline = self
+        guard let window, let clip = enclosingScrollView?.contentView else { return }
+        center.addObserver(tracking, selector: #selector(TrackingNotifications.resigned(_:)),
+                           name: NSWindow.didResignKeyNotification, object: window)
+        clip.postsBoundsChangedNotifications = true
+        center.addObserver(tracking, selector: #selector(TrackingNotifications.scrolled(_:)),
+                           name: NSView.boundsDidChangeNotification, object: clip)
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseMoved(with event: NSEvent) {
+        pointer = event.locationInWindow
+        updatePreview()
+        super.mouseMoved(with: event)
+    }
+    override func mouseExited(with event: NSEvent) {
+        clearPreview()
+        super.mouseExited(with: event)
+    }
+    func clearPreview() {
+        pointer = nil
+        setPreview(row: -1, id: nil)
+    }
+
+    // A trackpad scroll can move a different row under a stationary cursor.
+    private func updatePreview() {
+        guard let pointer else { return }
+        let point = convert(pointer, from: nil)
+        let index = row(at: point)
+        guard visibleRect.contains(point), index >= 0,
+              let id = (item(atRow: index) as? LayerTreeItem)?.id else {
+            setPreview(row: -1, id: nil)
+            return
+        }
+        setPreview(row: index, id: id)
+    }
+    private func setPreview(row: Int, id: UUID?) {
+        guard row != previewRow else { return }
+        let previous = previewRow
+        previewRow = row
+        for index in [previous, row] where index >= 0 && index < numberOfRows {
+            let cell = view(atColumn: 0, row: index, makeIfNecessary: false) as? LayerTreeCell
+            cell?.setHovered(index == row)
+            setNeedsDisplay(rect(ofRow: index))
+        }
+        preview?(id)
+    }
+
     override func drawBackground(inClipRect clipRect: NSRect) {
         super.drawBackground(inClipRect: clipRect)
+        if previewRow >= 0, previewRow < numberOfRows, !isRowSelected(previewRow) {
+            let box = rect(ofRow: previewRow).insetBy(dx: 1, dy: 0)
+            NSColor.labelColor.withAlphaComponent(0.065).setFill()
+            NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7).fill()
+        }
         let visibleRows = rows(in: clipRect)
         guard visibleRows.location != NSNotFound, visibleRows.length > 0 else { return }
         let guides = NSBezierPath()

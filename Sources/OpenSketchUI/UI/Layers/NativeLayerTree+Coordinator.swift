@@ -24,8 +24,8 @@ extension NativeLayerTree {
             tree.headerView = nil
             tree.style = .plain
             tree.backgroundColor = .clear
-            tree.rowHeight = 32
-            tree.intercellSpacing = NSSize(width: 0, height: 4)
+            tree.rowHeight = 25
+            tree.intercellSpacing = NSSize(width: 0, height: 2)
             tree.indentationPerLevel = 14
             // Expanding a deeper level must not push trailing controls outside the sidebar.
             tree.autoresizesOutlineColumn = false
@@ -42,6 +42,7 @@ extension NativeLayerTree {
             tree.delegate = self
             tree.target = self
             tree.doubleAction = #selector(renameClicked(_:))
+            tree.preview = { [weak session] id in session?.previewSidebarLayer?(id) }
             tree.menuForItem = { [weak self] in self?.menu(for: $0) }
             tree.deleteSelection = { [weak session] in session?.deleteSelection() }
             tree.renameSelection = { [weak self] in
@@ -65,6 +66,7 @@ extension NativeLayerTree {
             guard let tree else { return }
             synchronizing = true
             defer { synchronizing = false }
+            if page != session.page || session.sidebarRename != nil { tree.clearPreview() }
             if let old = page, old.id == session.page.id, old != session.page {
                 // Preserve expansion, scrolling and field editors for scalar edits.
                 func refresh(_ before: [DesignNode], _ after: [DesignNode]) -> Bool {
@@ -115,11 +117,12 @@ extension NativeLayerTree {
             for row in rows.location..<NSMaxRange(rows) {
                 if tree.item(atRow: row) as? LayerTreeItem === footer,
                    let label = tree.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSTextField {
+                    label.isHidden = dragID == nil
                     label.stringValue = L10n.text("↳  移到页面根层级")
                 }
                 guard let item = tree.item(atRow: row) as? LayerTreeItem,
                       let cell = tree.view(atColumn: 0, row: row, makeIfNecessary: false) as? LayerTreeCell else { continue }
-                cell.configure(item: item, session: session)
+                cell.configure(item: item, session: session, hovered: tree.previewRow == row)
             }
         }
 
@@ -141,6 +144,7 @@ extension NativeLayerTree {
             let identifier = NSUserInterfaceItemIdentifier(item.id == nil ? "footer" : "layerCell")
             if item.id == nil {
                 let label = NSTextField(labelWithString: L10n.text("↳  移到页面根层级"))
+                label.isHidden = dragID == nil
                 label.font = .systemFont(ofSize: 11)
                 label.textColor = .secondaryLabelColor
                 label.setAccessibilityIdentifier("layer.drop.pageEnd")
@@ -148,7 +152,8 @@ extension NativeLayerTree {
             }
             let cell = outlineView.makeView(withIdentifier: identifier, owner: self) as? LayerTreeCell ?? LayerTreeCell()
             cell.identifier = identifier
-            cell.configure(item: item, session: session)
+            let row = outlineView.row(forItem: item)
+            cell.configure(item: item, session: session, hovered: row >= 0 && tree?.previewRow == row)
             return cell
         }
         func outlineView(_ outlineView: NSOutlineView, rowViewForItem item: Any) -> NSTableRowView? { LayerTreeSelectionRow() }
@@ -164,11 +169,13 @@ extension NativeLayerTree {
         }
         func outlineViewItemDidCollapse(_ notification: Notification) {
             guard !synchronizing, let id = (notification.userInfo?["NSObject"] as? LayerTreeItem)?.id else { return }
+            tree?.clearPreview()
             collapsed.insert(id)
             tree?.needsDisplay = true
         }
         func outlineViewItemDidExpand(_ notification: Notification) {
             guard !synchronizing, let id = (notification.userInfo?["NSObject"] as? LayerTreeItem)?.id else { return }
+            tree?.clearPreview()
             collapsed.remove(id)
             tree?.needsDisplay = true
         }
@@ -188,7 +195,9 @@ extension NativeLayerTree {
             let ids = items.compactMap { ($0 as? LayerTreeItem)?.id }
             guard ids.count == items.count, let id = ids.first,
                   let request = session.beginSidebarLayerDrag(id) else { return false }
+            tree?.clearPreview()
             dragID = request.id
+            updateDropHint()
             draggedRows = Set(ids)
             return true
         }
@@ -245,6 +254,14 @@ extension NativeLayerTree {
             if session.sidebarLayerDrag?.id == dragID { session.sidebarLayerDrag = nil }
             dragID = nil
             draggedRows = []
+            updateDropHint()
+        }
+
+        private func updateDropHint() {
+            guard let tree else { return }
+            let row = tree.row(forItem: footer)
+            guard row >= 0 else { return }
+            tree.view(atColumn: 0, row: row, makeIfNecessary: false)?.isHidden = dragID == nil
         }
 
         private func rename(_ id: UUID) {
@@ -298,6 +315,6 @@ extension NativeLayerTree {
         guard isSelected else { return }
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         (dark ? NSColor.white.withAlphaComponent(0.12) : EditorPalette.accent).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 0), xRadius: 5, yRadius: 5).fill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 0), xRadius: 7, yRadius: 7).fill()
     }
 }
