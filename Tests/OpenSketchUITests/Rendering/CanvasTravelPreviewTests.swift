@@ -160,3 +160,31 @@ extension CanvasTravelPreviewTests {
         #expect(!view.travel.isPending && !view.travel.isReady)
     }
 }
+
+extension CanvasTravelPreviewTests {
+    @Test func editingDuringScrollStillSchedulesFullQualityOutsideDirtyRect() async throws {
+        let nodes = (0..<250).map { i in
+            DesignNode(kind: .rectangle, frame: CGRect(x: 40 * i, y: 10, width: 18, height: 20),
+                       style: NodeStyle(fill: .black))
+        }
+        let (session, view, window) = CanvasNavigationTests().host(nodes)
+        defer { window.contentView = nil; window.close() }
+        session.zoom = 1
+        session.pan = .zero
+        let c = try CanvasTravelTests().surface(540, 360)
+        try await warm(view, in: c)
+        session.pan.x = -800
+        var redraws = 0
+        view.travel.moved { redraws += 1 }
+        draw(view, in: c)
+        // AppKit may only ask for the edited layer before the settle timer fires.
+        // The remainder of the window is still a lower-resolution preview.
+        session.document.pages[0].nodes[20].style.fill = .white
+        c.saveGState()
+        c.clip(to: CGRect(x: 0, y: 0, width: 40, height: 50))
+        draw(view, in: c)
+        c.restoreGState()
+        try await Task.sleep(for: .milliseconds(240))
+        #expect(redraws == 1)
+    }
+}

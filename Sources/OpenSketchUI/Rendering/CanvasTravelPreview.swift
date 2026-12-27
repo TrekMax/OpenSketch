@@ -20,10 +20,16 @@ import OpenSketchCore
     }
 
     func discard() {
-        pending?.cancel()
-        pending = nil
         settle?.cancel()
         settle = nil
+        invalidateSnapshot()
+    }
+
+    // A model change can cause a partial redraw while other areas still
+    // show a moving preview. Preserve the pending full-window repaint.
+    private func invalidateSnapshot() {
+        pending?.cancel()
+        pending = nil
         image = nil
         appearance = nil
         request = nil
@@ -45,14 +51,14 @@ import OpenSketchCore
         guard enabled, let executable, key.omittedBranch == nil,
               content.width * key.zoom + 4 > key.bounds.width ||
               content.height * key.zoom + 4 > key.bounds.height else {
-            if request != nil { discard() }
+            if request != nil { invalidateSnapshot() }
             return
         }
         // Panning, hover, selection and window movement do not change the snapshot.
         if let request, request.bounds == content, request.zoom == key.zoom,
            request.scale == key.scale, request.grid == key.grid,
            appearance == key.appearance, page == key.page { return }
-        discard()
+        invalidateSnapshot()
         let next = CanvasPreviewRequest(bounds: content, zoom: key.zoom, scale: key.scale,
                                         grid: key.grid, dark: Self.dark(key.appearance))
         guard next.layout != nil else { return }
