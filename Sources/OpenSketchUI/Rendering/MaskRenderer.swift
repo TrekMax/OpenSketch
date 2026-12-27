@@ -5,10 +5,20 @@ import OpenSketchCore
     private static let space = CGColorSpace(name: CGColorSpace.sRGB)!
 
     static func draw(_ node: DesignNode, mask: NodeMask, in destination: CGContext) -> Bool {
-        let region = mask.region
+        var region = mask.region
         guard region.width > 0, region.height > 0, region.width.isFinite, region.height.isFinite else { return false }
         let ctm = destination.ctm
-        let scale = min(max(0.25, max(hypot(ctm.a, ctm.b), hypot(ctm.c, ctm.d))), 4,
+        let requested = max(0.25, max(hypot(ctm.a, ctm.b), hypot(ctm.c, ctm.d)))
+        // A large offscreen stencil should not consume the sampling budget
+        // for the small part of a zoomed-in artboard that is actually visible.
+        if requested > 4 {
+            let visible = destination.boundingBoxOfClipPath
+            guard region.intersects(visible) else { return true }
+            if !visible.isInfinite {
+                region = region.intersection(visible.insetBy(dx: -2, dy: -2).integral)
+            }
+        }
+        let scale = min(requested, 24,
                         4096 / region.width, 4096 / region.height, sqrt(16_000_000 / (region.width * region.height)))
         let width = max(1, Int(ceil(region.width * scale))), height = max(1, Int(ceil(region.height * scale)))
         func render(_ nodes: [DesignNode]) -> CGContext? {

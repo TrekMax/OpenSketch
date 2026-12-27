@@ -214,6 +214,18 @@ import OpenSketchCore
             canvas.finishText(commit:false)
             let cancelled = try image(canvas)
             #expect(Bool(cancelled == before))
+            session.zoom = 10
+            session.pan = CGPoint(x: 220 - point.x * session.zoom, y: 150 - point.y * session.zoom)
+            canvas.refreshCanvas()
+            session.grid = false
+            let plain = try image(canvas)
+            session.grid = true
+            let zoomed = try image(canvas)
+            #expect(Bool(plain != zoomed))
+            canvas.beginText(label.id)
+            let editing = try image(canvas)
+            #expect(Bool(editing == zoomed))
+            canvas.finishText(commit: false)
             #expect(!session.isDirty && !session.canUndo)
         }
     }

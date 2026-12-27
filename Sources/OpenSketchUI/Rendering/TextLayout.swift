@@ -2,6 +2,30 @@ import AppKit
 import CoreText
 import OpenSketchCore
 
+/// At inspection zoom draw the actual outlines at TextKit's shaped glyph
+/// positions. Keep its font substitution, line breaking, bidi order and kerning.
+private final class OutlineLayoutManager: NSLayoutManager {
+    override func showCGGlyphs(_ glyphs: UnsafePointer<CGGlyph>, positions: UnsafePointer<CGPoint>,
+                               count: Int, font: NSFont, textMatrix: CGAffineTransform,
+                               attributes: [NSAttributedString.Key: Any], in context: CGContext) {
+        if CTFontGetSymbolicTraits(font).contains(.traitColorGlyphs) {
+            super.showCGGlyphs(glyphs, positions: positions, count: count, font: font,
+                               textMatrix: textMatrix, attributes: attributes, in: context)
+            return
+        }
+        let path = CGMutablePath()
+        for i in 0..<count {
+            guard let glyph = CTFontCreatePathForGlyph(font, glyphs[i], nil) else { continue }
+            var transform = textMatrix
+            transform.tx = positions[i].x
+            transform.ty = positions[i].y
+            path.addPath(glyph, transform: transform)
+        }
+        context.addPath(path)
+        context.fillPath()
+    }
+}
+
 @MainActor enum TextLayout {
     static func attributes(_ node: DesignNode) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
@@ -65,7 +89,9 @@ import OpenSketchCore
             CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: node.text, attributes: attributes(node))), context)
             return
         }
-        let (storage, manager, container) = layout(node)
+        let ctm = NSGraphicsContext.current?.cgContext.ctm ?? .identity
+        let magnified = max(hypot(ctm.a, ctm.b), hypot(ctm.c, ctm.d)) >= 6
+        let (storage, manager, container) = layout(node, manager: magnified ? OutlineLayoutManager() : NSLayoutManager())
         withExtendedLifetime(storage) { let range = manager.glyphRange(for: container); manager.drawBackground(forGlyphRange: range, at: .zero); manager.drawGlyphs(forGlyphRange: range, at: .zero) }
     }
 }

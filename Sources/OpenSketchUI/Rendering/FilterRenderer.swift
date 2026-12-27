@@ -51,7 +51,9 @@ import OpenSketchCore
         // Match the output scale up to a bounded 16M-pixel intermediate.
         let ctm = destination.ctm
         let requested = max(0.25, max(hypot(ctm.a, ctm.b), hypot(ctm.c, ctm.d)))
-        let scale = min(requested, 4, 4096 / region.width, 4096 / region.height,
+        // Retain full device resolution at 1000% on Retina while bounding
+        // the whole source region needed by offset and blur primitives.
+        let scale = min(requested, 24, 4096 / region.width, 4096 / region.height,
                         sqrt(16_000_000 / (region.width * region.height)))
         let width = max(1, Int(ceil(region.width * scale))), height = max(1, Int(ceil(region.height * scale)))
         func composite(_ image: CGImage) {
