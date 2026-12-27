@@ -824,10 +824,25 @@ struct CanvasHost: NSViewRepresentable {
         if textID == nil { finishGesture() }
         return super.resignFirstResponder()
     }
+    private static let wheelLineSize: CGSize = {
+        let reference = NSScrollView()
+        return CGSize(width: reference.horizontalLineScroll, height: reference.verticalLineScroll)
+    }()
+
     override func scrollWheel(with event: NSEvent) {
+        if event.modifierFlags.contains(.command) {
+            zoom(to: session.zoom * exp(-event.scrollingDeltaY / 100), anchor: convert(event.locationInWindow, from: nil))
+            return
+        }
+        // AppKit has already applied the user's scrolling direction. Pan is
+        // the content translation, in screen points, independent of zoom.
+        let unit = event.hasPreciseScrollingDeltas ? CGSize(width: 1, height: 1) : Self.wheelLineSize
+        let dx = event.scrollingDeltaX * unit.width, dy = event.scrollingDeltaY * unit.height
+        guard dx != 0 || dy != 0 else { return }
         session.finishInput?()
-        if event.modifierFlags.contains(.command) { zoom(to: session.zoom * exp(-event.scrollingDeltaY/100), anchor: convert(event.locationInWindow, from: nil)) }
-        else { session.pan.x -= event.scrollingDeltaX; session.pan.y -= event.scrollingDeltaY }; needsDisplay = true
+        clearHover()
+        session.pan = CGPoint(x: session.pan.x + dx, y: session.pan.y + dy)
+        needsDisplay = true
     }
     override func magnify(with event: NSEvent) { session.finishInput?(); zoom(to: session.zoom*(1+event.magnification), anchor: convert(event.locationInWindow, from: nil)) }
     func zoom(to value: CGFloat, anchor: CGPoint) { session.finishInput?(); let z = min(10,max(0.01,value)); let ratio = z/session.zoom; session.pan = CGPoint(x: anchor.x-(anchor.x-session.pan.x)*ratio, y: anchor.y-(anchor.y-session.pan.y)*ratio); session.zoom = z; needsDisplay = true }
