@@ -15,10 +15,11 @@ import OpenSketchCore
         var omittedBranch: UUID? = nil
         var samplesBackdrop = false
 
-        /// Match the source of the pixels, independently of the viewport offset.
+        /// Map the old sampling region into the current viewport. Callers
+        /// check the page contents and inline-edit branch before reusing pixels.
         func translation(from old: Key) -> CGPoint? {
             guard zoom == old.zoom, scale == old.scale, appearance == old.appearance,
-                  grid == old.grid, omittedBranch == old.omittedBranch,
+                  grid == old.grid,
                   samplesBackdrop == old.samplesBackdrop, page.id == old.page.id else { return nil }
             let dx = (pan.x - old.pan.x) * scale, dy = (pan.y - old.pan.y) * scale
             // Fit-to-window origins can accumulate a few ulps during scrolling.
@@ -29,7 +30,8 @@ import OpenSketchCore
         /// Reuse only whole physical pixels. Material samples may depend on
         /// siblings outside an exposed strip, so those misses need a fresh image.
         @MainActor func reuse(from old: Key) -> (source: CGRect, dirty: [CGRect])? {
-            guard !samplesBackdrop, let offset = translation(from: old) else { return nil }
+            guard !samplesBackdrop, omittedBranch == old.omittedBranch,
+                  let offset = translation(from: old) else { return nil }
             let source = old.bounds.offsetBy(dx: offset.x, dy: offset.y)
             let overlap = source.intersection(bounds)
             guard !overlap.isEmpty,
@@ -92,12 +94,13 @@ import OpenSketchCore
         // Always translate from the original image, never from a prior blit.
         let previous = cached.flatMap { $0.viewport == viewport ? $0 : nil }
         let changed = previous.map { $0.key.page != key.page } ?? false
-        if let previous, !changed, let offset = key.translation(from: previous.key) {
-            let moved = previous.key.bounds.offsetBy(dx: offset.x, dy: offset.y)
-            if moved.contains(viewport) || (previous.coversPage && background != nil) {
-                composite(previous, at: moved, viewport: viewport, into: output, background: background)
-                return true
-            }
+        let moved = previous.flatMap { preview in
+            key.translation(from: preview.key).map { preview.key.bounds.offsetBy(dx: $0.x, dy: $0.y) }
+        }
+        if let previous, let moved, !changed, previous.key.omittedBranch == key.omittedBranch,
+           moved.contains(viewport) || (previous.coversPage && background != nil) {
+            composite(previous, at: moved, viewport: viewport, into: output, background: background)
+            return true
         }
 
         let content = contentBounds.map {
@@ -107,7 +110,16 @@ import OpenSketchCore
         // During edits keep the hot surface small. The first edit can copy
         // the visible portion of an already shifted preview and patch damage.
         let editing = changed && previous?.key.page.id == key.page.id
-        let rect = editing ? viewport : surface(for: key, content: content)
+        let rect: CGRect
+        if key.samplesBackdrop, let moved, moved.contains(viewport) {
+            // Cropping the blur input to the viewport would change its edge
+            // pixels while typing or cancelling. Rerender the same world area.
+            rect = moved
+        } else if editing && !key.samplesBackdrop {
+            rect = viewport
+        } else {
+            rect = surface(for: key, content: content)
+        }
         let width = ceil(rect.width * key.scale), height = ceil(rect.height * key.scale)
         guard width > 0, height > 0, width * height <= Self.pixelLimit else { return false }
         var source = key

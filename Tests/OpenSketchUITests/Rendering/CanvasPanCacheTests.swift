@@ -42,7 +42,8 @@ import Testing
         #expect(renders <= 2)
     }
 
-    private func probe(_ page: DesignPage, name: String, steps: Int, fit: Bool, stride: Int32 = 5) throws {
+    private func probe(_ page: DesignPage, name: String, steps: Int, fit: Bool,
+                       stride: Int32 = 5, halfCycle: Int = 12) throws {
         let (session, view, window) = CanvasNavigationTests().host(page.nodes)
         defer { window.close() }
         let size = CGSize(width: 720, height: 600)
@@ -62,7 +63,7 @@ import Testing
             let start = CFAbsoluteTimeGetCurrent()
             autoreleasepool {
                 if step > 0 {
-                    view.scrollWheel(with: ((step - 1) / 12).isMultiple(of: 2) ? positive : negative)
+                    view.scrollWheel(with: ((step - 1) / halfCycle).isMultiple(of: 2) ? positive : negative)
                 }
                 view.refreshCanvas()
                 view.draw(view.bounds)
@@ -74,7 +75,9 @@ import Testing
         times.sort()
         print("Pan probe", name, "backdrops", view.renderCache.hasBackdrops, "first/median/P95/max ms",
               cold, times[steps/2], times[Int(Double(steps - 1) * 0.95)], times.last!)
-        if steps.isMultiple(of: 24) { #expect(session.pan == before) }
+        if steps.isMultiple(of: 2 * halfCycle) {
+            #expect(hypot(session.pan.x - before.x, session.pan.y - before.y) < 1e-6)
+        }
         #expect(!session.isDirty && !session.canUndo)
     }
 
@@ -84,6 +87,7 @@ import Testing
         let page = try SketchImporter(URL(fileURLWithPath: path)).load().document.pages[0]
         try probe(page, name: "RTOS 111%", steps: 72, fit: false)
         try probe(page, name: "RTOS fit", steps: 48, fit: true)
+        try probe(page, name: "RTOS 111% long", steps: 120, fit: false, stride: -16, halfCycle: 60)
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_IOS26_KIT"] != nil))
@@ -198,5 +202,35 @@ extension CanvasPanCacheTests {
         let dirty = try draw(pan)
         #expect(dirty.contains(CGRect(x: 54, y: 38, width: 24, height: 24)))
         #expect(dirty.width < 50 && dirty.height < 50)
+    }
+}
+
+extension CanvasPanCacheTests {
+    @Test func backdropSamplingRectRemainsStableWhenEditingAndCancellingAfterPan() throws {
+        let cache = CanvasArtwork()
+        let viewport = CGRect(x: 0, y: 0, width: 540, height: 360)
+        let output = try context(viewport.size)
+        let label = DesignNode(kind: .text, frame: CGRect(x: 10, y: 10, width: 80, height: 25), text: "Label")
+        var page = DesignPage(nodes: [label])
+        var pan = CGPoint.zero
+        func render(omitting: UUID? = nil) throws -> CGRect {
+            let key = CanvasArtwork.Key(page: page, bounds: viewport, pan: pan, zoom: 1.25, grid: false,
+                                        scale: 2, appearance: .aqua, omittedBranch: omitting, samplesBackdrop: true)
+            var sample = CGRect.null
+            let drawn = cache.draw(key, into: output) { bitmap in
+                sample = bitmap.boundingBoxOfClipPath.offsetBy(dx: -pan.x, dy: -pan.y)
+            }
+            try #require(drawn)
+            return sample
+        }
+        let initial = try render()
+        pan.x = 24
+        #expect(try render().isNull)
+        page.nodes[0].text = "Other"
+        #expect(try render() == initial)
+        page.nodes[0].text = label.text
+        #expect(try render() == initial)
+        #expect(try render(omitting: label.id) == initial)
+        #expect(try render() == initial)
     }
 }
