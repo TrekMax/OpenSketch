@@ -79,6 +79,7 @@ extension CanvasView {
     }
 
     func clearHover() {
+        highlightTitle(nil)
         hoveringFromSidebar = false
         invalidateHover()
         hover = nil
@@ -90,6 +91,10 @@ extension CanvasView {
     override func mouseMoved(with event: NSEvent) {
         guard canHover, bounds.contains(convert(event.locationInWindow, from: nil)) else {
             clearHover()
+            return
+        }
+        if let label = title(at: convert(event.locationInWindow, from: nil)) {
+            if hoveredTitle != label.id { clearHover(); highlightTitle(label) }
             return
         }
         let point = world(event)

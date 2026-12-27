@@ -154,6 +154,8 @@ struct CanvasHost: NSViewRepresentable {
         return CGPoint(x: (p.x - pan.x) / session.zoom, y: (p.y - pan.y) / session.zoom)
     }
     let renderCache = CanvasRenderCache()
+    let titles = BoardTitles()
+    var hoveredTitle: UUID?
     var hover: CanvasHover?
     var hoveringFromSidebar = false
     var canHover: Bool {
@@ -178,7 +180,7 @@ struct CanvasHost: NSViewRepresentable {
         guard !damage.isNull else { return }
         let rect = damage.applying(CGAffineTransform(translationX: state.pan.x, y: state.pan.y)
             .scaledBy(x: state.zoom, y: state.zoom))
-        setNeedsDisplay(rect.insetBy(dx: -10, dy: -10))
+        setNeedsDisplay(rect.insetBy(dx: -10, dy: -24))
     }
 
     private let artwork = CanvasArtwork()
@@ -294,10 +296,22 @@ struct CanvasHost: NSViewRepresentable {
         drawPrecision(in: c)
         drawPathEditingOverlay(in: c)
         c.restoreGState()
+        titles.draw(in: self, dirty: dirtyRect)
         if session.page.nodes.isEmpty { (L10n.text("开始设计\n选择上方工具，然后在画布中拖动") as NSString).draw(in: CGRect(x: 40, y: 35, width: 340, height: 70), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor.secondaryLabelColor]) }
     }
     override func mouseDown(with event: NSEvent) {
         clearHover()
+        if session.tool == .select, pathEditingID == nil,
+           let label = title(at: convert(event.locationInWindow, from: nil)) {
+            session.finishInput?()
+            window?.makeFirstResponder(self)
+            session.selectLayer(label.id, extending: event.clickCount == 1 && event.modifierFlags.contains(.shift))
+            if event.clickCount == 2 {
+                session.startSidebarRename(.layer(pageID: session.pageID, nodeID: label.id))
+            }
+            needsDisplay = true
+            return
+        }
         let point = world(event)
         if session.tool == .pen {
             if creationTool == .pen {
