@@ -154,10 +154,39 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     private let artwork = CanvasArtwork()
+    private var showsPixelGrid: Bool { session.grid && session.zoom >= 10 }
+
+    /// The grid is a view overlay, so opaque frames cannot hide it and it
+    /// never enters exports, material samples or the cached artwork.
+    private func drawPixelGrid(in c: CGContext) {
+        let clip = c.boundingBoxOfClipPath
+        guard !clip.isEmpty, !clip.isInfinite else { return }
+        c.saveGState()
+        defer { c.restoreGState() }
+        c.setShouldAntialias(false)
+        c.setFillColor(CGColor(red: 0.41, green: 0.49, blue: 0.61, alpha: 0.25))
+        let pixel = c.convertToUserSpace(CGSize(width: 1, height: 1))
+        var lines = [CGRect]()
+        // Align in device space so fractional panning does not soften a line.
+        for x in stride(from: floor(clip.minX), through: ceil(clip.maxX), by: 1) {
+            var p = c.convertToDeviceSpace(CGPoint(x: x, y: 0))
+            p.x.round()
+            lines.append(CGRect(x: c.convertToUserSpace(p).x, y: clip.minY,
+                                width: abs(pixel.width), height: clip.height))
+        }
+        for y in stride(from: floor(clip.minY), through: ceil(clip.maxY), by: 1) {
+            var p = c.convertToDeviceSpace(CGPoint(x: 0, y: y))
+            p.y.round()
+            lines.append(CGRect(x: clip.minX, y: c.convertToUserSpace(p).y,
+                                width: clip.width, height: abs(pixel.height)))
+        }
+        c.fill(lines)
+    }
+
     private func drawArtwork(_ page: DesignPage, in c: CGContext) {
         EditorPalette.canvas.setFill(); bounds.fill()
         c.saveGState(); c.translateBy(x: session.pan.x, y: session.pan.y); c.scaleBy(x: session.zoom, y: session.zoom)
-        if session.grid && session.zoom >= 0.25 {
+        if session.grid && !showsPixelGrid && session.zoom >= 0.25 {
             c.setFillColor(EditorPalette.grid.cgColor)
             let step: CGFloat = 20
             let left = floor(-session.pan.x/session.zoom/step)*step, top = floor(-session.pan.y/session.zoom/step)*step
@@ -192,6 +221,7 @@ struct CanvasHost: NSViewRepresentable {
         c.translateBy(x: session.pan.x, y: session.pan.y)
         c.scaleBy(x: session.zoom, y: session.zoom)
         textOverlay?.draw(in: c)
+        if showsPixelGrid { drawPixelGrid(in: c) }
         if canHover { hover?.draw(in: c, zoom: session.zoom) }
         for id in session.selection {
             guard let n = session.node(id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: textPreview ?? page) else { continue }
