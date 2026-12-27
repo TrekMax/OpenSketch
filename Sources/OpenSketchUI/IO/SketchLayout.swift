@@ -1,8 +1,54 @@
-import Foundation
+import AppKit
 import OpenSketchCore
 
 enum SketchLayout {
     typealias Object = SketchLayer.Object
+
+    /// Preserve fixed-size edge controls and auto-width captions when
+    /// older freeform symbols are resized (the legacy mask is inverted).
+    static func pinnedChild(_ node: DesignNode, source: SketchLayer, from old: CGSize, to size: CGSize) -> DesignNode? {
+        let item = source.item
+        guard item["hasExplicitConstraints"] as? Bool == true else { return nil }
+        if source.type == "group", old.height == size.height {
+            // A nested freeform group can be a wrapper around fixed,
+            // left-pinned artwork. Scaling the wrapper squashes every child.
+            let leftPinned = !source.children.isEmpty && source.children.allSatisfy {
+                $0.item["horizontalPins"] as? Int == 1 &&
+                    ($0.item["resizingConstraint"] as? Int ?? 63) & 2 == 0
+            }
+            if leftPinned { return node }
+            if node.stackLayout?.sizing == .fit, node.stackLayout?.axis == .horizontal,
+               item["horizontalPins"] as? Int == 1, size.width < old.width,
+               node.children.count == 2, node.children[0].kind == .text,
+               node.children[1].kind != .text, node.children[0].frame.maxX <= node.children[1].frame.minX {
+                // Keep the left inset, trailing icon and gap. Only the
+                // label's slot can absorb the change in remaining width.
+                let available = size.width - node.frame.minX
+                guard available > 0 else { return nil }
+                let width = min(available, node.frame.width * available / (old.width - node.frame.minX))
+                let label = node.children[0]
+                let string = NSAttributedString(string: label.text, attributes: [.font: FontWeights.font(label)])
+                let line = CTLineCreateWithAttributedString(string)
+                let ink = ceil(CTLineGetTypographicBounds(line, nil, nil, nil) - CTLineGetTrailingWhitespaceWidth(line))
+                let delta = min(node.frame.width - width, max(0, label.frame.width - ink))
+                guard node.frame.width - delta <= available else { return nil }
+                var row = node
+                row.frame.size.width -= delta
+                row.children[0].frame.size.width -= delta
+                row.children[1].frame.origin.x -= delta
+                return row
+            }
+        }
+        guard let mask = item["resizingConstraint"] as? Int, mask & 16 == 0,
+              mask & 2 == 0 || item["horizontalSizing"] as? Int == 1,
+              let h = item["horizontalPins"] as? Int, h == 1 || h == 4,
+              let v = item["verticalPins"] as? Int, [0, 1, 4].contains(v) else { return nil }
+        var part = node
+        if h == 4 { part.frame.origin.x += size.width - old.width }
+        if v != 1 { part.frame.origin.y += (size.height - old.height) * (v == 4 ? 1 : 0.5) }
+        part.constraints = NodeConstraints(pinLeft: h == 1, pinRight: h == 4, pinTop: v == 1, pinBottom: v == 4)
+        return part
+    }
 
     /// A four-edge pinned freeform group can carry an inset background and
     /// a fixed-size pointer. Scale neither the insets nor the corner paths.

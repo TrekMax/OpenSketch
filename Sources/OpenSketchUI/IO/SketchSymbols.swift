@@ -13,6 +13,13 @@ final class SketchLayer {
     var type: String { item["_class"] as? String ?? "?" }
     var name: String { item["name"] as? String ?? type }
     var symbol: String { item["symbolID"] as? String ?? "" }
+    // Legacy freeform masters can retain a canvas-only fill even when
+    // the newer instance flag is set. Frame backgrounds are independent.
+    var includesInstanceBackground: Bool {
+        if item["groupBehavior"] as? Int == 0, item["includeBackgroundColorInExport"] as? Bool == false,
+           item["hasBackgroundColor"] == nil { return false }
+        return item["includeBackgroundColorInInstance"] as? Bool != false
+    }
     var objectID: String { item["do_objectID"] as? String ?? "" }
 
     init(_ item: Object, children: [SketchLayer]) {

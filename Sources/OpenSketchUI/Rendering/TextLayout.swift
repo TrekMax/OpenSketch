@@ -89,6 +89,10 @@ private final class OutlineLayoutManager: NSLayoutManager {
             CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: node.text, attributes: attributes(node))), context)
             return
         }
+        if node.text.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) }),
+           NSFont(name: node.fontName, size: node.fontSize) == nil {
+            NSGraphicsContext.current?.cgContext.setShouldSmoothFonts(false)
+        }
         let ctm = NSGraphicsContext.current?.cgContext.ctm ?? .identity
         let magnified = max(hypot(ctm.a, ctm.b), hypot(ctm.c, ctm.d)) >= 6
         let (storage, manager, container) = layout(node, manager: magnified ? OutlineLayoutManager() : NSLayoutManager())

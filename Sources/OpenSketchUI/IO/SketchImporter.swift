@@ -87,7 +87,7 @@ final class SketchImporter {
         }
         var pages: [DesignPage] = []
         for (name, layers) in sources {
-            let nodes = try layers.compactMap { try expand($0) }
+            let nodes = try siblings(layers) { try expand($0) }
             var size = CGSize(width: 1440, height: 900)
             for layer in nodes {
                 size.width = max(size.width, layer.frame.maxX)
@@ -112,6 +112,15 @@ final class SketchImporter {
     private func note(_ name: String, _ feature: String) {
         if notices.count < 200 { notices.append("\(name.prefix(100)) · \(feature.prefix(80))") }
         else if notices.count == 200 { notices.append("…") }
+    }
+
+    private func siblings(_ layers: [SketchLayer], expand: (SketchLayer) throws -> DesignNode?) rethrows -> [DesignNode] {
+        var masks = SketchShapes.MaskChain()
+        return try layers.compactMap { layer in
+            guard var node = try expand(layer) else { return nil }
+            if !masks.apply(layer, to: &node) { note(layer.name, "mask") }
+            return node
+        }
     }
 
     private func expand(_ layer: SketchLayer, depth: Int = 1, stack: [String] = [],
@@ -149,7 +158,7 @@ final class SketchImporter {
                 overrideCount += raw.count + inherited.count
                 guard overrideCount <= 500_000 else { throw DocumentCodecError.limitExceeded("Sketch overrides") }
                 let overrides = SketchOverrides(raw, inherited: inherited) { symbolNote(layer.name, $0) }
-                node.children = try source.children.compactMap {
+                node.children = try siblings(source.children) {
                     try expand($0, depth: depth + 1, stack: stack + [key], scope: overrides, template: template && master)
                 }
                 if let unused = overrides.unused { symbolNote(layer.name, "overrideTarget " + unused) }
@@ -173,9 +182,9 @@ final class SketchImporter {
                             if node.style.contentTints == nil {
                                 paintSource = source.item
                                 node.style.contentTints = base.style.contentTints
-                                includeBackground = source.item["includeBackgroundColorInInstance"] as? Bool != false
+                                includeBackground = source.includesInstanceBackground
                             }
-                            if source.item["includeBackgroundColorInInstance"] as? Bool != false {
+                            if source.includesInstanceBackground {
                                 node.style.fill = base.style.fill
                                 node.style.fillPattern = base.style.fillPattern
                                 node.style.linearGradient = base.style.linearGradient
@@ -192,8 +201,22 @@ final class SketchImporter {
             }
         } else if node.kind == .group || node.kind == .frame {
             if layer.type == "symbolMaster" { symbolNote(layer.name, "missingSymbolID") }
-            node.children = try layer.children.compactMap {
+            node.children = try siblings(layer.children) {
                 try expand($0, depth: depth + 1, stack: stack, scope: scope, template: template)
+            }
+        }
+        if layer.type == "shapeGroup" {
+            if let path = SketchShapes.compound(layer.children, node.children) {
+                node.kind = .path
+                node.path = path
+                node.children = []
+                node.style.evenOddFill = (layer.item["style"] as? Object)?["windingRule"] as? Int == 1 ? true : nil
+            } else {
+                // Never paint the group's bounding rectangle as a silhouette.
+                note(node.name, "shapeGroup")
+                node.removeBackgroundPaints()
+                node.style.stroke = nil
+                node.style.strokeGradient = nil
             }
         }
         if !instance, !node.children.isEmpty {
@@ -213,7 +236,7 @@ final class SketchImporter {
         }
         if template && master {
             node.omitsBackgroundOnExport = false
-            if layer.item["includeBackgroundColorInInstance"] as? Bool == false {
+            if !layer.includesInstanceBackground {
                 node.removeBackgroundPaints()
             }
         }
@@ -249,6 +272,11 @@ final class SketchImporter {
                 continue
             }
             guard size != node.frame.size else { continue }
+            if source.children.count == node.children.count,
+               let fixed = SketchLayout.pinnedChild(child, source: source.children[i], from: size, to: node.frame.size) {
+                node.children[i] = fixed
+                continue
+            }
             if source.children.indices.contains(i),
                let pinned = SketchLayout.resizedPlate(child, source: source.children[i],
                                                       from: size, to: node.frame.size) {
@@ -316,6 +344,29 @@ final class SketchImporter {
         }
     }
 
+    private func gradient(_ layer: Object, item: Object, opacity: Double) throws -> OpenSketchCore.LinearGradient? {
+        guard let raw = layer["gradient"] as? Object, let kind = raw["gradientType"] as? Int,
+              kind == 0 || kind == 1, let stops = raw["stops"] as? [Object],
+              let start = point(raw["from"]), let end = point(raw["to"]) else { return nil }
+        var paint = LinearGradient(start: start, end: end, stops: try stops.map {
+            guard var c = color($0["color"]), let position = $0["position"] as? Double else { throw invalid }
+            c.alpha *= opacity
+            return GradientStop(position: position, color: c)
+        })
+        if kind == 1 {
+            guard let frame = item["frame"] as? Object, let w = frame["width"] as? Double,
+                  let h = frame["height"] as? Double else { return nil }
+            let x = (end.x - start.x) * w, y = (end.y - start.y) * h
+            let radius = hypot(x, y)
+            let ratio = raw["elipseLength"] as? Double ?? 1
+            let factor = ratio > 0 ? ratio : 1
+            let a = radius > 0 ? x / radius : 1, b = radius > 0 ? y / radius : 0
+            paint.radial = RadialGradientGeometry(center: .zero, focus: .zero, radius: radius,
+                transform: [a, b, -b * factor, a * factor, start.x * w, start.y * h])
+        }
+        return paint
+    }
+
     private func installFills(_ item: Object, overrides: Object, name: String, on paint: inout NodeStyle,
                               includeBackground: Bool = true) throws {
         let styles = item["style"] as? Object
@@ -356,14 +407,7 @@ final class SketchImporter {
                 let pattern = ImagePattern(image: image, mode: mode,
                                            scale: layer["patternTileScale"] as? Double ?? 1, opacity: opacity)
                 paints.append(FillLayer(pattern: pattern, blend: blend ?? .normal))
-            } else if type == 1, let gradient = layer["gradient"] as? Object,
-                      gradient["gradientType"] as? Int == 0, let stops = gradient["stops"] as? [Object],
-                      let start = point(gradient["from"]), let end = point(gradient["to"]) {
-                let gradient = LinearGradient(start: start, end: end, stops: try stops.map {
-                    guard var c = color($0["color"]), let position = $0["position"] as? Double else { throw invalid }
-                    c.alpha *= opacity
-                    return GradientStop(position: position, color: c)
-                })
+            } else if type == 1, let gradient = try gradient(layer, item: item, opacity: opacity) {
                 paints.append(FillLayer(gradient: gradient, blend: blend ?? .normal))
             } else { note(name, "fill.\(type)") }
         }
@@ -388,11 +432,11 @@ final class SketchImporter {
         case "artboard": kind = .frame
         case "symbolMaster": kind = clips ? .frame : .group
         case "symbolInstance": kind = .group
-        case "shapeGroup": kind = .group; note(name, type)
+        case "shapeGroup": kind = .group
         case "rectangle", "bitmap": kind = .rectangle
         case "oval": kind = .ellipse
         case "text": kind = .text
-        case "shapePath": kind = .path
+        case "shapePath", "polygon", "star": kind = .path
         default: note(name, type); return nil
         }
         guard let f = item["frame"] as? Object, let x = f["x"] as? Double, let y = f["y"] as? Double,
@@ -407,9 +451,14 @@ final class SketchImporter {
         if let enabled = (style[key] as? [Object])?.filter({ $0["isEnabled"] as? Bool != false }),
            let layer = enabled.last {
             if enabled.count > 1 { note(name, key) }
+            let opacity = (layer["contextSettings"] as? Object)?["opacity"] as? Double ?? 1
             if (layer["fillType"] as? Int ?? 0) == 0, var c = color(layer["color"]) {
-                c.alpha *= (layer["contextSettings"] as? Object)?["opacity"] as? Double ?? 1
+                c.alpha *= opacity
                 paint.stroke = c
+            } else if layer["fillType"] as? Int == 1 {
+                paint.strokeGradient = try gradient(layer, item: item, opacity: opacity)
+            }
+            if paint.stroke != nil || paint.strokeGradient != nil {
                 paint.strokeWidth = layer["thickness"] as? Double ?? 1
                 if let raw = layer["position"] as? Int, raw != 0 {
                     paint.strokePosition = StrokePosition(rawValue: raw)
@@ -425,7 +474,6 @@ final class SketchImporter {
             paint.cornerRadii = radii
         } else if Set(radii).count > 1 { note(name, "corners") }
         if (corners?["smoothing"] as? Double ?? 0) > 0 { note(name, "corners") }
-        if item["hasClippingMask"] as? Bool == true { note(name, "mask") }
         if let mode = context?["blendMode"] as? Int, mode != 0 {
             paint.compositeBlend = FillBlend(rawValue: mode)
             if paint.compositeBlend == nil { note(name, "blendMode") }
@@ -442,6 +490,9 @@ final class SketchImporter {
         try installEffects(style, on: &result)
         let flipX = item["isFlippedHorizontal"] as? Bool == true
         let flipY = item["isFlippedVertical"] as? Bool == true
+        // Sketch flips the rotated layer. Our local affine is applied
+        // before rotation, so one reflection reverses the rotation sign.
+        if flipX != flipY { result.rotation.negate() }
         if flipX || flipY { result.affineTransform = [flipX ? -1 : 1, 0, 0, flipY ? -1 : 1, flipX ? w : 0, flipY ? h : 0] }
         if kind == .text {
             guard let text = item["attributedString"] as? Object, let string = text["string"] as? String else { throw invalid }
@@ -464,12 +515,40 @@ final class SketchImporter {
                 result.style.fill = color(attrs?["MSAttributedStringColorAttribute"]) ?? .black
             }
             if runs.count > 1 { note(name, "richText") }
-        } else if kind == .path {
-            result.path = try path(points, size: frame.size, closed: item["isClosed"] as? Bool ?? false)
+            // A missing CJK font can turn a single-line label into two lines
+            // with the last characters outside Sketch's fixed height.
+            if item["verticalSizing"] as? Int == 1, h <= 1.45 * result.fontSize,
+               string.count <= 256, !string.contains(where: { $0.isNewline }),
+               string.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) }),
+               NSFont(name: result.fontName, size: result.fontSize) == nil {
+                let line = NSAttributedString(string: string, attributes: [.font: FontWeights.font(result)])
+                let width = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(line), nil, nil, nil)
+                if w > 1, width > w, w >= 0.8 * width {
+                    result.fontSize *= (w - 0.5) / width
+                    note(name, "font.substitution")
+                }
+            }
+        } else if kind == .path || (type == "rectangle" && isEditedRectangle(points)) {
+            result.kind = .path
+            let closed = item["isClosed"] as? Bool ?? (type != "shapePath")
+            result.path = try path(points, size: frame.size, closed: closed)
+            if closed, type != "shapePath", radii.contains(where: { $0 > 0 }),
+               let rounded = SketchShapes.rounded(result.path, radii: radii) {
+                result.path = rounded
+            }
         } else if type == "bitmap" {
             guard let ref = (item["image"] as? Object)?["_ref"] as? String, ref.hasPrefix("images/") else { throw invalid }
             guard let image = try bitmap(ref) else { note(name, "bitmap"); return nil }
             result.image = image
+            if let controls = style["colorControls"] as? Object, controls["isEnabled"] as? Bool == true,
+               let saturation = controls["saturation"] as? Double, saturation != 1 {
+                let t = 1 - saturation
+                let r = 0.2126 * t, g = 0.7152 * t, b = 0.0722 * t
+                var matrix = FilterPrimitive(kind: .colorMatrix)
+                matrix.values = [r + saturation, g, b, 0, 0, r, g + saturation, b, 0, 0,
+                                 r, g, b + saturation, 0, 0, 0, 0, 0, 1, 0]
+                result.filter = layerBlur([matrix] + (result.filter?.primitives ?? []), size: frame.size, name: name)
+            }
         }
         return result
     }
@@ -557,6 +636,21 @@ final class SketchImporter {
         guard pair.count == 2, let x = Double(pair[0].trimmingCharacters(in: .whitespaces)),
               let y = Double(pair[1].trimmingCharacters(in: .whitespaces)) else { return nil }
         return CGPoint(x: x, y: y)
+    }
+
+    // Edited Sketch rectangles may have three points or slanted sides.
+    // Tiny floating-point deviations still describe a native rectangle.
+    private func isEditedRectangle(_ points: [Object]) -> Bool {
+        guard !points.isEmpty else { return false }
+        guard points.count == 4 else { return true }
+        var corners = Set<Int>()
+        for item in points {
+            guard let p = point(item["point"]), abs(p.x - p.x.rounded()) < 0.00001,
+                  abs(p.y - p.y.rounded()) < 0.00001, (0...1).contains(p.x.rounded()),
+                  (0...1).contains(p.y.rounded()) else { return true }
+            corners.insert(Int(p.x.rounded()) + 2 * Int(p.y.rounded()))
+        }
+        return corners.count != 4
     }
 
     private func path(_ points: [Object], size: CGSize, closed: Bool) throws -> VectorPath {
