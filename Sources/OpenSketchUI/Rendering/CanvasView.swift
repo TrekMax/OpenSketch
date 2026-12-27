@@ -125,7 +125,33 @@ struct CanvasHost: NSViewRepresentable {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
     }
-    func world(_ event: NSEvent) -> CGPoint { let p = convert(event.locationInWindow, from: nil); return CGPoint(x: (p.x-session.pan.x)/session.zoom, y: (p.y-session.pan.y)/session.zoom) }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        artwork.discard()
+        if let view = editor as? InlineTextView, let id = textID,
+           let world = SceneGeometry.worldTransform(id: id, in: textPreview ?? session.page) {
+            view.place(size: view.bounds.size, transform: world.concatenating(screenTransform))
+        }
+        needsDisplay = true
+    }
+
+    // Retain fractional scroll input in the session. Hit testing and the
+    // insertion point use the same physical pixel grid as the artwork.
+    private var screenPan: CGPoint {
+        guard session.zoom == 1, window != nil else { return session.pan }
+        let p = convertToBacking(session.pan)
+        return convertFromBacking(CGPoint(x: p.x.rounded(), y: p.y.rounded()))
+    }
+
+    var screenTransform: CGAffineTransform {
+        let pan = screenPan
+        return CGAffineTransform(translationX: pan.x, y: pan.y).scaledBy(x: session.zoom, y: session.zoom)
+    }
+
+    func world(_ event: NSEvent) -> CGPoint {
+        let p = convert(event.locationInWindow, from: nil), pan = screenPan
+        return CGPoint(x: (p.x - pan.x) / session.zoom, y: (p.y - pan.y) / session.zoom)
+    }
     let renderCache = CanvasRenderCache()
     var hover: CanvasHover?
     var canHover: Bool {
@@ -183,42 +209,60 @@ struct CanvasHost: NSViewRepresentable {
         c.fill(lines)
     }
 
-    private func drawArtwork(_ page: DesignPage, in c: CGContext) {
-        EditorPalette.canvas.setFill(); bounds.fill()
-        c.saveGState(); c.translateBy(x: session.pan.x, y: session.pan.y); c.scaleBy(x: session.zoom, y: session.zoom)
-        if session.grid && !showsPixelGrid && session.zoom >= 0.25 {
+    private func drawArtwork(_ key: CanvasArtwork.Key, in c: CGContext) {
+        EditorPalette.canvas.setFill(); key.bounds.fill()
+        c.saveGState(); c.translateBy(x: key.pan.x, y: key.pan.y); c.scaleBy(x: key.zoom, y: key.zoom)
+        if key.grid && !showsPixelGrid && key.zoom >= 0.25 {
             c.setFillColor(EditorPalette.grid.cgColor)
             let step: CGFloat = 20
-            let left = floor(-session.pan.x/session.zoom/step)*step, top = floor(-session.pan.y/session.zoom/step)*step
-            let columns = Int(ceil(bounds.width / session.zoom / step)) + 2
-            let rows = Int(ceil(bounds.height / session.zoom / step)) + 2
+            let left = floor(-key.pan.x/key.zoom/step)*step, top = floor(-key.pan.y/key.zoom/step)*step
+            let columns = Int(ceil(key.bounds.width / key.zoom / step)) + 2
+            let rows = Int(ceil(key.bounds.height / key.zoom / step)) + 2
             if columns * rows <= 50_000 {
-                for x in stride(from: left, through: left+bounds.width/session.zoom+step, by: step) { for y in stride(from: top, through: top+bounds.height/session.zoom+step, by: step) { c.fill(CGRect(x: x, y: y, width: 1/session.zoom, height: 1/session.zoom)) } }
+                for x in stride(from: left, through: left+key.bounds.width/key.zoom+step, by: step) { for y in stride(from: top, through: top+key.bounds.height/key.zoom+step, by: step) { c.fill(CGRect(x: x, y: y, width: 1/key.zoom, height: 1/key.zoom)) } }
             }
         }
-        let viewport = c.boundingBoxOfClipPath.insetBy(dx: -2/session.zoom, dy: -2/session.zoom)
-        let omitted = textOverlay?.node.id
+        let viewport = c.boundingBoxOfClipPath.insetBy(dx: -2/key.zoom, dy: -2/key.zoom)
+        let omitted = key.omittedBranch
         let visible: (UUID) -> Bool = { [renderCache, draftBranch] id in
             id != omitted && (draftBranch.contains(id) || renderCache.includes(id, in: viewport))
         }
-        for node in page.nodes { CanvasRenderer.draw(node, in: c, visible: visible, filters: filters) }
+        for node in key.page.nodes { CanvasRenderer.draw(node, in: c, visible: visible, filters: filters) }
         c.restoreGState()
     }
 
+    private func artworkKey(for page: DesignPage, in graphics: NSGraphicsContext) -> CanvasArtwork.Key {
+        let c = graphics.cgContext
+        // A screen display list may record in points even on a Retina window.
+        // Align both origins before rasterizing so the final copy is 1:1.
+        let contextScale = hypot(c.ctm.a, c.ctm.b)
+        let scale = max(contextScale, graphics.isDrawingToScreen ? window?.backingScaleFactor ?? 0 : 0)
+        func aligned(_ point: CGPoint) -> CGPoint {
+            guard session.zoom == 1, c.ctm.b == 0, c.ctm.c == 0, contextScale > 0 else { return point }
+            let p = c.convertToDeviceSpace(point)
+            let ratio = scale / contextScale
+            return c.convertToUserSpace(CGPoint(x: (p.x * ratio).rounded() / ratio,
+                                                 y: (p.y * ratio).rounded() / ratio))
+        }
+        let rect = CGRect(origin: aligned(bounds.origin), size: bounds.size)
+        return CanvasArtwork.Key(page: page, bounds: rect, pan: aligned(session.pan), zoom: session.zoom,
+                                 grid: session.grid, scale: scale, appearance: effectiveAppearance.name,
+                                 omittedBranch: textOverlay?.node.id)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
-        guard let c = NSGraphicsContext.current?.cgContext else { return }
+        guard let graphics = NSGraphicsContext.current else { return }
+        let c = graphics.cgContext
         let page = textOverlay == nil ? (textPreview ?? session.page) : session.page
         // Only the input branch may outgrow its indexed bounds during a draft.
         renderCache.update(session.page)
-        let key = CanvasArtwork.Key(page: page, bounds: bounds, pan: session.pan, zoom: session.zoom,
-                                    grid: session.grid, scale: hypot(c.ctm.a, c.ctm.b), appearance: effectiveAppearance.name,
-                                    omittedBranch: textOverlay?.node.id)
-        if !renderCache.benefitsFromRaster || !artwork.draw(key, into: c, render: { self.drawArtwork(page, in: $0) }) {
+        let key = artworkKey(for: page, in: graphics)
+        if !renderCache.benefitsFromRaster || !artwork.draw(key, into: c, render: { self.drawArtwork(key, in: $0) }) {
             artwork.discard()
-            drawArtwork(page, in: c)
+            drawArtwork(key, in: c)
         }
         c.saveGState()
-        c.translateBy(x: session.pan.x, y: session.pan.y)
+        c.translateBy(x: key.pan.x, y: key.pan.y)
         c.scaleBy(x: session.zoom, y: session.zoom)
         textOverlay?.draw(in: c)
         if showsPixelGrid { drawPixelGrid(in: c) }
@@ -747,9 +791,7 @@ struct CanvasHost: NSViewRepresentable {
     func beginText(_ id: UUID, at point: CGPoint? = nil, selectingPlaceholder: Bool = false) {
         guard editor == nil, let node = session.node(id), node.kind == .text, session.editable(id),
               let world = SceneGeometry.worldTransform(id: id, in: session.page) else { return }
-        let viewport = CGAffineTransform(translationX: session.pan.x, y: session.pan.y)
-            .scaledBy(x: session.zoom, y: session.zoom)
-        let (view, storage) = InlineTextView.make(for: node, transform: world.concatenating(viewport))
+        let (view, storage) = InlineTextView.make(for: node, transform: world.concatenating(screenTransform))
         session.beginGesture()
         clearHover()
         textID = id
@@ -794,9 +836,7 @@ struct CanvasHost: NSViewRepresentable {
         if editor.bounds.size != preview.frame.size || node.textBaseline != nil,
            let view = editor as? InlineTextView,
            let world = SceneGeometry.worldTransform(id: id, in: textPreview ?? session.page) {
-            let viewport = CGAffineTransform(translationX: session.pan.x, y: session.pan.y)
-                .scaledBy(x: session.zoom, y: session.zoom)
-            view.place(size: preview.frame.size, transform: world.concatenating(viewport))
+            view.place(size: preview.frame.size, transform: world.concatenating(screenTransform))
         }
         needsDisplay = true
     }

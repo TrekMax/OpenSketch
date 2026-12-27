@@ -62,9 +62,7 @@ extension CanvasView {
 
     private func invalidateHover() {
         guard let hover else { return }
-        let viewport = CGAffineTransform(translationX: session.pan.x, y: session.pan.y)
-            .scaledBy(x: session.zoom, y: session.zoom)
-        setNeedsDisplay(hover.path.boundingBoxOfPath.applying(viewport).insetBy(dx: -3, dy: -3))
+        setNeedsDisplay(hover.path.boundingBoxOfPath.applying(screenTransform).insetBy(dx: -3, dy: -3))
     }
 
     func clearHover() {

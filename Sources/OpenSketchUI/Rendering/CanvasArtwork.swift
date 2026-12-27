@@ -42,6 +42,9 @@ import OpenSketchCore
         output.saveGState()
         output.translateBy(x: rect.minX, y: rect.minY + height / key.scale)
         output.scaleBy(x: 1 / key.scale, y: -1 / key.scale)
+        // Only the final native-size copy bypasses interpolation. Images,
+        // material filters and glyphs were sampled inside the backing store.
+        if key.zoom == 1 { output.interpolationQuality = .none }
         output.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         output.restoreGState()
         return true
