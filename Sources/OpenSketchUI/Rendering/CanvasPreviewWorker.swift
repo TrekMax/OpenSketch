@@ -63,7 +63,8 @@ public enum CanvasPreviewWorker {
             let document = try DocumentCodec.decode(data)
             guard document.pages.count == 1, let page = document.pages.first,
                   let appearance = NSAppearance(named: request.dark ? .darkAqua : .aqua) else { return EX_DATAERR }
-            NSApplication.shared.setActivationPolicy(.prohibited)
+            // Creating NSApplication would register a second GUI app before the
+            // activation policy can be set. Offscreen drawing needs only a graphics context.
             let cache = CanvasRenderCache(), filters = FilterRenderer.Cache()
             cache.update(page)
             let band = min(1536, 3_000_000 / layout.width)

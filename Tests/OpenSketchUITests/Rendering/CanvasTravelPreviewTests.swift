@@ -22,7 +22,8 @@ import Testing
         while view.travel.isPending && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
-        try #require(view.travel.isReady)
+        let ready = view.travel.isReady
+        try #require(ready)
     }
 
     @Test func longPanReusesPixelsThenSettlesAndDropsEditedContent() async throws {

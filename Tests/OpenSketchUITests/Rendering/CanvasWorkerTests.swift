@@ -14,9 +14,9 @@ struct CanvasWorkerTests {
             .appendingPathComponent("OpenSketch")
     }
 
-    private func launch(_ request: String, input: Data) throws -> (Int32, Data) {
+    private func launch(_ request: String, input: Data, executable: URL = Self.executable) throws -> (Int32, Data) {
         let child = Process(), source = Pipe(), destination = Pipe()
-        child.executableURL = Self.executable
+        child.executableURL = executable
         child.arguments = [CanvasPreviewWorker.argument, Data(request.utf8).base64EncodedString()]
         child.standardInput = source
         child.standardOutput = destination
@@ -31,13 +31,24 @@ struct CanvasWorkerTests {
     private let request = #"{"bounds":[[-20,-5],[30,24]],"zoom":1,"scale":2,"grid":false,"dark":false}"#
 
     @Test func childProducesTopDownPixelsAtNegativeOrigin() throws {
+        try checkPixels(executable: Self.executable)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_RELEASE"] == "1"))
+    func packagedAppRendersWithoutStartingTheGUI() throws {
+        let app = try TestPaths.repositoryRoot().appendingPathComponent("build/OpenSketch.app/Contents/MacOS/OpenSketch")
+        try checkPixels(executable: app)
+    }
+
+    private func checkPixels(executable: URL) throws {
         let page = DesignPage(nodes: [
             DesignNode(kind: .rectangle, frame: CGRect(x: -20, y: -5, width: 30, height: 12),
                        style: NodeStyle(fill: RGBAColor(red: 1, green: 0, blue: 0))),
             DesignNode(kind: .rectangle, frame: CGRect(x: -20, y: 7, width: 30, height: 12),
                        style: NodeStyle(fill: RGBAColor(red: 0, green: 0, blue: 1)))
         ])
-        let (status, bytes) = try launch(request, input: DocumentCodec.encode(DesignDocument(pages: [page])))
+        let input = try DocumentCodec.encode(DesignDocument(pages: [page]))
+        let (status, bytes) = try launch(request, input: input, executable: executable)
         #expect(status == 0)
         try #require(bytes.count == 64 * 52 * 4)
         #expect(Array(bytes[2600..<2604]) == [255, 0, 0, 255])
