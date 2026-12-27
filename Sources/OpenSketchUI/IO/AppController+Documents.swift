@@ -66,12 +66,15 @@ extension AppController {
     @discardableResult func openURL(_ url: URL) -> Bool {
         do {
             finishDocumentInput()
+            if selectOpenImport(url) { return true }
             if url.pathExtension.lowercased() == "sketch" { try importSketch(url); return true }
             if url.pathExtension.lowercased() == "svg" {
                 let data = try SVGImporter.readData(from: url)
                 let imported = try SVGImporter.importDocument(data: data, name: url.deletingPathExtension().lastPathComponent)
                 let document = workspace.newDocument()
                 document.session.replace(imported.document)
+                document.session.importedSourceURL = url.standardizedFileURL.resolvingSymlinksInPath()
+                noteOpened(url)
                 document.session.svgImportDiagnostics = imported.diagnostics
                 document.session.svgImportPluginDiagnostics = imported.pluginDiagnostics
                 if !imported.diagnostics.isEmpty {
@@ -82,6 +85,7 @@ extension AppController {
                 return true
             }
             try workspace.open(url)
+            noteOpened(url)
             window?.makeKeyAndOrderFront(nil)
             return true
         } catch { self.error(error, during: url.pathExtension.lowercased() == "sketch" ? .importSketch : .open); return false }
@@ -114,9 +118,10 @@ extension AppController {
                 if !openURL(url) { succeeded = false }
                 continue
             }
+            if selectOpenImport(url) { continue }
             workspace.importingSketch = url.lastPathComponent
             defer { workspace.importingSketch = nil }
-            do { presentSketch(try await SketchImporter.loadInBackground(url)) }
+            do { presentSketch(try await SketchImporter.loadInBackground(url), source: url) }
             catch {
                 succeeded = false
                 self.error(error, during: .importSketch)
@@ -209,7 +214,7 @@ extension AppController {
     }
 
     func writeDocument(_ document: EditorDocument, to url: URL) throws {
-        guard url.pathExtension.lowercased() != "sketch" else { throw EditorError.invalid("请使用 .opensketch 格式另存。") }
+        guard !["sketch", "svg"].contains(url.pathExtension.lowercased()) else { throw EditorError.invalid("请使用 .opensketch 格式另存。") }
         if let other = workspace.document(matching: url, excluding: document.id) {
             throw EditorError.documentAlreadyOpen(other.title)
         }
@@ -220,6 +225,8 @@ extension AppController {
             try DocumentCodec.save(snapshot, to: url)
         }
         document.session.url = url
+        document.session.importedSourceURL = nil
+        noteOpened(url)
         document.session.history.markSaved(document: snapshot)
         clearDraft(document.id)
     }

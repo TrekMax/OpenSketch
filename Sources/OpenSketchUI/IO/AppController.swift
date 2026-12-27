@@ -21,6 +21,8 @@ import OpenSketchCore
         return model
     }()
     var applicationMenu: NSMenu?
+    weak var recentMenu: NSMenu?
+    var recents = RecentDocuments()
     static let documentType = UTType(filenameExtension: "opensketch", conformingTo: .package) ?? .package
     var window: NSWindow!
     var documentTabsHost: NSHostingView<DocumentTabsView>?
@@ -99,18 +101,36 @@ import OpenSketchCore
         func menu(_ title: String) -> NSMenu { let item = NSMenuItem(); item.title = title; let m = NSMenu(title: title); item.submenu = m; bar.addItem(item); return m }
         func add(_ m: NSMenu, _ title: String, _ action: Selector, _ key: String = "", shift: Bool = false, responder: Bool = false) { let item = NSMenuItem(title: title, action: action, keyEquivalent: key); item.target = responder ? nil : self; item.keyEquivalentModifierMask = shift ? [.command,.shift] : [.command]; m.addItem(item) }
         let app = menu("OpenSketch"); add(app,L10n.text("设置…"),#selector(showSettings(_:)),","); add(app,L10n.text("插件管理器"),#selector(showPluginManager(_:))); add(app,L10n.text("诊断报告…"),#selector(showDiagnostics(_:))); app.addItem(.separator()); add(app,L10n.text("退出 OpenSketch"),#selector(NSApplication.terminate(_:)),"q",responder:true)
-        let file = menu(L10n.text("文件")); add(file,L10n.text("打开示例设计"),#selector(openExample(_:))); add(file,L10n.text("新建"),#selector(newDocument(_:)),"n"); add(file,L10n.text("打开…"),#selector(openDocument(_:)),"o"); add(file,L10n.text("保存"),#selector(save(_:)),"s"); add(file,L10n.text("另存为…"),#selector(saveAs(_:)),"s",shift:true)
+        let file = menu(L10n.text("文件"))
+        add(file, L10n.text("新建"), #selector(newDocument(_:)), "n")
+        add(file, L10n.text("打开示例设计"), #selector(openExample(_:)))
+        add(file, L10n.text("打开…"), #selector(openDocument(_:)), "o")
+        let recent = file.addItem(withTitle: L10n.text("打开最近"), action: nil, keyEquivalent: "")
+        recent.identifier = .init("file.openRecent")
+        recent.image = NSImage(systemSymbolName: "clock", accessibilityDescription: nil)
+        recent.submenu = NSMenu(title: recent.title)
+        recentMenu = recent.submenu
+        rebuildRecentMenu()
+        file.addItem(.separator())
+        add(file, L10n.text("关闭标签页"), #selector(closeCurrentDocument(_:)), "w")
+        add(file, L10n.text("保存"), #selector(save(_:)), "s")
+        add(file, L10n.text("另存为…"), #selector(saveAs(_:)), "s", shift: true)
         add(file, L10n.text("打开上一版本副本"), #selector(showPreviousVersion(_:)))
-        file.addItem(.separator()); add(file,L10n.text("导出 PNG…"),#selector(exportPNG(_:))); add(file,L10n.text("导出 PDF…"),#selector(exportPDF(_:))); add(file,L10n.text("检查 Sketch 元数据…"),#selector(inspectSketch(_:))); add(file,L10n.text("关闭标签页"),#selector(closeCurrentDocument(_:)),"w")
-        let edit = menu(L10n.text("编辑")); add(edit,L10n.text("撤销"),#selector(undo(_:)),"z"); add(edit,L10n.text("重做"),#selector(redo(_:)),"z",shift:true); add(edit,L10n.text("剪切"),#selector(NSText.cut(_:)),"x",responder:true); add(edit,L10n.text("拷贝"),#selector(copy(_:)),"c",responder:true); add(edit,L10n.text("粘贴"),#selector(paste(_:)),"v",responder:true); add(edit,L10n.text("全选"),#selector(NSText.selectAll(_:)),"a",responder:true); add(edit,L10n.text("复制图层"),#selector(duplicate(_:)),"d"); add(edit,L10n.text("删除图层"),#selector(delete(_:)))
-        let layers = NSMenuItem(title: L10n.text("图层"), action: nil, keyEquivalent: "")
+        add(file, L10n.text("在访达中显示"), #selector(revealDocument(_:)))
         file.addItem(.separator())
         add(file, L10n.text("导入 Sketch…"), #selector(chooseSketch(_:)))
         add(file, L10n.text("导入 SVG…"), #selector(importSVG(_:)))
-        add(file, L10n.text("导出 SVG…"), #selector(exportSVG(_:)))
-        file.addItem(.separator())
-        add(file, L10n.text("批量导出交付包…"), #selector(exportDelivery(_:)))
-        add(file, L10n.text("导出交互原型…"), #selector(exportPrototype(_:)))
+        add(file, L10n.text("检查 Sketch 元数据…"), #selector(inspectSketch(_:)))
+        let exports = NSMenu(title: L10n.text("导出"))
+        file.addItem(withTitle: exports.title, action: nil, keyEquivalent: "").submenu = exports
+        add(exports, L10n.text("导出 PNG…"), #selector(exportPNG(_:)))
+        add(exports, L10n.text("导出 PDF…"), #selector(exportPDF(_:)))
+        add(exports, L10n.text("导出 SVG…"), #selector(exportSVG(_:)))
+        exports.addItem(.separator())
+        add(exports, L10n.text("批量导出交付包…"), #selector(exportDelivery(_:)))
+        add(exports, L10n.text("导出交互原型…"), #selector(exportPrototype(_:)))
+        let edit = menu(L10n.text("编辑")); add(edit,L10n.text("撤销"),#selector(undo(_:)),"z"); add(edit,L10n.text("重做"),#selector(redo(_:)),"z",shift:true); add(edit,L10n.text("剪切"),#selector(NSText.cut(_:)),"x",responder:true); add(edit,L10n.text("拷贝"),#selector(copy(_:)),"c",responder:true); add(edit,L10n.text("粘贴"),#selector(paste(_:)),"v",responder:true); add(edit,L10n.text("全选"),#selector(NSText.selectAll(_:)),"a",responder:true); add(edit,L10n.text("复制图层"),#selector(duplicate(_:)),"d"); add(edit,L10n.text("删除图层"),#selector(delete(_:)))
+        let layers = NSMenuItem(title: L10n.text("图层"), action: nil, keyEquivalent: "")
         layers.submenu = makeLayerMenu()
         bar.addItem(layers)
         let view = menu(L10n.text("视图")); add(view,L10n.text("适合窗口"),#selector(fit(_:)),"1"); add(view,L10n.text("实际大小 100%"),#selector(actualSize(_:)),"0")
@@ -141,6 +161,12 @@ import OpenSketchCore
             #selector(copy(_:)), #selector(paste(_:)), #selector(duplicate(_:)),
             #selector(delete(_:)), #selector(selectAll(_:)), #selector(performLayerCommand(_:))].contains(action) {
             return false
+        }
+        if menuItem.action == #selector(clearRecent(_:)) { return !recents.urls.isEmpty }
+        if menuItem.action == #selector(revealDocument(_:)) {
+            let isSource = session.url == nil && session.importedSourceURL != nil
+            menuItem.title = isSource ? L10n.text("在访达中显示源文件") : L10n.text("在访达中显示")
+            return isSource || session.url != nil
         }
         if menuItem.action == #selector(toggleMap(_:)) {
             menuItem.state = CanvasMapPreferences.shared.visible ? .on : .off

@@ -683,11 +683,13 @@ extension AppController {
         queueOpen([url])
     }
 
-    func importSketch(_ url: URL) throws { presentSketch(try SketchImporter(url).load()) }
+    func importSketch(_ url: URL) throws { presentSketch(try SketchImporter(url).load(), source: url) }
 
-    func presentSketch(_ imported: SketchImport) {
+    func presentSketch(_ imported: SketchImport, source: URL) {
         finishDocumentInput()
         workspace.openCopy(imported.document, title: imported.document.name)
+        session.importedSourceURL = source.standardizedFileURL.resolvingSymlinksInPath()
+        noteOpened(source)
         session.editValidation = imported.validation
         var header = L10n.format("Sketch 格式 %d · %d 页", imported.version, imported.document.pages.count)
         if imported.references > 0 || !imported.document.componentDefinitions.isEmpty {

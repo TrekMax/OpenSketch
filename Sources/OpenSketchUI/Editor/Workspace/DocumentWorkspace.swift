@@ -85,9 +85,11 @@ enum DocumentCloseDecision { case save, discard, cancel }
     }
 
     func document(matching url: URL, excluding id: UUID? = nil) -> EditorDocument? {
-        let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
+        // The same package may be opened as a directory URL or a file URL
+        // restored from a path. A trailing slash must not create a second tab.
+        let canonical = url.standardizedFileURL.resolvingSymlinksInPath().path
         return documents.first {
-            $0.id != id && $0.session.url?.standardizedFileURL.resolvingSymlinksInPath() == canonical
+            $0.id != id && $0.session.url?.standardizedFileURL.resolvingSymlinksInPath().path == canonical
         }
     }
 

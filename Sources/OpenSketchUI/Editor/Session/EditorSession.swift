@@ -29,6 +29,8 @@ import OpenSketchCore
     }
     func setMessage(_ message: LocalizedMessage) { status = message }
     var url: URL?
+    // Only used to locate a live import. Never persisted in the document.
+    var importedSourceURL: URL?
     var gestureStart: DesignDocument? {
         didSet { drag = nil }
     }
@@ -341,7 +343,7 @@ import OpenSketchCore
         else { zoom = value }
     }
     func addPage() { finishInput?(); let p = DesignPage(name: L10n.format("页面 %d", document.pages.count + 1)); change { $0.pages.append(p) }; pageID = p.id; selection = [] }
-    func replace(_ d: DesignDocument, url: URL? = nil) { finishInput?(); discardEffectDrafts(); editValidation = nil; sketchReport = ""; svgImportDiagnostics = []; svgImportPluginDiagnostics = []; exportDiagnostics = []; document = d; history = DocumentHistory(document: d); pageID = d.pages[0].id; selectedPageIDs = [pageID]; selection = []; self.url = url; pan = CGPoint(x: 60, y: 60); zoom = 1 }
+    func replace(_ d: DesignDocument, url: URL? = nil) { finishInput?(); discardEffectDrafts(); editValidation = nil; sketchReport = ""; svgImportDiagnostics = []; svgImportPluginDiagnostics = []; exportDiagnostics = []; document = d; history = DocumentHistory(document: d); pageID = d.pages[0].id; selectedPageIDs = [pageID]; selection = []; self.url = url; importedSourceURL = nil; pan = CGPoint(x: 60, y: 60); zoom = 1 }
     static func exampleDocument() throws -> DesignDocument {
         guard let url = L10n.resourceBundle.url(forResource: "AppIcon", withExtension: "svg") else {
             throw CocoaError(.fileNoSuchFile)

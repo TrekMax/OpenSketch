@@ -499,3 +499,10 @@
 "显示全局预览地图" = "Show Minimap";
 "重置地图位置" = "Reset Minimap Position";
 "全局预览地图" = "Minimap";
+"打开最近" = "Open Recent";
+"清除菜单" = "Clear Menu";
+"在访达中显示" = "Show in Finder";
+"在访达中显示源文件" = "Show Source File in Finder";
+"无法访问“%@”" = "Can’t access “%@”";
+"文件可能已移走或没有读取权限。移除记录不会删除文件。" = "The file may have moved or you may not have permission to read it. Removing the entry leaves the file intact.";
+"移除记录" = "Remove Entry";
