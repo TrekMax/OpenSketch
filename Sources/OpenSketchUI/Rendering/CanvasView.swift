@@ -7,7 +7,7 @@ struct CanvasHost: NSViewRepresentable {
     var session: EditorSession
     func makeNSView(context: Context) -> CanvasView { CanvasView(session: session, mapPreferences: .shared) }
     func updateNSView(_ view: CanvasView, context: Context) {
-        _ = locale; _ = session.document; _ = session.tool; _ = session.selection; _ = session.zoom; _ = session.pan; _ = session.grid; _ = session.snapping; _ = session.needsInitialFit
+        _ = locale; _ = session.document; _ = session.tool; _ = session.selection; _ = session.zoom; _ = session.grid; _ = session.snapping; _ = session.needsInitialFit
         if let id = session.pathEditingRequest { session.pathEditingRequest = nil; view.beginPathEditing(id) }
         view.refreshLanguage(); view.refreshCanvas(); view.needsLayout = true
     }
@@ -80,6 +80,12 @@ struct CanvasHost: NSViewRepresentable {
             candidate.commit(document: self.session.document)
             return candidate.canUndo
         }
+        session.panChanged = { [weak self] in
+            guard let self else { return }
+            self.clearHover()
+            self.needsDisplay = true
+            if let map = self.overview, !map.isHidden { map.needsDisplay = true }
+        }
         session.previewSidebarLayer = { [weak self] id in self?.previewSidebarLayer(id) }
         session.fitCanvas = { [weak self] in self?.fit() }
         session.setCanvasZoom = { [weak self] value in
@@ -147,8 +153,9 @@ struct CanvasHost: NSViewRepresentable {
 
     // Retain fractional scroll input in the session. Hit testing and the
     // insertion point use the same physical pixel grid as the artwork.
+    private var alignsPanToPixels: Bool { session.zoom == 1 || renderCache.benefitsFromRaster }
     private var screenPan: CGPoint {
-        guard session.zoom == 1, window != nil else { return session.pan }
+        guard alignsPanToPixels, window != nil else { return session.pan }
         let p = convertToBacking(session.pan)
         return convertFromBacking(CGPoint(x: p.x.rounded(), y: p.y.rounded()))
     }
@@ -268,7 +275,7 @@ struct CanvasHost: NSViewRepresentable {
         let contextScale = hypot(c.ctm.a, c.ctm.b)
         let scale = max(contextScale, graphics.isDrawingToScreen ? window?.backingScaleFactor ?? 0 : 0)
         func aligned(_ point: CGPoint) -> CGPoint {
-            guard session.zoom == 1, c.ctm.b == 0, c.ctm.c == 0, contextScale > 0 else { return point }
+            guard alignsPanToPixels, c.ctm.b == 0, c.ctm.c == 0, contextScale > 0 else { return point }
             let p = c.convertToDeviceSpace(point)
             let ratio = scale / contextScale
             return c.convertToUserSpace(CGPoint(x: (p.x * ratio).rounded() / ratio,
@@ -856,9 +863,7 @@ struct CanvasHost: NSViewRepresentable {
         let dx = event.scrollingDeltaX * unit.width, dy = event.scrollingDeltaY * unit.height
         guard dx != 0 || dy != 0 else { return }
         session.finishInput?()
-        clearHover()
         session.pan = CGPoint(x: session.pan.x + dx, y: session.pan.y + dy)
-        needsDisplay = true
     }
     override func magnify(with event: NSEvent) { session.finishInput?(); zoom(to: session.zoom*(1+event.magnification), anchor: convert(event.locationInWindow, from: nil)) }
     func zoom(to value: CGFloat, anchor: CGPoint) { session.finishInput?(); let z = min(10,max(0.01,value)); let ratio = z/session.zoom; session.pan = CGPoint(x: anchor.x-(anchor.x-session.pan.x)*ratio, y: anchor.y-(anchor.y-session.pan.y)*ratio); session.zoom = z; needsDisplay = true }

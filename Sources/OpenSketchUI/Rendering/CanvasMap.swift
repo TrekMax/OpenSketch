@@ -233,7 +233,5 @@ import OpenSketchCore
                             y: min(extent.maxY, max(extent.minY, raw.y)))
         let zoom = canvas.session.zoom
         canvas.session.pan = CGPoint(x: canvas.bounds.midX - world.x * zoom, y: canvas.bounds.midY - world.y * zoom)
-        canvas.needsDisplay = true
-        needsDisplay = true
     }
 }

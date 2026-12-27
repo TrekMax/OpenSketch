@@ -19,7 +19,12 @@ import OpenSketchCore
     var exportDiagnostics: [PluginDiagnostic] = []
     var tool: EditorTool = .select
     var zoom: CGFloat = 1
-    var pan = CGPoint(x: 60, y: 60)
+    // Only the AppKit canvas and its map consume the origin. Avoid a
+    // representable update and layout pass for every momentum event.
+    @ObservationIgnored var pan = CGPoint(x: 60, y: 60) {
+        didSet { if oldValue != pan { panChanged?() } }
+    }
+    @ObservationIgnored var panChanged: (() -> Void)?
     var grid = true
     var snapping = true
     private var status = LocalizedMessage.key("拖动画布创建图形 · V 选择 / F 画板 / R 矩形 / O 椭圆 / P 钢笔 / T 文字")
