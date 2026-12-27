@@ -25,6 +25,7 @@ struct ApplicationSettingsView: View {
 }
 
 private struct GeneralSettingsForm: View {
+    @Bindable var map = CanvasMapPreferences.shared
     @Bindable var appearance: AppAppearance
     @Bindable var language: LanguageSettings
 
@@ -32,6 +33,14 @@ private struct GeneralSettingsForm: View {
         ScrollView {
             VStack(spacing: PreferencesStyle.sectionSpacing) {
                 AppearanceChoiceView(appearance: appearance)
+                PreferenceRow(title: "画布") {
+                    HStack {
+                        Toggle(L10n.text("显示全局预览地图"), isOn: $map.visible)
+                            .accessibilityIdentifier("settings.minimap")
+                        Spacer()
+                        Button(L10n.text("重置地图位置")) { map.reset() }
+                    }
+                }
                 PreferenceRow(title: "语言") {
                     VStack(alignment: .leading, spacing: 6) {
                         Picker(L10n.text("语言"), selection: Binding(get: { language.selection }, set: { language.select($0) })) {

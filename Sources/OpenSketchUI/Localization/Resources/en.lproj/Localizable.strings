@@ -495,3 +495,7 @@
 "图层面板宽度" = "Layers Sidebar Width";
 "检查器宽度" = "Inspector Width";
 "页面列表高度" = "Page List Height";
+"画布" = "Canvas";
+"显示全局预览地图" = "Show Minimap";
+"重置地图位置" = "Reset Minimap Position";
+"全局预览地图" = "Minimap";

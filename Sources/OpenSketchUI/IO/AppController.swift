@@ -79,6 +79,8 @@ import OpenSketchCore
     @objc func paste(_ sender: Any?) { session.finishInput?(); session.paste() }
     @objc func duplicate(_ sender: Any?) { session.finishInput?(); session.duplicate() }
     @objc func delete(_ sender: Any?) { session.deleteSelection() }
+    @objc func toggleMap(_ sender: Any?) { CanvasMapPreferences.shared.visible.toggle() }
+    @objc func resetMap(_ sender: Any?) { CanvasMapPreferences.shared.reset() }
     @objc func fit(_ sender: Any?) { session.fitCanvas?() }
     @objc func actualSize(_ sender: Any?) { session.setZoom(1) }
     @objc func zoomIn(_ sender: Any?) { session.zoomCanvas?(1.25) }
@@ -113,6 +115,10 @@ import OpenSketchCore
         bar.addItem(layers)
         let view = menu(L10n.text("视图")); add(view,L10n.text("适合窗口"),#selector(fit(_:)),"1"); add(view,L10n.text("实际大小 100%"),#selector(actualSize(_:)),"0")
         view.addItem(.separator())
+        add(view, L10n.text("显示全局预览地图"), #selector(toggleMap(_:)))
+        view.items.last?.identifier = .init("view.minimap")
+        add(view, L10n.text("重置地图位置"), #selector(resetMap(_:)))
+        view.addItem(.separator())
         let appearanceItem = NSMenuItem(title: L10n.text("外观"), action: nil, keyEquivalent: "")
         let appearanceMenu = NSMenu(title: L10n.text("外观"))
         for mode in AppearanceMode.allCases {
@@ -135,6 +141,10 @@ import OpenSketchCore
             #selector(copy(_:)), #selector(paste(_:)), #selector(duplicate(_:)),
             #selector(delete(_:)), #selector(selectAll(_:)), #selector(performLayerCommand(_:))].contains(action) {
             return false
+        }
+        if menuItem.action == #selector(toggleMap(_:)) {
+            menuItem.state = CanvasMapPreferences.shared.visible ? .on : .off
+            return true
         }
         if menuItem.action == #selector(showPreviousVersion(_:)) {
             guard let url = session.url, let protection else { return false }

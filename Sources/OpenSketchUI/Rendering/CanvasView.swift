@@ -5,7 +5,7 @@ import OpenSketchCore
 struct CanvasHost: NSViewRepresentable {
     @Environment(\.locale) private var locale
     var session: EditorSession
-    func makeNSView(context: Context) -> CanvasView { CanvasView(session: session) }
+    func makeNSView(context: Context) -> CanvasView { CanvasView(session: session, mapPreferences: .shared) }
     func updateNSView(_ view: CanvasView, context: Context) {
         _ = locale; _ = session.document; _ = session.tool; _ = session.selection; _ = session.zoom; _ = session.pan; _ = session.grid; _ = session.snapping; _ = session.needsInitialFit
         if let id = session.pathEditingRequest { session.pathEditingRequest = nil; view.beginPathEditing(id) }
@@ -52,10 +52,17 @@ struct CanvasHost: NSViewRepresentable {
             return try session.importSVGData(data, name: url.deletingPathExtension().lastPathComponent)
         } catch { session.setMessage(.format("SVG 导入失败：%@", [.error(error)])); return false }
     }
-    init(session: EditorSession) {
+    private(set) var overview: CanvasMap?
+    init(session: EditorSession, mapPreferences: CanvasMapPreferences? = nil) {
         self.session = session; super.init(frame: .zero)
         // Keep artwork, selection overlays and the inline editor inside the viewport.
         clipsToBounds = true
+        if let mapPreferences {
+            let map = CanvasMap(preferences: mapPreferences)
+            overview = map
+            addSubview(map)
+            map.setAccessibilityLabel(L10n.text("全局预览地图"))
+        }
         registerForDraggedTypes([.fileURL])
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow,
             .mouseMoved, .mouseEnteredAndExited], owner: self, userInfo: nil))
@@ -90,6 +97,7 @@ struct CanvasHost: NSViewRepresentable {
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
     func refreshLanguage() {
         setAccessibilityLabel(L10n.text("设计画布"))
+        overview?.setAccessibilityLabel(L10n.text("全局预览地图"))
         editor?.setAccessibilityLabel(L10n.text("编辑文字，Command Return 完成，Escape 取消"))
     }
     override func setFrameSize(_ newSize: NSSize) {
@@ -100,6 +108,7 @@ struct CanvasHost: NSViewRepresentable {
     }
     override func layout() {
         super.layout()
+        defer { overview?.update() }
         // A new document's representable is created before it has a viewport.
         guard session.needsInitialFit, bounds.width > 0, bounds.height > 0 else { return }
         session.needsInitialFit = false
@@ -171,6 +180,7 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     func refreshCanvas() {
+        overview?.update()
         let state = Viewport(pan: session.pan, zoom: session.zoom, grid: session.grid,
                              selection: session.selection, language: L10n.locale.identifier)
         defer { lastViewport = state }

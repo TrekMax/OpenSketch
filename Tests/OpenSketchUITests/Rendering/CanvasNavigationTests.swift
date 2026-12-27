@@ -6,12 +6,12 @@ import OpenSketchCore
 @MainActor struct CanvasNavigationTests {
     let board = DesignNode(name: "个人中心-VIP", kind: .frame, frame: CGRect(x: -80, y: 10, width: 180, height: 140))
 
-    func host(_ nodes: [DesignNode]) -> (EditorSession, CanvasView, NSWindow) {
+    func host(_ nodes: [DesignNode], preferences: CanvasMapPreferences? = nil) -> (EditorSession, CanvasView, NSWindow) {
         _ = NSApplication.shared
         let session = EditorSession(document: DesignDocument(pages: [DesignPage(nodes: nodes)]))
         session.grid = false
         session.pan = CGPoint(x: 140, y: 60)
-        let view = CanvasView(session: session)
+        let view = CanvasView(session: session, mapPreferences: preferences)
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 540, height: 360),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
