@@ -166,6 +166,8 @@ struct CanvasHost: NSViewRepresentable {
     let titles = BoardTitles()
     var hoveredTitle: UUID?
     var hover: CanvasHover?
+    var measurement: CanvasMeasurement?
+    var measurementHit: UUID?
     var hoveringFromSidebar = false
     var canHover: Bool {
         session.tool == .select && start == nil && precision == nil && pathEditingID == nil && textID == nil
@@ -307,6 +309,7 @@ struct CanvasHost: NSViewRepresentable {
         drawPathEditingOverlay(in: c)
         c.restoreGState()
         titles.draw(in: self, dirty: dirtyRect)
+        if canHover { measurement?.draw(in: self, context: c) }
         if session.page.nodes.isEmpty { (L10n.text("开始设计\n选择上方工具，然后在画布中拖动") as NSString).draw(in: CGRect(x: 40, y: 35, width: 340, height: 70), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor.secondaryLabelColor]) }
     }
     override func menu(for event: NSEvent) -> NSMenu? {

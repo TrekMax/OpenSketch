@@ -71,14 +71,28 @@ extension CanvasView {
         if id == nil && !hoveringFromSidebar { return }
         clearHover()
         guard let id, canHover, session.sidebarLayerDrag == nil, session.sidebarRename == nil,
-              !session.selection.contains(id), let node = session.node(id), node.isVisible,
+              let node = session.node(id), node.isVisible,
               session.ancestors(of: id).allSatisfy(\.isVisible) else { return }
         hoveringFromSidebar = true
+        if session.selection.contains(id) {
+            showMeasurement()
+            return
+        }
         hover = CanvasHover(node, session: session)
         invalidateHover()
     }
 
+    private func showMeasurement(to target: UUID? = nil) {
+        measurement = CanvasMeasurement(session: session, target: target)
+        if measurement != nil { needsDisplay = true }
+    }
+
     func clearHover() {
+        measurementHit = nil
+        if measurement != nil {
+            measurement = nil
+            needsDisplay = true
+        }
         highlightTitle(nil)
         hoveringFromSidebar = false
         invalidateHover()
@@ -93,18 +107,29 @@ extension CanvasView {
             clearHover()
             return
         }
-        if let label = title(at: convert(event.locationInWindow, from: nil)) {
+        let location = convert(event.locationInWindow, from: nil)
+        if let overview, !overview.isHidden, overview.frame.contains(location) { clearHover(); return }
+        if let label = title(at: location) {
             if hoveredTitle != label.id { clearHover(); highlightTitle(label) }
             return
         }
         let point = world(event)
-        guard resizeHandle(at: point) == nil, let (_, id) = canvasHit(at: point, modifiers: event.modifierFlags),
-              !session.selection.contains(id), let node = session.node(id) else {
+        guard resizeHandle(at: point) == nil, let (hit, id) = canvasHit(at: point, modifiers: event.modifierFlags),
+              let node = session.node(id) else { clearHover(); return }
+        let compare = event.modifierFlags.contains(.option) && !session.selection.isEmpty
+        // Cache even a no-gap result, e.g. two partially overlapping paths.
+        // refreshCanvas clears the key on selection, page or geometry changes.
+        if !hoveringFromSidebar, measurementHit == hit, (hover != nil) == compare { return }
+        if session.selection.contains(hit) || session.selection.contains(id)
+            || (!compare && !session.selection.isEmpty && session.ancestors(of: hit).contains { session.selection.contains($0.id) }) {
             clearHover()
+            measurementHit = hit
+            showMeasurement()
             return
         }
-        guard hoveringFromSidebar || hover?.id != id else { return }
+        guard hoveringFromSidebar || hover?.id != id || compare || measurementHit != nil else { return }
         clearHover()
+        if compare { measurementHit = hit; showMeasurement(to: hit) }
         hover = CanvasHover(node, session: session)
         invalidateHover()
     }
