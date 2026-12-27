@@ -273,41 +273,10 @@ extension NativeLayerTree {
             rename(id)
         }
         private func menu(for item: LayerTreeItem) -> NSMenu? {
-            guard let id = item.id else { return nil }
-            let menu = NSMenu()
-            menu.autoenablesItems = false
-            func add(_ title: String, identifier: String, enabled: Bool = true, to target: NSMenu = menu, action: @escaping () -> Void) {
-                let entry = LayerTreeMenuItem(title: title, action: #selector(runMenuAction(_:)), keyEquivalent: "")
-                entry.target = self; entry.perform = action; entry.isEnabled = enabled
-                entry.setAccessibilityIdentifier(identifier)
-                target.addItem(entry)
-            }
-            add(L10n.text("重命名"), identifier: "layer.rename") { [weak self] in self?.rename(id) }
-            add(L10n.text("复制图层"), identifier: "layer.duplicate", enabled: session.canEditContextLayers(for: id)) { [weak session] in session?.duplicateContextLayers(for: id) }
-            add(L10n.text("删除"), identifier: "layer.delete", enabled: session.canEditContextLayers(for: id)) { [weak session] in session?.deleteContextLayers(for: id) }
-            let selected = session.contextMenuSelection(for: id)
-            func commands(_ commands: [LayerCommand], into target: NSMenu) {
-                for command in commands {
-                    add(command.title, identifier: command.identifier, enabled: session.canPerform(command, selection: selected), to: target) { [weak session] in
-                        session?.selection = selected; session?.perform(command)
-                    }
-                }
-            }
-            menu.addItem(.separator()); commands([.group, .ungroup], into: menu)
-            menu.addItem(.separator()); commands(LayerCommand.ordering, into: menu)
-            for (title, list) in [(L10n.text("对齐"), LayerCommand.alignment), (L10n.text("等距分布"), LayerCommand.distribution)] {
-                let entry = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-                let submenu = NSMenu(title: title); submenu.autoenablesItems = false
-                commands(list, into: submenu); entry.submenu = submenu; menu.addItem(entry)
-            }
-            return menu
+            guard let id = item.id, let tree else { return nil }
+            return session.layerMenu(target: id, owner: tree)
         }
-        @objc private func runMenuAction(_ sender: LayerTreeMenuItem) { sender.perform?() }
     }
-}
-
-@MainActor private final class LayerTreeMenuItem: NSMenuItem {
-    var perform: (() -> Void)?
 }
 
 @MainActor private final class LayerTreeSelectionRow: NSTableRowView {

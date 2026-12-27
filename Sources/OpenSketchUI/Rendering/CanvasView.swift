@@ -309,6 +309,21 @@ struct CanvasHost: NSViewRepresentable {
         titles.draw(in: self, dirty: dirtyRect)
         if session.page.nodes.isEmpty { (L10n.text("开始设计\n选择上方工具，然后在画布中拖动") as NSString).draw(in: CGRect(x: 40, y: 35, width: 340, height: 70), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor.secondaryLabelColor]) }
     }
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let point = convert(event.locationInWindow, from: nil)
+        if let editor, editor.frame.contains(point) { return editor.menu(for: event) }
+        guard start == nil, precision == nil, pathEditingID == nil else { return nil }
+        clearHover()
+        if let label = title(at: point) { return session.layerMenu(target: label.id, owner: self) }
+        let pair = canvasHit(at: world(event), modifiers: event.modifierFlags)
+        // A selected group remains the target even over a child that normally
+        // supports direct selection inside an imported component.
+        let target = pair.map { hit, normal in
+            if session.selection.contains(hit) { return hit }
+            return session.ancestors(of: hit).first(where: { session.selection.contains($0.id) })?.id ?? normal
+        }
+        return session.layerMenu(target: target, hit: pair?.0, owner: self)
+    }
     override func mouseDown(with event: NSEvent) {
         clearHover()
         if session.tool == .select, pathEditingID == nil,

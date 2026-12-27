@@ -295,13 +295,25 @@ import OpenSketchCore
             change { $0 = candidate }; selection = Set(nodes.map(\.id))
         } catch { setMessage(.format("无法插入图层：%@", [.error(error)])) }
     }
-    func copy() {
-        guard selection.allSatisfy({ effectDraftRoot(of: $0) == nil }) else { return }
-        let nodes = detachedSelection(); guard let data = try? JSONEncoder().encode(nodes) else { return }
-        NSPasteboard.general.clearContents(); NSPasteboard.general.setData(data, forType: .init("org.opensketch.nodes"))
+    static let layerPasteboardType = NSPasteboard.PasteboardType("org.opensketch.nodes")
+    private static func writeLayers(_ data: Data) -> Bool {
+        NSPasteboard.general.clearContents()
+        return NSPasteboard.general.setData(data, forType: EditorSession.layerPasteboardType)
+    }
+    @discardableResult func copy(write: @MainActor (Data) -> Bool = EditorSession.writeLayers) -> Bool {
+        guard !selection.isEmpty, selection.allSatisfy({ editable($0) && effectDraftRoot(of: $0) == nil }) else { return false }
+        let nodes = detachedSelection()
+        guard !nodes.isEmpty, nodes.count == roots.count, let data = try? JSONEncoder().encode(nodes),
+              data.count <= DocumentCodec.maximumInputBytes else { return false }
+        return write(data)
+    }
+
+    func cutSelection(write: @MainActor (Data) -> Bool = EditorSession.writeLayers) {
+        finishInput?()
+        if copy(write: write) { deleteSelection() }
     }
     func paste() {
-        guard let data = NSPasteboard.general.data(forType: .init("org.opensketch.nodes")), data.count <= DocumentCodec.maximumInputBytes,
+        guard let data = NSPasteboard.general.data(forType: Self.layerPasteboardType), data.count <= DocumentCodec.maximumInputBytes,
               let nodes = try? JSONDecoder().decode([DesignNode].self, from: data) else { return }
         let cloned = nodes.map { $0.cloned() }
         let probe = DesignDocument(pages: [DesignPage(nodes: cloned)])
