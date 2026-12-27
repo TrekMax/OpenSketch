@@ -2,18 +2,20 @@ import SwiftUI
 import OpenSketchCore
 
 struct EditorRootView: View {
+    @State private var panels = EditorPanelSizes()
     @Bindable var workspace: DocumentWorkspace
     @Bindable var appearance: AppAppearance
     var exportDocument: ((UUID) -> Void)? = nil
     var body: some View {
         let document = workspace.current
-        DocumentEditorView(session: document.session, importing: workspace.importingSketch, export: exportDocument.map { action in { action(document.id) } })
+        DocumentEditorView(panels: $panels, session: document.session, importing: workspace.importingSketch, export: exportDocument.map { action in { action(document.id) } })
             .id(document.id)
             .environment(\.locale, LanguageSettings.shared.locale)
     }
 }
 
 private struct DocumentEditorView: View {
+    @Binding var panels: EditorPanelSizes
     @Bindable var session: EditorSession
     @State private var showMigration = false
     let importing: String?
@@ -41,7 +43,18 @@ private struct DocumentEditorView: View {
             .font(.system(size: 12))
             .frame(height: 42)
             EditorDivider()
-            HStack(spacing: 0) { LayersSidebar(session: session).frame(width: 220); EditorDivider(); CanvasHost(session: session).frame(maxWidth: .infinity, maxHeight: .infinity); EditorDivider(); InspectorView(session: session, export: export).frame(width: 260) }
+            GeometryReader { proxy in
+                let widths = panels.widths(in: proxy.size.width)
+                HStack(spacing: 0) {
+                    LayersSidebar(session: session, pageHeight: $panels.pages).frame(width: widths.left)
+                    PanelDivider(pane: .layers, value: widths.left, limits: 180...min(480, widths.available - widths.right),
+                                 reset: { panels.layers = EditorPanelSizes().layers }, resize: { panels.layers = $0 })
+                    CanvasHost(session: session).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    PanelDivider(pane: .inspector, value: widths.right, limits: 240...min(500, widths.available - widths.left),
+                                 reset: { panels.inspector = EditorPanelSizes().inspector }, resize: { panels.inspector = $0 })
+                    InspectorView(session: session, export: export).frame(width: widths.right)
+                }
+            }
             EditorDivider()
             HStack {
                 if let importing {

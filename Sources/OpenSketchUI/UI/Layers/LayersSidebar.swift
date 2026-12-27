@@ -3,26 +3,33 @@ import OpenSketchCore
 
 struct LayersSidebar: View {
     @Bindable var session: EditorSession
+    @Binding var pageHeight: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack { Text(L10n.text("页面")).font(.headline); Spacer(); Button { session.addPage() } label: { Image(systemName: "plus") }.accessibilityLabel(L10n.text("添加页面")).accessibilityIdentifier("page.add") }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(session.document.pages) { page in
-                            pageRow(page).id(page.id)
+        GeometryReader { proxy in
+            let maximum = max(28, proxy.size.height - 228)
+            let automatic = min(140, CGFloat(session.document.pages.count) * 28)
+            let height = min(maximum, max(28, pageHeight ?? automatic))
+            VStack(alignment: .leading, spacing: 12) {
+                HStack { Text(L10n.text("页面")).font(.headline); Spacer(); Button { session.addPage() } label: { Image(systemName: "plus") }.accessibilityLabel(L10n.text("添加页面")).accessibilityIdentifier("page.add") }
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            ForEach(session.document.pages) { page in
+                                pageRow(page).id(page.id)
+                            }
                         }
                     }
+                    .frame(height: height)
+                    .accessibilityIdentifier("page.list")
+                    .onChange(of: session.pageID) { _, id in proxy.scrollTo(id) }
                 }
-                .frame(height: min(140, CGFloat(session.document.pages.count) * 28))
-                .accessibilityIdentifier("page.list")
-                .onChange(of: session.pageID) { _, id in proxy.scrollTo(id) }
+                PanelDivider(pane: .pages, value: height, limits: 28...maximum,
+                             reset: { pageHeight = nil }, resize: { pageHeight = $0 })
+                Text(L10n.text("图层")).font(.headline)
+                NativeLayerTree(session: session)
+                if session.page.nodes.isEmpty { Text(L10n.text("暂无图层\n在画布上绘制第一个对象")).font(.caption).foregroundStyle(.secondary) }
             }
-            EditorDivider(); Text(L10n.text("图层")).font(.headline)
-            NativeLayerTree(session: session)
-            if session.page.nodes.isEmpty { Text(L10n.text("暂无图层\n在画布上绘制第一个对象")).font(.caption).foregroundStyle(.secondary) }
-            Spacer(minLength: 0)
         }.padding(12)
         .onDisappear { session.finishSidebarRename(); session.sidebarLayerDrag = nil }
     }
