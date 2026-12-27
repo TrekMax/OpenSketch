@@ -71,4 +71,76 @@ import OpenSketchCore
         #expect(view.title(at: CGPoint(x: 75, y: 60)) == nil)
         #expect(view.toolTip == nil)
     }
+
+    @Test func guidesAndTitlesStayOutOfVectorExports() throws {
+        let child = DesignNode(kind: .rectangle, frame: CGRect(x: 10, y: 22, width: 90, height: 40),
+                               style: NodeStyle(fill: .black))
+        var frame = board
+        frame.children = [child]
+        let (session, view, window) = host([frame])
+        defer { window.close() }
+        let box = frame.frame.insetBy(dx: -24, dy: -24)
+        func pdfPixels() throws -> Data {
+            let pdf = try Exporter.pdf(page: session.page, bounds: box)
+            let provider = try #require(CGDataProvider(data: pdf as CFData))
+            let document = try #require(CGPDFDocument(provider))
+            let page = try #require(document.page(at: 1))
+            let c = try #require(CGContext(data: nil, width: Int(box.width), height: Int(box.height),
+                bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            c.clear(CGRect(origin: .zero, size: box.size))
+            c.drawPDFPage(page)
+            return Data(bytes: try #require(c.data), count: c.bytesPerRow * c.height)
+        }
+        let pdf = try pdfPixels()
+        let svg = try SVGExporter.data(page: session.page, bounds: box)
+        session.selection = [child.id]
+        view.refreshCanvas()
+        view.previewSidebarLayer(child.id)
+        try #require(view.measurement != nil && view.titles.layout(in: view).count == 1)
+        #expect(try pdfPixels() == pdf)
+        #expect(try SVGExporter.data(page: session.page, bounds: box) == svg)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_RTO_SKETCH"] != nil))
+    func navigationOverlaysLeaveExportUnchanged() async throws {
+        let env = ProcessInfo.processInfo.environment
+        let path = try #require(env["OPENSKETCH_RTO_SKETCH"])
+        let page = try SketchImporter(URL(fileURLWithPath: path)).load().document.pages[0]
+        let board = try #require(page.nodes.first { $0.name == "个人中心-VIP" })
+        let avatar = try #require(board.children.first { $0.name == "头像" })
+        let prefs = CanvasMapPreferences(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        let (session, view, window) = host(page.nodes, preferences: prefs)
+        defer { window.close() }
+        window.setContentSize(CGSize(width: 810, height: 648))
+        let before = try Exporter.png(page: session.page, bounds: board.frame)
+        session.zoom = 1.11
+        session.pan = CGPoint(x: 218 - board.frame.minX * session.zoom, y: 52 - board.frame.minY * session.zoom)
+        session.selection = [avatar.id]
+        view.refreshCanvas()
+        let map = try #require(view.overview)
+        for _ in 0..<500 where map.renderCount == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(map.renderCount == 1 && !map.isHidden)
+        let center = CGPoint(x: board.frame.minX + avatar.frame.midX,
+                             y: board.frame.minY + avatar.frame.midY).applying(view.screenTransform)
+        view.mouseMoved(with: try event(view, .mouseMoved, center))
+        #expect(view.measurement?.lines.count == 4)
+        #expect(view.titles.layout(in: view).contains { $0.id == board.id })
+        for mode in [NSAppearance.Name.aqua, .darkAqua] {
+            window.appearance = NSAppearance(named: mode)
+            let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: rep)
+            if let output = env["OPENSKETCH_NAV_PREVIEW"] {
+                let png = try #require(rep.representation(using: .png, properties: [:]))
+                let name = mode == .aqua ? "OpenSketch-M516.png" : "OpenSketch-M516-dark.png"
+                try png.write(to: URL(fileURLWithPath: output).appendingPathComponent(name))
+            }
+        }
+        let after = try Exporter.png(page: session.page, bounds: board.frame)
+        #expect(before == after)
+        prefs.visible = false
+        view.clearHover()
+        #expect(try Exporter.png(page: session.page, bounds: board.frame) == before)
+        #expect(!session.isDirty && !session.history.canUndo)
+    }
 }
