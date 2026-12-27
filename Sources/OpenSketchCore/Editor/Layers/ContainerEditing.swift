@@ -56,22 +56,33 @@ public enum ContainerEditing {
     /// Finds the deepest eligible frame in the topmost containing subtree, ignoring ordinary overlays.
     /// This read-only path never encodes the document or allocates node identities.
     public static func dropTarget(in page: DesignPage, selection: Set<UUID>, at point: CGPoint) -> UUID? {
-        guard !selection.isEmpty, validPoint(point) else { return nil }
+        dropTargets(in: page, selection: selection)(point)
+    }
+
+    /// Translation cannot move a legal drop target. Selected subtrees
+    /// and their descendants are excluded from this lookup entirely.
+    package static func dropTargets(in page: DesignPage, selection: Set<UUID>) -> (CGPoint) -> UUID? {
+        guard !selection.isEmpty else { return { _ in nil } }
         let scene = SceneIndex(page: page)
         guard let roots = try? scene.roots(for: selection), !roots.contains(where: { $0.node.kind == .frame }) else {
-            return nil
+            return { _ in nil }
         }
         let rootIDs = Set(roots.map { $0.node.id })
-        for entry in scene.entries.reversed() where entry.node.kind == .frame && entry.isEditable && entry.hasValidGeometry {
-            guard !rootIDs.contains(entry.node.id), rootIDs.isDisjoint(with: entry.ancestors),
-                  contains(point, in: entry) else { continue }
-            let unclipped = entry.clippingAncestors.allSatisfy { id in
-                guard let ancestor = scene.byID[id] else { return false }
-                return contains(point, in: ancestor)
-            }
-            if unclipped { return entry.node.id }
+        let frames = scene.entries.reversed().filter {
+            $0.node.kind == .frame && $0.isEditable && $0.hasValidGeometry &&
+                !rootIDs.contains($0.node.id) && rootIDs.isDisjoint(with: $0.ancestors)
         }
-        return nil
+        return { point in
+            guard validPoint(point) else { return nil }
+            for entry in frames where contains(point, in: entry) {
+                let unclipped = entry.clippingAncestors.allSatisfy { id in
+                    guard let ancestor = scene.byID[id] else { return false }
+                    return contains(point, in: ancestor)
+                }
+                if unclipped { return entry.node.id }
+            }
+            return nil
+        }
     }
 
     /// Returns an atomic value edit, retaining IDs, sizes, subtrees and world geometry.

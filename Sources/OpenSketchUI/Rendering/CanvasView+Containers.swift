@@ -18,7 +18,7 @@ extension CanvasView {
             return
         }
         containerDrag = ContainerDrag(point: point, pageID: session.pageID,
-                                      dropTargetID: ContainerEditing.dropTarget(in: session.page, selection: session.selection, at: point))
+                                      dropTargetID: session.dragTarget(at: point))
     }
 
     func finishContainerDrop() {

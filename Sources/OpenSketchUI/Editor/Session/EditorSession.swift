@@ -29,7 +29,16 @@ import OpenSketchCore
     }
     func setMessage(_ message: LocalizedMessage) { status = message }
     var url: URL?
-    var gestureStart: DesignDocument?
+    var gestureStart: DesignDocument? {
+        didSet { drag = nil }
+    }
+    @ObservationIgnored private var drag: Drag?
+    private struct Drag {
+        let selection: Set<UUID>
+        let index: Int
+        let movement: CanvasEditing.Movement
+        var target: ((CGPoint) -> UUID?)?
+    }
     @ObservationIgnored private var canvasFinishInput: (() -> Void)?
     @ObservationIgnored var finishInspectorText: (() -> Void)?
     var inspectorEdit: InspectorNumberEdit?
@@ -189,10 +198,36 @@ import OpenSketchCore
         }
     }
     func cancelGesture() { if let old = history.cancel() { document = old }; gestureStart = nil }
+    private func prepareDrag() throws -> Drag {
+        guard let start = gestureStart, let index = start.pages.firstIndex(where: { $0.id == pageID }) else {
+            throw LayerEditError.invalidSelection
+        }
+        if let drag, drag.index == index, drag.selection == selection { return drag }
+        let movement = try CanvasEditing.Movement(in: start.pages[index], selection: selection)
+        let prepared = Drag(selection: selection, index: index, movement: movement)
+        drag = prepared
+        return prepared
+    }
+
+    func snapDrag(_ delta: CGSize, tolerance: CGFloat) -> MovementSnap {
+        (try? prepareDrag().movement.snap(delta, tolerance: tolerance))
+            ?? MovementSnap(translation: delta, guides: [])
+    }
+
+    func dragTarget(at point: CGPoint) -> UUID? {
+        guard let prepared = try? prepareDrag(), let start = gestureStart else { return nil }
+        if let target = prepared.target { return target(point) }
+        let target = ContainerEditing.dropTargets(in: start.pages[prepared.index], selection: selection)
+        drag?.target = target
+        return target(point)
+    }
+
     @discardableResult func moveSelection(by delta: CGSize) -> Bool {
-        guard let start = gestureStart else { return false }
+        guard var start = gestureStart else { return false }
         do {
-            document = try CanvasEditing.translating(start, pageID: pageID, selection: selection, by: delta)
+            let prepared = try prepareDrag()
+            start.pages[prepared.index] = try prepared.movement.translated(by: delta)
+            document = start
             return true
         } catch {
             switch error as? LayerEditError {

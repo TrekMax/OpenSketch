@@ -76,7 +76,11 @@ import OpenSketchCore
         session.zoom = 1.11
         session.pan = CGPoint(x: 420, y: -505)
         let canvas = CanvasView(session: session)
-        canvas.frame = CGRect(x: 0, y: 0, width: 720, height: 600)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 720, height: 600),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = canvas
+        defer { window.close() }
         let output = try context(1440, 1200)
         output.translateBy(x: 0, y: 1200)
         output.scaleBy(x: 2, y: -2)
@@ -90,6 +94,7 @@ import OpenSketchCore
         }
         let index = try #require(session.page.nodes.firstIndex { $0.name == "个人中心-VIP" })
         frame()
+        var paintTime = 0.0
         for action in ["pan", "move", "child"] {
             let start = CFAbsoluteTimeGetCurrent()
             for _ in 0..<12 {
@@ -100,7 +105,34 @@ import OpenSketchCore
                     frame()
                 }
             }
-            print("RTOS \(action) ms/frame", (CFAbsoluteTimeGetCurrent() - start) * 1000 / 12)
+            paintTime = (CFAbsoluteTimeGetCurrent() - start) * 1000 / 12
+            print("RTOS \(action) ms/frame", paintTime)
         }
+        let label = try #require(session.page.nodes[index].children.first { $0.text == "微信名/宝宝名..." })
+        let transform = try #require(SceneGeometry.worldTransform(id: label.id, in: session.page))
+        let location = CGPoint(x: 20, y: 9).applying(transform)
+        func event(_ kind: NSEvent.EventType, dx: CGFloat = 0) throws -> NSEvent {
+            let point = CGPoint(x: location.x * session.zoom + session.pan.x + dx,
+                                y: location.y * session.zoom + session.pan.y)
+            return try #require(NSEvent.mouseEvent(with: kind, location: canvas.convert(point, to: nil),
+                modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 0))
+        }
+        canvas.mouseDown(with: try event(.leftMouseDown))
+        try #require(session.selection.contains(label.id))
+        let start = CFAbsoluteTimeGetCurrent()
+        for step in 1...12 {
+            canvas.mouseDragged(with: try event(.leftMouseDragged, dx: CGFloat(step * 2)))
+            frame()
+        }
+        let dragTime = (CFAbsoluteTimeGetCurrent() - start) * 1000 / 12
+        print("RTOS drag+snap ms/frame", dragTime)
+        if ProcessInfo.processInfo.environment["OPENSKETCH_DRAG_TIMING"] == "1" {
+            #expect(dragTime < 4 * paintTime)
+        }
+        #expect(session.node(label.id)?.frame != label.frame)
+        canvas.mouseUp(with: try event(.leftMouseUp, dx: 24))
+        session.undo()
+        #expect(session.node(label.id)?.frame == label.frame)
     }
 }

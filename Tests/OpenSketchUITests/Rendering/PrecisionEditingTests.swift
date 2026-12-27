@@ -4,6 +4,38 @@ import OpenSketchCore
 @testable import OpenSketchUI
 
 @MainActor struct PrecisionEditingTests {
+    @Test func successiveDragSamplesReuseOnlyTheCurrentGestureAndSelection() throws {
+        let a = DesignNode(kind: .rectangle, frame: CGRect(x: 10, y: 0, width: 10, height: 10))
+        let b = DesignNode(kind: .rectangle, frame: CGRect(x: 70, y: 0, width: 10, height: 10))
+        let frame = DesignNode(kind: .frame, frame: CGRect(x: 100, y: 0, width: 80, height: 90))
+        let page = DesignPage(nodes: [a, b, frame])
+        let session = EditorSession(document: DesignDocument(pages: [page]))
+        let point = CGPoint(x: 105, y: 5)
+        session.selection = [a.id]
+        session.beginGesture()
+        for dx in [4.0, 48, 91, 0] {
+            let raw = CGSize(width: dx, height: 0)
+            let snap = session.snapDrag(raw, tolerance: 3)
+            #expect(snap == CanvasEditing.snapMovement(in: page, selection: [a.id], translation: raw, tolerance: 3))
+            #expect(session.moveSelection(by: snap.translation))
+            #expect(session.node(a.id)?.frame.minX == 10 + snap.translation.width)
+            #expect(session.dragTarget(at: point) == frame.id)
+        }
+        session.selection = [frame.id]
+        #expect(session.dragTarget(at: point) == nil)
+        session.cancelGesture()
+        #expect(session.page == page)
+        session.selection = [a.id]
+        session.document.pages[0].nodes[0].frame.origin.x = 30
+        session.beginGesture()
+        #expect(session.moveSelection(by: CGSize(width: 4, height: 0)))
+        #expect(session.node(a.id)?.frame.minX == 34)
+        session.commitGesture()
+        #expect(session.dragTarget(at: point) == nil)
+        session.undo()
+        #expect(session.node(a.id)?.frame.minX == 30)
+    }
+
     @Test func blankDragSelectsTwoAndEscapeRestoresInitialSelection() throws {
         let f = fixture(); defer { f.window.close() }
         let ids = f.session.page.nodes.map(\.id)

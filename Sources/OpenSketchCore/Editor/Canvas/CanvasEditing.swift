@@ -55,29 +55,61 @@ public enum CanvasEditing {
         return selection
     }
 
+    /// Fixed for the lifetime of a drag. All deltas are measured from
+    /// mouse-down, so neither the selection nor its references need to be
+    /// rediscovered from the successively translated copies.
+    package struct Movement {
+        private let page: DesignPage
+        private let roots: [Entry]
+        private let references: [CGRect]
+        private let ancestors: Set<UUID>
+
+        package init(in page: DesignPage, selection: Set<UUID>) throws {
+            self.page = page
+            let entries = scene(in: page)
+            let roots = try selectedRoots(selection, entries: entries)
+            let ids = Set(roots.map { $0.node.id })
+            let parents = Set(roots.flatMap(\.ancestors))
+            self.roots = roots
+            ancestors = parents
+            references = entries.compactMap { entry in
+                guard entry.isVisible, !ids.contains(entry.node.id), !parents.contains(entry.node.id),
+                      ids.isDisjoint(with: entry.ancestors) else { return nil }
+                return entry.visibleBounds
+            }
+        }
+
+        package func snap(_ translation: CGSize, tolerance: CGFloat) -> MovementSnap {
+            CanvasEditing.snap(roots: roots, references: references, translation: translation, tolerance: tolerance)
+        }
+
+        package func translated(by delta: CGSize) throws -> DesignPage {
+            try CanvasEditing.translated(page, roots: roots, ancestors: ancestors, by: delta)
+        }
+    }
+
     /// Computes each axis independently from the original gesture translation.
     public static func snapMovement(in page: DesignPage, selection: Set<UUID>, translation: CGSize,
                                     tolerance: CGFloat) -> MovementSnap {
+        (try? Movement(in: page, selection: selection).snap(translation, tolerance: tolerance))
+            ?? MovementSnap(translation: translation, guides: [])
+    }
+
+    private static func snap(roots: [Entry], references: [CGRect], translation: CGSize, tolerance: CGFloat) -> MovementSnap {
         let unchanged = MovementSnap(translation: translation, guides: [])
         guard translation.width.isFinite, translation.height.isFinite, tolerance.isFinite, tolerance >= 0 else {
             return unchanged
         }
-        let entries = scene(in: page)
-        guard let roots = try? selectedRoots(selection, entries: entries) else { return unchanged }
         let rootBounds = roots.compactMap(\.fullBounds)
         guard rootBounds.count == roots.count, let first = rootBounds.first else { return unchanged }
         let bounds = rootBounds.dropFirst().reduce(first) { $0.union($1) }
         let moved = bounds.offsetBy(dx: translation.width, dy: translation.height)
         guard finite(moved) else { return unchanged }
-        let rootIDs = Set(roots.map { $0.node.id })
-        let ancestorIDs = Set(roots.flatMap(\.ancestors))
         var horizontal: AxisMatch?
         var vertical: AxisMatch?
         // Strict replacement retains drawing order, reference-anchor order and
         // moving-anchor order when absolute corrections tie.
-        for entry in entries where entry.isVisible && !rootIDs.contains(entry.node.id) &&
-            !ancestorIDs.contains(entry.node.id) && rootIDs.isDisjoint(with: entry.ancestors) {
-            guard let reference = entry.visibleBounds else { continue }
+        for reference in references {
             match(moving: [moved.minX, moved.midX, moved.maxX],
                   reference: [reference.minX, reference.midX, reference.maxX],
                   bounds: reference, tolerance: tolerance, best: &horizontal)
@@ -109,8 +141,16 @@ public enum CanvasEditing {
             throw LayerEditError.invalidSelection
         }
         let roots = try selectedRoots(selection, entries: scene(in: document.pages[pageIndex]))
+        var result = document
+        result.pages[pageIndex] = try translated(document.pages[pageIndex], roots: roots,
+                                                 ancestors: Set(roots.flatMap(\.ancestors)), by: delta)
+        return result
+    }
+
+    private static func translated(_ page: DesignPage, roots: [Entry], ancestors: Set<UUID>,
+                                   by delta: CGSize) throws -> DesignPage {
         guard delta.width.isFinite, delta.height.isFinite else { throw LayerEditError.invalidGeometry }
-        guard delta != .zero else { return document }
+        guard delta != .zero else { return page }
         var origins: [UUID: CGPoint] = [:]
         for root in roots {
             let inverse = root.parentTransform.inverted()
@@ -121,17 +161,17 @@ public enum CanvasEditing {
             guard validCoordinate(origin.x), validCoordinate(origin.y) else { throw LayerEditError.invalidGeometry }
             origins[root.node.id] = origin
         }
-        var candidate = document
+        var candidate = page
         func update(_ nodes: inout [DesignNode]) {
             for index in nodes.indices {
                 if let origin = origins[nodes[index].id] {
                     nodes[index].frame.origin = origin
-                } else if !nodes[index].children.isEmpty {
+                } else if ancestors.contains(nodes[index].id) {
                     update(&nodes[index].children)
                 }
             }
         }
-        update(&candidate.pages[pageIndex].nodes)
+        update(&candidate.nodes)
         return candidate
     }
 
