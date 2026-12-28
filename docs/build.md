@@ -1,0 +1,73 @@
+# OpenSketch 构建与安装
+
+[返回首页](../README.md) · [使用指南](usage.md) · [一键安装或替换](#一键安装或替换) · [持续集成与发布](#持续集成与发布)
+
+OpenSketch 可在 macOS 15 及以上系统运行。从源码构建应用包需要 Swift 6 和 macOS 26 或更新版本的 SDK。项目没有第三方 Swift 包依赖。以下命令均在仓库根目录执行。
+
+## 构建与运行
+
+```sh
+scripts/build.sh release
+open build/OpenSketch.app
+```
+
+调试时改用 `scripts/build.sh debug`。两种配置都会更新 `build/OpenSketch.app`，使用本地临时签名（ad-hoc），不会自动安装到 `/Applications`。
+
+### 检查 SDK
+
+为保留 [Liquid Glass 工具栏](https://developer.apple.com/videos/play/wwdc2025/310/)，[构建脚本](../scripts/build.sh)会检查当前 SDK，并在替换应用包前核对可执行文件记录的 SDK 和最低系统版本。直接执行 `swift build` 会跳过这些检查和应用打包步骤。
+
+遇到 SDK 版本错误时，先检查工具链。安装了多个 Xcode 时，可将示例路径改成目标版本的实际路径，仅为这次构建指定工具链。
+
+```sh
+swift --version
+xcrun --sdk macosx --show-sdk-version
+DEVELOPER_DIR="/Applications/Xcode.app/Contents/Developer" scripts/build.sh release
+```
+
+### 测试与校验
+
+```sh
+swift test --no-parallel
+plutil -lint build/OpenSketch.app/Contents/Info.plist
+codesign --verify --deep --strict build/OpenSketch.app
+```
+
+测试目录、可选样本和覆盖率统计见[测试开发约定](../Tests/README.md)。
+
+## 一键安装或替换
+
+本地包仅供测试，使用临时签名，未经 Apple 公证。请只运行来源可信的安装脚本，并确认当前用户对 `/Applications` 有写权限。
+
+1. 完成 Release 构建后，运行以下命令生成安装包并验证内嵌文件。`--check` 不会安装应用。
+
+   ```sh
+   scripts/package-release.sh local
+   bash build/releases/Install-OpenSketch.command --check
+   ```
+
+2. 在访达中双击 `build/releases/Install-OpenSketch.command`。脚本内嵌了本次构建的 ZIP，可以单独复制到其他兼容的 Mac，安装时无需源码、Xcode 或网络。
+3. 若旧版正在运行，请在 OpenSketch 中处理保存提示。取消退出或 60 秒内未退出，脚本会停止替换。
+
+安装目标为 `/Applications/OpenSketch.app`。脚本先把旧版备份到 `~/Library/Application Support/OpenSketch/InstallBackups/` 下的独立目录，再替换、校验并启动新版。如果启动失败且确认新版未在运行，脚本会恢复旧版。已安装相同构建时，脚本只打开应用。
+
+### 使用已有 ZIP
+
+将本地 Release ZIP 与配套的 `.zip.sha256` 文件放在同一目录。将下表的 `<ZIP路径>` 替换为实际文件路径。
+
+| 目的 | 命令 |
+| --- | --- |
+| 在 ZIP 旁生成可独立运行的安装脚本 | `scripts/make-local-installer.sh "<ZIP路径>"` |
+| 仅安装到 `~/Applications`，已有同名应用时停止 | `scripts/install-local.sh "<ZIP路径>"` |
+
+## 持续集成与发布
+
+[OpenSketch macOS 工作流](../.github/workflows/ci.yml)在拉取请求、推送到 `main` 或手动运行时构建 Apple Silicon 版本，验证安装包并串行运行 Swift 测试。成功后可从该次运行的 **Artifacts** 下载 ZIP、SHA-256 校验文件和一键安装脚本。测试报告与日志单独保存。
+
+推送与应用版本匹配的标签（例如 `v0.4.0`）后，工作流会在测试通过时创建 GitHub 预发布草稿，附上同一次构建的文件。公开发布需人工确认。下载与验证步骤见 [GitHub Actions 使用说明](development/2026-12-28-ci-cd.md)。生产分发还需完成 [Developer ID 签名与公证](development/2026-12-26-m5.md)及系统集成复验。
+
+## 开发参考
+
+- [源码结构](source-structure.md) · [核心 API 与文件格式](development/core-api.md) · [开发路线与插件平台](roadmap.md)
+- [项目进度与验收状态](development/2026-11-09-project-status.md) · [组件和资源交付](development/2026-11-12-m3-beta.md) · [SVG 编辑与文档恢复](development/2026-12-26-svg-recovery.md)
+- [原型验收](development/2026-11-06-prototype-acceptance.md) · [初期可行性评估](assessment/2026-11-05-feasibility.md)
