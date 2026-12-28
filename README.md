@@ -1,7 +1,7 @@
 <img src="Resources/AppIcon/AppIcon.png"
     alt="OpenSketch 应用图标"
     title="OpenSketch"
-    align="right" width="80" />
+    align="right" width="160" />
 
 # OpenSketch
 
