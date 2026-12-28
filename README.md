@@ -5,7 +5,7 @@
 
 # OpenSketch
 
-OpenSketch 是一款开源的 macOS 矢量设计工具。你可以在本地绘制界面、编辑 SVG、导入 Sketch 设计稿，并导出图片、PDF 或交互式 HTML 原型。
+OpenSketch 是一款开源的 macOS 矢量设计工具。你可以在本地绘制界面、编辑 SVG、复用组件，并导出图片、PDF 或交互式 HTML 原型。
 
 **0.4.0 Beta** · macOS 15+ · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
@@ -18,7 +18,6 @@ OpenSketch 是一款开源的 macOS 矢量设计工具。你可以在本地绘�
 
 | 特性 | 可以做什么 |
 | --- | --- |
-| [Sketch 导入](docs/usage.md#导入-sketch-文件) | 导入多页设计稿、组件实例和覆盖项，查看迁移报告，另存为 `.opensketch`，不写回原稿 |
 | [SVG 编辑](docs/development/svg-support.md) | 导入静态 SVG，调整路径节点、文字和渐变，再导出为 SVG |
 | [画布与图层](docs/usage.md#画布与图层) | 在预览地图上定位画板，悬停图层查看对应元素，按住 Option 比较间距 |
 | 组件与布局 | 复用组件和共享样式，单独修改实例，用 Stack 和边缘约束控制布局 |
@@ -27,9 +26,11 @@ OpenSketch 是一款开源的 macOS 矢量设计工具。你可以在本地绘�
 | [文档恢复](docs/usage.md#保存与恢复) | 自动保留本地草稿，异常退出后恢复编辑，也可打开上一次保存的副本 |
 | [本地 MCP](docs/usage.md#插件与本地预览) | 预览操作计划与修改差异，批准后执行，支持一次撤销整组修改 |
 
+也可[导入部分 `.sketch` 文件](docs/usage.md#导入-sketch-文件)，将可编辑副本另存为 `.opensketch`，原稿保持不变。
+
 ## 系统运行要求
 
-OpenSketch 需要 **macOS 15.0 或更高版本**。目前的预编译测试包仅支持搭载 **Apple Silicon（arm64）** 的 Mac。运行应用无需安装 Xcode，导入 `.sketch` 文件也无需安装 Sketch。
+OpenSketch 需要 **macOS 15.0 或更高版本**。目前的预编译测试包仅支持搭载 **Apple Silicon（arm64）** 的 Mac。运行应用无需安装 Xcode。
 
 ## 快速开始
 
