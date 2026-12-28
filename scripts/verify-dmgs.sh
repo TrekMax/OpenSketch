@@ -1,5 +1,5 @@
 #!/bin/bash
-# Verify the three release images and copy the mounted apps into an isolated test directory.
+# Verify both release images and copy the mounted apps into an isolated test directory.
 set -euo pipefail
 [[ $# == 2 || ( $# == 3 && "$3" == notarized ) ]] || {
     echo "Usage: $0 image-directory test-directory [notarized]" >&2; exit 2;
@@ -17,7 +17,8 @@ dest="$(cd "$2" && pwd)"
 version="$(plutil -extract CFBundleShortVersionString raw "$repo/Resources/Info.plist")"
 minimum="$(plutil -extract LSMinimumSystemVersion raw "$repo/Resources/Info.plist")"
 prefix="OpenSketch-$version"
-(cd "$assets" && shasum -a 256 "$prefix-arm64.dmg" "$prefix-x86_64.dmg" "$prefix-universal2.dmg" | cmp - SHA256SUMS)
+images=("$prefix-arm64.dmg" "$prefix-universal2.dmg")
+(cd "$assets" && shasum -a 256 "${images[@]}" | cmp - SHA256SUMS)
 
 verify_app_signature() {
     local options=(--verify --deep --strict --all-architectures --verbose=2)
@@ -32,16 +33,18 @@ verify_image() (
     [[ ! -e "$target" && ! -L "$target" ]] || { echo "Existing test copy: $target" >&2; exit 1; }
     hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$volume" "$assets/$prefix-$arch.dmg"
     trap 'hdiutil detach "$volume"; if [[ -d "$volume" ]]; then rmdir "$volume"; fi' EXIT
-    [[ "$(readlink "$volume/Applications")" == /Applications ]]
+    [[ "$(readlink "$volume/Applications")" == /Applications ]] || exit 1
     # Check the actual distribution, then the unmodified copy a user would install.
     verify_app_signature "$volume/OpenSketch.app"
     mkdir -p "$dest/$arch"
     ditto "$volume/OpenSketch.app" "$target"
     binary="$target/Contents/MacOS/OpenSketch"
-    [[ -x "$binary" && "$(macos_binary_arch "$binary")" == "$arch" ]]
-    [[ "$(plutil -extract CFBundleShortVersionString raw "$target/Contents/Info.plist")" == "$version" ]]
+    [[ -x "$binary" && "$(macos_binary_arch "$binary")" == "$arch" ]] || {
+        echo "Missing or incorrect executable for $arch." >&2; exit 1;
+    }
+    [[ "$(plutil -extract CFBundleShortVersionString raw "$target/Contents/Info.plist")" == "$version" ]] || exit 1
     verify_app_signature "$target"
     if [[ "$mode" == notarized ]]; then spctl --assess --type execute --verbose=2 "$target"; fi
     verify_macos_sdk "$binary" "$minimum"
 )
-for arch in arm64 x86_64 universal2; do verify_image "$arch"; done
+for arch in arm64 universal2; do verify_image "$arch"; done

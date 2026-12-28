@@ -12,9 +12,9 @@ version="$(plutil -extract CFBundleShortVersionString raw "$repo/Resources/Info.
 cd "$1"
 [[ ! -e SHA256SUMS ]] || { echo "Use a fresh set of signed images." >&2; exit 1; }
 images=()
-for arch in arm64 x86_64 universal2; do
+for arch in arm64 universal2; do
     image="OpenSketch-$version-$arch.dmg"
-    [[ -f "$image" && ! -L "$image" ]]
+    [[ -f "$image" && ! -L "$image" ]] || { echo "Missing or invalid $image." >&2; exit 1; }
     codesign --verify --strict -R="$requirement" "$image"
     images+=("$image")
 done

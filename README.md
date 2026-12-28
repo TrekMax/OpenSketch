@@ -32,7 +32,7 @@ OpenSketch 是一款开源的 macOS 矢量设计工具。你可以在本地绘�
 
 OpenSketch 支持 **macOS 15.0 或更高版本**，运行时无需安装 Xcode。
 
-**推荐下载 Apple Silicon 版（`arm64.dmg`）**。使用 Intel Mac 请选择 `x86_64.dmg`，需要在两种 Mac 之间共用安装包时请选择 `universal2.dmg`。
+**Apple 芯片的 Mac 推荐下载 Apple Silicon 版（`arm64.dmg`）**。Intel Mac 请选择 **Universal 2 版（`universal2.dmg`）**，该版本也可在 Apple 芯片的 Mac 上原生运行。
 
 ## 快速开始
 

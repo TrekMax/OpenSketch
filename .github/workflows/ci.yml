@@ -35,7 +35,7 @@ jobs:
           swift --version
           scripts/build.sh release universal2
 
-      - name: Build and mount the three DMGs in isolation
+      - name: Build and mount both DMGs in isolation
         run: |
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             scripts/package-release.sh dmg build/ci/assets "$GITHUB_REF_NAME"
@@ -53,16 +53,22 @@ jobs:
           mkdir -p build/ci/results
           swift test --no-parallel --xunit-output "$PWD/build/ci/results/tests.xml" 2>&1 | tee build/ci/results/tests.log
 
-      - name: Smoke-test the mounted Universal 2 and Intel renderers
+      - name: Smoke-test both slices of the mounted Universal 2 renderer
         run: |
-          for arch in universal2 x86_64; do
-            if [[ "$arch" == x86_64 ]] && ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
-              echo "::notice::Rosetta unavailable. Intel architecture and signature verified, runtime test skipped."
-              continue
-            fi
-            export OPENSKETCH_PREVIEW_EXECUTABLE="$PWD/build/ci/smoke/$arch/OpenSketch.app/Contents/MacOS/OpenSketch"
-            swift test --skip-build --no-parallel --filter CanvasWorkerTests
-          done
+          export UNIVERSAL_EXECUTABLE="$PWD/build/ci/smoke/universal2/OpenSketch.app/Contents/MacOS/OpenSketch"
+          OPENSKETCH_PREVIEW_EXECUTABLE="$UNIVERSAL_EXECUTABLE" swift test --skip-build --no-parallel --filter CanvasWorkerTests
+          if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+            echo "::notice::Rosetta unavailable. Intel architecture and signature verified, runtime test skipped."
+            exit 0
+          fi
+          launcher="$(mktemp "$RUNNER_TEMP/renderer.XXXXXXXX")"
+          trap 'rm -f "$launcher"' EXIT
+          cat > "$launcher" <<'EOF'
+          #!/bin/bash
+          exec /usr/bin/arch -x86_64 "$UNIVERSAL_EXECUTABLE" "$@"
+          EOF
+          chmod 700 "$launcher"
+          OPENSKETCH_PREVIEW_EXECUTABLE="$launcher" swift test --skip-build --no-parallel --filter CanvasWorkerTests
 
       - name: Save test results
         if: always()
@@ -80,7 +86,7 @@ jobs:
           notice: 测试包使用临时签名，未经 Apple 公证。
 
   notarize:
-    name: Sign and notarize all three DMGs
+    name: Sign and notarize both DMGs
     needs: build
     if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.deleted != true
     environment: macos-release
@@ -130,7 +136,7 @@ jobs:
         id: delivery
         uses: ./.github/actions/upload-dmgs
         with:
-          notice: 三份 DMG 均使用 Developer ID 签名，已通过 Apple 公证并装订票据。
+          notice: 两份 DMG 均使用 Developer ID 签名，已通过 Apple 公证并装订票据。
 
   draft:
     name: Prepare a GitHub Release draft
@@ -158,7 +164,7 @@ jobs:
           tag="$GITHUB_REF_NAME"
           [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           prefix="OpenSketch-${tag#v}"
-          images=("$prefix-arm64.dmg" "$prefix-x86_64.dmg" "$prefix-universal2.dmg")
+          images=("$prefix-arm64.dmg" "$prefix-universal2.dmg")
           sha256sum "${images[@]}" | cmp - SHA256SUMS
 
           current=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$tag" --jq .sha)
@@ -175,7 +181,7 @@ jobs:
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag"
           gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
             --title "OpenSketch $tag (macOS Beta)" \
-            --notes "**[Download for Apple Silicon (recommended)]($url/$prefix-arm64.dmg)** · [Intel]($url/$prefix-x86_64.dmg) · [Universal 2]($url/$prefix-universal2.dmg)
+            --notes "**[Download for Apple Silicon (recommended)]($url/$prefix-arm64.dmg)** · [Universal 2 (Intel and Apple Silicon)]($url/$prefix-universal2.dmg)
 
           macOS 15+ · Developer ID signed and notarized by Apple. Build $GITHUB_SHA." \
             "${images[@]}" SHA256SUMS

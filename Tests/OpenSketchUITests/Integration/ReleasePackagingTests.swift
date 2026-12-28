@@ -87,8 +87,8 @@ struct ReleasePackagingTests {
                 if [[ "$1" == --verify ]]; then exit 0; fi
                 echo "${!#}" >> attempts
                 visible || { echo "$hash: no identity found" >&2; exit 1; }
-                [[ " $* " == *" --sign $hash "* && " $* " == *" --timestamp "* ]]
-                [[ "${!#}" != *.app || " $* " == *" --options runtime "* ]]
+                [[ " $* " == *" --sign $hash "* && " $* " == *" --timestamp "* ]] || exit 2
+                [[ "${!#}" != *.app || " $* " == *" --options runtime "* ]] || exit 2
                 [[ "$CASE" != SignFailed ]] ;;
             hdiutil) if [[ "$1" == create ]]; then touch "${!#}"; fi ;;
         esac
@@ -113,12 +113,13 @@ struct ReleasePackagingTests {
             #expect(!files.fileExists(atPath: path.trimmingCharacters(in: .newlines)))
         }
         let log = try? String(contentsOf: temp.appendingPathComponent("attempts"), encoding: .utf8)
-        #expect((log?.split(separator: "\n").count ?? 0) == (success ? 6 : scenario == "SignFailed" ? 1 : 0))
-        #expect(try files.contentsOfDirectory(atPath: output.path).count == (success ? 3 : 0))
+        #expect((log?.split(separator: "\n").count ?? 0) == (success ? 4 : scenario == "SignFailed" ? 1 : 0))
+        let expected = ["arm64", "universal2"].map { "OpenSketch-\(version)-\($0).dmg" }
+        #expect(try files.contentsOfDirectory(atPath: output.path).sorted() == (success ? expected : []))
         if scenario == "NotVisible" { #expect(result.1.contains("search list")) }
     }
 
-    @Test(arguments: ["Accepted", "Invalid", "Timeout", "BadTicket", "Unsigned", "MissingKey"])
+    @Test(arguments: ["Accepted", "Invalid", "Timeout", "BadTicket", "Unsigned", "MissingKey", "MissingUniversal"])
     func onlyFullyNotarizedImagesGetFinalChecksums(scenario: String) throws {
         let root = try TestPaths.repositoryRoot()
         let files = FileManager.default
@@ -129,11 +130,12 @@ struct ReleasePackagingTests {
                                                        "Resources/Info.plist"], root: root)
         try #require(version.0 == 0)
         let number = version.1.trimmingCharacters(in: .whitespacesAndNewlines)
-        let images = ["arm64", "x86_64", "universal2"].map { "OpenSketch-\(number)-\($0).dmg" }
+        let images = ["arm64", "universal2"].map { "OpenSketch-\(number)-\($0).dmg" }
         for name in images {
+            if scenario == "MissingUniversal" && name.hasSuffix("-universal2.dmg") { continue }
             try Data(name.utf8).write(to: temp.appendingPathComponent(name))
         }
-        // Only the middle image fails. A partial success must never produce a release manifest.
+        // Only the second image fails. A partial success must never produce a release manifest.
         let stub = #"""
         #!/bin/bash
         set -eu
@@ -144,7 +146,7 @@ struct ReleasePackagingTests {
                 case "$1 $2" in
                     "notarytool submit")
                         echo "$3" >> "$RUNNER_TEMP/submissions"
-                        if [[ "$3" == *-x86_64.dmg ]]; then
+                        if [[ "$3" == *-universal2.dmg ]]; then
                             [[ "$CASE" != Timeout ]] || exit 1
                             if [[ "$CASE" == Invalid ]]; then
                                 echo '{"id":"test","status":"Invalid"}'
@@ -154,7 +156,7 @@ struct ReleasePackagingTests {
                         echo '{"id":"test","status":"Accepted"}' ;;
                     "notarytool log") echo '{"issues":[]}' ;;
                     "stapler staple") echo ticket >> "$3" ;;
-                    "stapler validate") [[ "$CASE" != BadTicket || "$3" != *-x86_64.dmg ]] ;;
+                    "stapler validate") [[ "$CASE" != BadTicket || "$3" != *-universal2.dmg ]] ;;
                     *) exit 2 ;;
                 esac ;;
         esac
@@ -175,6 +177,8 @@ struct ReleasePackagingTests {
         #expect(!remaining.contains { $0.hasPrefix("notary.") || $0.hasSuffix(".p8") })
         if scenario == "Accepted" {
             try #require(result.0 == 0, "\(result.1)")
+            let submitted = try String(contentsOf: log, encoding: .utf8).split(separator: "\n").map(String.init)
+            #expect(submitted == images)
             let sums = try execute("/usr/bin/shasum", ["-a", "256"] + images, root: temp)
             #expect(try String(contentsOf: manifest, encoding: .utf8) == sums.1)
             for image in images {
@@ -182,13 +186,66 @@ struct ReleasePackagingTests {
             }
         } else {
             #expect(result.0 != 0 && !files.fileExists(atPath: manifest.path))
-            if scenario == "Unsigned" || scenario == "MissingKey" {
+            if ["Unsigned", "MissingKey", "MissingUniversal"].contains(scenario) {
                 #expect(!files.fileExists(atPath: log.path))
             } else {
                 let submitted = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
                 #expect(submitted.count == 2)
             }
         }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_UNIVERSAL2"] == "1"),
+          arguments: ["universal2", "native"])
+    func intelBuildRequestsOneUniversalProduct(target: String) throws {
+        let root = try TestPaths.repositoryRoot()
+        let files = FileManager.default
+        let temp = root.appendingPathComponent("build/Build test \(UUID().uuidString)")
+        let tools = temp.appendingPathComponent("scripts")
+        try files.createDirectory(at: tools, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: temp) }
+        for script in ["build.sh", "macos-sdk.sh", "opensketch-mcp.py"] {
+            try files.copyItem(at: root.appendingPathComponent("scripts/\(script)"), to: tools.appendingPathComponent(script))
+        }
+        try files.createSymbolicLink(at: temp.appendingPathComponent("Resources"),
+                                     withDestinationURL: root.appendingPathComponent("Resources"))
+        // Stand in for SwiftPM with the already-built universal binary and resources.
+        let contents = root.appendingPathComponent("build/OpenSketch.app/Contents")
+        try files.copyItem(at: contents.appendingPathComponent("MacOS/OpenSketch"), to: temp.appendingPathComponent("OpenSketch"))
+        let bundle = "OpenSketch_OpenSketchUI.bundle"
+        try files.copyItem(at: contents.appendingPathComponent("Resources/\(bundle)"), to: temp.appendingPathComponent(bundle))
+        let swift = #"""
+        #!/bin/bash
+        set -eu
+        if [[ " $* " == *" --show-bin-path "* ]]; then echo "$PWD"; exit 0; fi
+        [[ " $* " == *" --arch arm64 "* && " $* " == *" --arch x86_64 "* ]] || exit 2
+        echo build >> invocations
+        """#
+        for (name, source) in ["swift": swift, "uname": "#!/bin/bash\necho x86_64\n"] {
+            let url = tools.appendingPathComponent(name)
+            try Data(source.utf8).write(to: url)
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        }
+        let result = try execute("/bin/bash", ["scripts/build.sh", "release", target], root: temp,
+                                 environment: ["PATH": "\(tools.path):/usr/bin:/bin"])
+        try #require(result.0 == 0, "\(result.1)")
+        #expect(try String(contentsOf: temp.appendingPathComponent("invocations"), encoding: .utf8) == "build\n")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_RELEASE"] == "1"))
+    func packagingRejectsIntelOnlyInputs() throws {
+        let root = try TestPaths.repositoryRoot()
+        let files = FileManager.default
+        let temp = root.appendingPathComponent("build/Intel input \(UUID().uuidString)")
+        try files.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: temp) }
+        let tool = temp.appendingPathComponent("lipo")
+        try Data("#!/bin/bash\necho x86_64\n".utf8).write(to: tool)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+        let result = try execute("/bin/bash", ["scripts/package-release.sh", "local", temp.path], root: root,
+                                 environment: ["PATH": "\(temp.path):/usr/bin:/bin"])
+        #expect(result.0 != 0 && result.1.contains("universal2"), "\(result.1)")
+        #expect(try files.contentsOfDirectory(atPath: temp.path) == ["lipo"])
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_UNIVERSAL2"] == "1"))
@@ -210,7 +267,7 @@ struct ReleasePackagingTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_UNIVERSAL2"] == "1"))
-    func diskImagesShipThreeVerifiedDownloadsWithoutZIPs() throws {
+    func diskImagesShipOnlyAppleSiliconAndUniversalDownloads() throws {
         let root = try TestPaths.repositoryRoot()
         let app = try #require(Bundle(url: root.appendingPathComponent("build/OpenSketch.app")))
         let version = try #require(app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
@@ -223,7 +280,7 @@ struct ReleasePackagingTests {
         #expect(((try? files.contentsOfDirectory(atPath: temp.path)) ?? []).isEmpty)
         let build = try execute("/bin/bash", command + ["v\(version)"], root: root)
         try #require(build.0 == 0, "\(build.1)")
-        let images = ["arm64", "x86_64", "universal2"].map { "OpenSketch-\(version)-\($0).dmg" }
+        let images = ["arm64", "universal2"].map { "OpenSketch-\(version)-\($0).dmg" }
         let outputs = try files.contentsOfDirectory(atPath: temp.path)
         #expect(Set(outputs) == Set(images + ["SHA256SUMS"]))
         let sums = try execute("/usr/bin/shasum", ["-a", "256"] + images, root: temp)
@@ -247,7 +304,7 @@ struct ReleasePackagingTests {
         defer { try? files.removeItem(at: temp) }
         let app = try #require(Bundle(url: root.appendingPathComponent("build/OpenSketch.app")))
         let version = try #require(app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
-        let images = ["arm64", "x86_64", "universal2"].map { "OpenSketch-\(version)-\($0).dmg" }
+        let images = ["arm64", "universal2"].map { "OpenSketch-\(version)-\($0).dmg" }
         for name in images {
             try Data(name.utf8).write(to: temp.appendingPathComponent(name))
         }

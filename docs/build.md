@@ -13,7 +13,7 @@ open build/OpenSketch.app
 
 调试时改用 `scripts/build.sh debug`。两种配置都会更新 `build/OpenSketch.app`，使用本地临时签名（ad-hoc），不会自动安装到 `/Applications`。
 
-默认构建当前 Mac 的架构。需要同时支持 Apple Silicon 和 Intel 时，运行 `scripts/build.sh release universal2`。脚本分别编译 `arm64` 和 `x86_64`，用 `lipo` 合并主程序，再校验最低系统版本、SDK 和应用签名。可用以下命令检查两种架构。
+Apple Silicon Mac 默认构建 `arm64` 版，Intel Mac 默认构建 Universal 2 版。两种 Mac 都可以运行 `scripts/build.sh release universal2`。SwiftPM 一次构建包含 `arm64` 和 `x86_64` 的通用程序，脚本核对两个架构的最低系统版本、SDK 和应用签名。可用以下命令检查两种架构。
 
 ```sh
 lipo -archs build/OpenSketch.app/Contents/MacOS/OpenSketch
@@ -49,10 +49,9 @@ codesign --verify --deep --strict build/OpenSketch.app
 | 版本 | 文件名后缀 | 适用场景 |
 | --- | --- | --- |
 | **Apple Silicon（推荐）** | `-arm64.dmg` | 使用 Apple 芯片的 Mac |
-| Intel | `-x86_64.dmg` | 使用 Intel 处理器的 Mac |
-| Universal 2 | `-universal2.dmg` | 在两种架构的 Mac 之间共用一个安装包 |
+| Universal 2 | `-universal2.dmg` | Intel Mac，或需要在 Intel 和 Apple Silicon Mac 之间共用安装包 |
 
-默认打包格式为 DMG。仅构建本机架构时生成对应的一份映像。以下命令会生成全部三份和校验清单。
+默认打包格式为 DMG。仅构建 `arm64` 时生成一份映像。以下命令会生成两份映像和校验清单。
 
 ```sh
 scripts/build.sh release universal2
@@ -60,7 +59,7 @@ scripts/package-release.sh dmg
 (cd build/releases/dmg && shasum -a 256 -c SHA256SUMS)
 ```
 
-脚本从同一份 Universal 2 应用提取两个单架构版本，逐个签名并核对架构、最低系统版本和 SDK。每份压缩只读映像均包含应用、许可、第三方声明及指向 `/Applications` 的链接。
+脚本保留完整的 Universal 2 应用，仅提取 `arm64` 生成 Apple Silicon 版，分别签名并核对架构、最低系统版本和 SDK。每份压缩只读映像均包含应用、许可、第三方声明及指向 `/Applications` 的链接。
 
 ## 一键安装或替换
 
@@ -89,9 +88,9 @@ scripts/package-release.sh dmg
 
 ## 持续集成与发布
 
-[OpenSketch macOS 工作流](../.github/workflows/ci.yml)在拉取请求、推送到 `main` 或手动运行时构建 Universal 2 应用，分别挂载三份 DMG，检查签名及架构并运行测试。成功后可从该次运行的摘要或 **Artifacts** 单独下载 Apple Silicon（推荐）、Intel 或 Universal 2 映像和 `SHA256SUMS`。测试报告与日志单独保存。
+[OpenSketch macOS 工作流](../.github/workflows/ci.yml)在拉取请求、推送到 `main` 或手动运行时构建 Universal 2 应用，分别挂载两份 DMG，检查签名及架构并运行测试。成功后可从该次运行的摘要或 **Artifacts** 单独下载 Apple Silicon（推荐）或 Universal 2 映像和 `SHA256SUMS`。测试报告与日志单独保存。
 
-推送与应用版本匹配的标签（例如 `v0.4.0`）后，测试通过才会在 `macos-release` 环境签名、公证并验证三份 DMG。工作流将最终映像与 `SHA256SUMS` 附到 GitHub 预发布草稿，公开发布仍需人工确认。环境配置和验收步骤见 [GitHub Actions 使用说明](development/2026-12-28-ci-cd.md)。
+推送与应用版本匹配的标签（例如 `v0.4.0`）后，测试通过才会在 `macos-release` 环境签名、公证并验证两份 DMG。工作流将最终映像与 `SHA256SUMS` 附到 GitHub 预发布草稿，公开发布仍需人工确认。环境配置和验收步骤见 [GitHub Actions 使用说明](development/2026-12-28-ci-cd.md)。
 
 ## 开发参考
 

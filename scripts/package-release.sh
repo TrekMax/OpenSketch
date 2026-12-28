@@ -48,12 +48,12 @@ plutil -lint "$plist"
 [[ "$(plutil -extract OpenSketchConfiguration raw "$plist")" == release ]] || {
     echo "Run scripts/build.sh release before packaging" >&2; exit 1;
 }
-[[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == org.opensketch.app ]]
+[[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == org.opensketch.app ]] || exit 1
 source "$repo/scripts/macos-sdk.sh"
 verify_macos_sdk "$app/Contents/MacOS/OpenSketch" "$(plutil -extract LSMinimumSystemVersion raw "$repo/Resources/Info.plist")"
 version="$(plutil -extract CFBundleShortVersionString raw "$plist")"
-[[ "$version" == "$(plutil -extract CFBundleShortVersionString raw "$repo/Resources/Info.plist")" ]]
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+[[ "$version" == "$(plutil -extract CFBundleShortVersionString raw "$repo/Resources/Info.plist")" ]] || exit 1
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
 if (( $# == 3 )) && [[ "$3" != "v$version" ]]; then
     echo "Release tag must match the bundled version v$version." >&2
     exit 2
@@ -61,6 +61,10 @@ fi
 cp "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
 binary="$app/Contents/MacOS/OpenSketch"
 archs="$(macos_binary_arch "$binary")"
+[[ "$archs" == arm64 || "$archs" == universal2 ]] || {
+    echo "Intel Macs use Universal 2. Run scripts/build.sh release universal2 before packaging." >&2
+    exit 1
+}
 if [[ "$mode" == dmg || "$mode" == signed-dmg ]]; then
     if [[ "$mode" == signed-dmg ]]; then
         [[ "$archs" == universal2 ]] || { echo "Build Release universal2 before signing." >&2; exit 1; }
@@ -68,8 +72,8 @@ if [[ "$mode" == dmg || "$mode" == signed-dmg ]]; then
         import_developer_id
         signing=(--sign "$identity" --timestamp)
     fi
-    variants=("$archs")
-    if [[ "$archs" == universal2 ]]; then variants=(arm64 x86_64 universal2); fi
+    variants=(arm64)
+    if [[ "$archs" == universal2 ]]; then variants+=(universal2); fi
     images=()
     for arch in "${variants[@]}"; do
         volume="$stage/$arch"
@@ -80,7 +84,9 @@ if [[ "$mode" == dmg || "$mode" == signed-dmg ]]; then
         if [[ "$archs" != "$arch" ]]; then
             lipo "$binary" -thin "$arch" -output "$executable"
         fi
-        [[ "$(macos_binary_arch "$executable")" == "$arch" ]]
+        [[ "$(macos_binary_arch "$executable")" == "$arch" ]] || {
+            echo "Unexpected executable architecture for $arch." >&2; exit 1;
+        }
         verify_macos_sdk "$executable" "$(plutil -extract LSMinimumSystemVersion raw "$plist")"
         if [[ "$mode" == signed-dmg ]]; then
             codesign --force "${signing[@]}" --options runtime "$copy"

@@ -26,26 +26,18 @@ trap 'rm -rf "$stage"' EXIT
 bundle_dir="$stage/OpenSketch.app"
 mkdir -p "$bundle_dir/Contents/MacOS" "$bundle_dir/Contents/Resources"
 binary="$bundle_dir/Contents/MacOS/OpenSketch"
-build_product() {
-    swift build "${build_args[@]}" "$@" --product OpenSketch
-    binary_dir="$(swift build "${build_args[@]}" "$@" --show-bin-path)"
-}
-if [[ "$target" == universal2 ]]; then
-    # Swift Build can use the same Products path for different architectures.
-    slices=()
-    for arch in arm64 x86_64; do
-        build_product --arch "$arch" --scratch-path "$repo_dir/.build/universal2/$arch"
-        [[ "$(macos_binary_arch "$binary_dir/OpenSketch")" == "$arch" ]] || {
-            echo "Expected a single $arch executable in $binary_dir" >&2; exit 1;
-        }
-        slices+=("$binary_dir/OpenSketch")
-    done
-    lipo -create "${slices[@]}" -output "$binary"
-    [[ "$(macos_binary_arch "$binary")" == universal2 ]]
-else
-    build_product
-    cp "$binary_dir/OpenSketch" "$binary"
+expected=arm64
+if [[ "$target" == universal2 || "$(uname -m)" == x86_64 ]]; then
+    # Request a single universal product, including for local builds on Intel.
+    expected=universal2
+    build_args+=(--arch arm64 --arch x86_64 --scratch-path "$repo_dir/.build/universal2")
 fi
+swift build "${build_args[@]}" --product OpenSketch
+binary_dir="$(swift build "${build_args[@]}" --show-bin-path)"
+cp "$binary_dir/OpenSketch" "$binary"
+[[ "$(macos_binary_arch "$binary")" == "$expected" ]] || {
+    echo "SwiftPM did not produce the requested $expected executable." >&2; exit 1;
+}
 verify_macos_sdk "$binary" "$deployment" "$sdk_version"
 cp "$repo_dir/Resources/Info.plist" "$bundle_dir/Contents/Info.plist"
 plutil -insert OpenSketchConfiguration -string "$configuration" "$bundle_dir/Contents/Info.plist"
