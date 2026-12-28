@@ -19,6 +19,12 @@ minimum="$(plutil -extract LSMinimumSystemVersion raw "$repo/Resources/Info.plis
 prefix="OpenSketch-$version"
 (cd "$assets" && shasum -a 256 "$prefix-arm64.dmg" "$prefix-x86_64.dmg" "$prefix-universal2.dmg" | cmp - SHA256SUMS)
 
+verify_app_signature() {
+    local options=(--verify --deep --strict --all-architectures --verbose=2)
+    if [[ "$mode" == notarized ]]; then options+=(-R="$requirement"); fi
+    codesign "${options[@]}" "$1"
+}
+
 verify_image() (
     arch="$1"
     volume="$(mktemp -d "$dest/.volume.XXXXXXXX")"
@@ -27,17 +33,15 @@ verify_image() (
     hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$volume" "$assets/$prefix-$arch.dmg"
     trap 'hdiutil detach "$volume"; if [[ -d "$volume" ]]; then rmdir "$volume"; fi' EXIT
     [[ "$(readlink "$volume/Applications")" == /Applications ]]
+    # Check the actual distribution, then the unmodified copy a user would install.
+    verify_app_signature "$volume/OpenSketch.app"
     mkdir -p "$dest/$arch"
     ditto "$volume/OpenSketch.app" "$target"
     binary="$target/Contents/MacOS/OpenSketch"
     [[ -x "$binary" && "$(macos_binary_arch "$binary")" == "$arch" ]]
     [[ "$(plutil -extract CFBundleShortVersionString raw "$target/Contents/Info.plist")" == "$version" ]]
-    if [[ "$mode" == notarized ]]; then
-        codesign --verify --deep --strict --all-architectures -R="$requirement" "$target"
-        spctl --assess --type execute --verbose=2 "$target"
-    else
-        codesign --verify --deep --strict --all-architectures "$target"
-    fi
+    verify_app_signature "$target"
+    if [[ "$mode" == notarized ]]; then spctl --assess --type execute --verbose=2 "$target"; fi
     verify_macos_sdk "$binary" "$minimum"
 )
 for arch in arm64 x86_64 universal2; do verify_image "$arch"; done

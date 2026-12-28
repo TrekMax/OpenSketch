@@ -89,10 +89,9 @@ if [[ "$mode" == dmg || "$mode" == signed-dmg ]]; then
         fi
         ln -s /Applications "$volume/Applications"
 
-        # Create a read-only compressed HFS+ image without mounting a writable volume.
+        # makehybrid adds FinderInfo to signed bundles, invalidating strict verification.
         image="OpenSketch-$version-$arch.dmg"
-        hdiutil makehybrid -hfs -hfs-volume-name OpenSketch -o "$stage/$arch-raw.dmg" "$volume"
-        hdiutil convert "$stage/$arch-raw.dmg" -format UDZO -o "$stage/$image"
+        hdiutil create -srcfolder "$volume" -volname OpenSketch -fs HFS+ -format UDZO -o "$stage/$image"
         if [[ "$mode" == signed-dmg ]]; then
             codesign "${signing[@]}" -i "org.opensketch.app.$arch.dmg" "$stage/$image"
             codesign --verify --strict -R="$requirement" "$stage/$image"

@@ -151,6 +151,51 @@ struct ReleasePackagingTests {
             let verify = try execute("/usr/bin/hdiutil", ["verify", image], root: temp)
             #expect(verify.0 == 0, "\(verify.1)")
         }
+        let mounted = try execute("/bin/bash", ["scripts/verify-dmgs.sh", temp.path, temp.appendingPathComponent("smoke").path], root: root)
+        #expect(mounted.0 == 0, "\(mounted.1)")
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_RELEASE"] == "1"))
+    func rejectsFinderMetadataOnTheMountedAppBeforeCopying() throws {
+        let root = try TestPaths.repositoryRoot()
+        let files = FileManager.default
+        let temp = root.appendingPathComponent("build/DMG metadata \(UUID().uuidString)")
+        try files.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: temp) }
+        let app = try #require(Bundle(url: root.appendingPathComponent("build/OpenSketch.app")))
+        let version = try #require(app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        let images = ["arm64", "x86_64", "universal2"].map { "OpenSketch-\(version)-\($0).dmg" }
+        for name in images {
+            try Data(name.utf8).write(to: temp.appendingPathComponent(name))
+        }
+        let sums = try execute("/usr/bin/shasum", ["-a", "256"] + images, root: temp)
+        try #require(sums.0 == 0)
+        try Data(sums.1.utf8).write(to: temp.appendingPathComponent("SHA256SUMS"))
+
+        // Simulate only the mount. Reproduce the icon location written by makehybrid
+        // into the HFS+ catalog, then let macOS codesign inspect the real signed app.
+        let mount = #"""
+        #!/bin/bash
+        set -eu
+        case "$1" in
+            attach)
+                while [[ "$1" != -mountpoint ]]; do shift; done
+                ln -s /Applications "$2/Applications"
+                ditto build/OpenSketch.app "$2/OpenSketch.app"
+                xattr -wx com.apple.FinderInfo 00000000000000000000ffffffff000000000000000000000000000000000000 "$2/OpenSketch.app"
+                ;;
+            detach) mv "$2" "$RUNNER_TEMP/detached" ;;
+            *) exit 2 ;;
+        esac
+        """#
+        let tool = temp.appendingPathComponent("hdiutil")
+        try Data(mount.utf8).write(to: tool)
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: tool.path)
+        let result = try execute("/bin/bash", ["scripts/verify-dmgs.sh", temp.path, temp.appendingPathComponent("smoke").path],
+                                 root: root, environment: ["PATH": "\(temp.path):/usr/bin:/bin", "RUNNER_TEMP": temp.path])
+        #expect(result.0 != 0 && result.1.contains("com.apple.FinderInfo"), "\(result.1)")
+        #expect(!files.fileExists(atPath: temp.appendingPathComponent("smoke/arm64/OpenSketch.app").path))
+        #expect(files.fileExists(atPath: temp.appendingPathComponent("detached").path))
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_RELEASE"] == "1"))
