@@ -20,8 +20,6 @@ jobs:
     if: github.event.deleted != true
     runs-on: macos-26
     timeout-minutes: 45
-    outputs:
-      package_ids: ${{ steps.arm.outputs.artifact-id }},${{ steps.intel.outputs.artifact-id }},${{ steps.universal.outputs.artifact-id }},${{ steps.checksums.outputs.artifact-id }}
     defaults:
       run:
         shell: bash
@@ -75,66 +73,69 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-      - name: Upload Apple Silicon DMG (recommended)
-        id: arm
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload test downloads
+        if: github.event_name != 'push' || github.ref_type != 'tag'
+        uses: ./.github/actions/upload-dmgs
         with:
-          path: build/ci/assets/*-arm64.dmg
-          archive: false
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 14
+          notice: 测试包使用临时签名，未经 Apple 公证。
 
-      - name: Upload Intel DMG
-        id: intel
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  notarize:
+    name: Sign and notarize all three DMGs
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.event.deleted != true
+    environment: macos-release
+    runs-on: macos-26
+    timeout-minutes: 180
+    outputs:
+      package_ids: ${{ steps.delivery.outputs.package_ids }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: build/ci/assets/*-x86_64.dmg
-          archive: false
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 14
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
-      - name: Upload Universal 2 DMG
-        id: universal
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: build/ci/assets/*-universal2.dmg
-          archive: false
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Upload SHA-256 checksums
-        id: checksums
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: build/ci/assets/SHA256SUMS
-          archive: false
-          overwrite: true
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Show direct downloads
-        env:
-          ARM_URL: ${{ steps.arm.outputs.artifact-url }}
-          INTEL_URL: ${{ steps.intel.outputs.artifact-url }}
-          UNIVERSAL_URL: ${{ steps.universal.outputs.artifact-url }}
-          SUMS_URL: ${{ steps.checksums.outputs.artifact-url }}
+      # Rebuild the tested commit on a fresh runner. No unsigned release artifacts are uploaded.
+      - name: Build the tested revision for distribution
         run: |
-          {
-            echo "### OpenSketch · macOS 15+"
-            echo "**[下载 Apple Silicon 版 DMG（推荐）]($ARM_URL)**"
-            echo
-            echo "[Intel]($INTEL_URL) · [Universal 2]($UNIVERSAL_URL) · [SHA-256]($SUMS_URL)"
-            echo
-            echo "测试包使用临时签名，未经 Apple 公证。"
-          } >> "$GITHUB_STEP_SUMMARY"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          scripts/build.sh release universal2
+
+      - name: Sign apps and disk images with Developer ID Application
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          MACOS_P12_BASE64: ${{ secrets.MACOS_P12_BASE64 }}
+          MACOS_P12_PASSWORD: ${{ secrets.MACOS_P12_PASSWORD }}
+        run: scripts/package-release.sh signed-dmg build/ci/assets "$GITHUB_REF_NAME"
+
+      - name: Submit each signed image, staple and verify its ticket
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+        run: scripts/notarize-dmgs.sh build/ci/assets "$GITHUB_REF_NAME"
+
+      - name: Check Gatekeeper and run the notarized renderer
+        env:
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          OPENSKETCH_PREVIEW_EXECUTABLE: ${{ github.workspace }}/build/ci/smoke/arm64/OpenSketch.app/Contents/MacOS/OpenSketch
+        run: |
+          scripts/verify-dmgs.sh build/ci/assets build/ci/smoke notarized
+          swift test --no-parallel --filter CanvasWorkerTests
+
+      - name: Upload notarized downloads
+        id: delivery
+        uses: ./.github/actions/upload-dmgs
+        with:
+          notice: 三份 DMG 均使用 Developer ID 签名，已通过 Apple 公证并装订票据。
 
   draft:
     name: Prepare a GitHub Release draft
-    needs: build
-    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.build.outputs.package_ids != ''
+    needs: notarize
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.notarize.outputs.package_ids != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -143,7 +144,7 @@ jobs:
       # Never check out source, mount disk images or execute downloaded files with write access.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.build.outputs.package_ids }}
+          artifact-ids: ${{ needs.notarize.outputs.package_ids }}
           merge-multiple: true
           path: delivery
           digest-mismatch: error
@@ -176,5 +177,5 @@ jobs:
             --title "OpenSketch $tag (macOS Beta)" \
             --notes "**[Download for Apple Silicon (recommended)]($url/$prefix-arm64.dmg)** · [Intel]($url/$prefix-x86_64.dmg) · [Universal 2]($url/$prefix-universal2.dmg)
 
-          macOS 15+ · Ad-hoc signed, not notarized by Apple. Build $GITHUB_SHA." \
+          macOS 15+ · Developer ID signed and notarized by Apple. Build $GITHUB_SHA." \
             "${images[@]}" SHA256SUMS

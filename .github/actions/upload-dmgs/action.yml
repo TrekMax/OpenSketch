@@ -1,0 +1,70 @@
+name: Upload OpenSketch disk images
+description: Upload each verified DMG and the final SHA-256 manifest as direct downloads.
+inputs:
+  notice:
+    description: Signing status for the download summary
+    required: true
+outputs:
+  package_ids:
+    description: Artifact IDs in Apple Silicon, Intel, Universal 2 and checksum order
+    value: ${{ steps.arm.outputs.artifact-id }},${{ steps.intel.outputs.artifact-id }},${{ steps.universal.outputs.artifact-id }},${{ steps.checksums.outputs.artifact-id }}
+runs:
+  using: composite
+  steps:
+    - name: Upload Apple Silicon DMG (recommended)
+      id: arm
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        path: build/ci/assets/*-arm64.dmg
+        archive: false
+        overwrite: true
+        if-no-files-found: error
+        retention-days: 14
+
+    - name: Upload Intel DMG
+      id: intel
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        path: build/ci/assets/*-x86_64.dmg
+        archive: false
+        overwrite: true
+        if-no-files-found: error
+        retention-days: 14
+
+    - name: Upload Universal 2 DMG
+      id: universal
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        path: build/ci/assets/*-universal2.dmg
+        archive: false
+        overwrite: true
+        if-no-files-found: error
+        retention-days: 14
+
+    - name: Upload SHA-256 checksums
+      id: checksums
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        path: build/ci/assets/SHA256SUMS
+        archive: false
+        overwrite: true
+        if-no-files-found: error
+        retention-days: 14
+
+    - name: Show direct downloads
+      env:
+        NOTICE: ${{ inputs.notice }}
+        ARM_URL: ${{ steps.arm.outputs.artifact-url }}
+        INTEL_URL: ${{ steps.intel.outputs.artifact-url }}
+        UNIVERSAL_URL: ${{ steps.universal.outputs.artifact-url }}
+        SUMS_URL: ${{ steps.checksums.outputs.artifact-url }}
+      shell: bash
+      run: |
+        {
+          echo "### OpenSketch · macOS 15+"
+          echo "**[下载 Apple Silicon 版 DMG（推荐）]($ARM_URL)**"
+          echo
+          echo "[Intel]($INTEL_URL) · [Universal 2]($UNIVERSAL_URL) · [SHA-256]($SUMS_URL)"
+          echo
+          echo "$NOTICE"
+        } >> "$GITHUB_STEP_SUMMARY"

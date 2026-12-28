@@ -2,12 +2,14 @@ import Foundation
 import Testing
 
 struct ReleasePackagingTests {
-    private func execute(_ command: String, _ arguments: [String], root: URL) throws -> (Int32, String) {
+    private func execute(_ command: String, _ arguments: [String], root: URL,
+                         environment: [String: String] = [:]) throws -> (Int32, String) {
         let task = Process(), pipe = Pipe()
         task.executableURL = URL(fileURLWithPath: command)
         task.arguments = arguments
         task.currentDirectoryURL = root
         task.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()]
+        task.environment?.merge(environment) { _, new in new }
         task.standardOutput = pipe
         task.standardError = pipe
         try task.run()
@@ -21,6 +23,89 @@ struct ReleasePackagingTests {
         let result = try execute("/bin/bash", ["scripts/package-release.sh", "production"], root: root)
         #expect(result.0 != 0)
         #expect(result.1.contains("DEVELOPER_ID_APPLICATION"))
+    }
+
+    @Test func signedDiskImagesNeverFallBackToAdHocSigning() throws {
+        let root = try TestPaths.repositoryRoot()
+        let output = root.appendingPathComponent("build/\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: output) }
+        let result = try execute("/bin/bash", ["scripts/package-release.sh", "signed-dmg", output.path, "v0.4.0"],
+                                 root: root, environment: ["APPLE_TEAM_ID": "A123456789"])
+        #expect(result.0 != 0 && result.1.contains("MACOS_P12_BASE64"), "\(result.1)")
+        #expect(!FileManager.default.fileExists(atPath: output.path))
+    }
+
+    @Test(arguments: ["Accepted", "Invalid", "Timeout", "BadTicket", "Unsigned", "MissingKey"])
+    func onlyFullyNotarizedImagesGetFinalChecksums(scenario: String) throws {
+        let root = try TestPaths.repositoryRoot()
+        let files = FileManager.default
+        let temp = root.appendingPathComponent("build/Notary test \(UUID().uuidString)")
+        try files.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: temp) }
+        let version = try execute("/usr/bin/plutil", ["-extract", "CFBundleShortVersionString", "raw",
+                                                       "Resources/Info.plist"], root: root)
+        try #require(version.0 == 0)
+        let number = version.1.trimmingCharacters(in: .whitespacesAndNewlines)
+        let images = ["arm64", "x86_64", "universal2"].map { "OpenSketch-\(number)-\($0).dmg" }
+        for name in images {
+            try Data(name.utf8).write(to: temp.appendingPathComponent(name))
+        }
+        // Only the middle image fails. A partial success must never produce a release manifest.
+        let stub = #"""
+        #!/bin/bash
+        set -eu
+        case "$(basename "$0")" in
+            codesign) [[ "$CASE" != Unsigned ]] ;;
+            hdiutil|spctl) exit 0 ;;
+            xcrun)
+                case "$1 $2" in
+                    "notarytool submit")
+                        echo "$3" >> "$RUNNER_TEMP/submissions"
+                        if [[ "$3" == *-x86_64.dmg ]]; then
+                            [[ "$CASE" != Timeout ]] || exit 1
+                            if [[ "$CASE" == Invalid ]]; then
+                                echo '{"id":"test","status":"Invalid"}'
+                                exit 0
+                            fi
+                        fi
+                        echo '{"id":"test","status":"Accepted"}' ;;
+                    "notarytool log") echo '{"issues":[]}' ;;
+                    "stapler staple") echo ticket >> "$3" ;;
+                    "stapler validate") [[ "$CASE" != BadTicket || "$3" != *-x86_64.dmg ]] ;;
+                    *) exit 2 ;;
+                esac ;;
+        esac
+        """#
+        for tool in ["xcrun", "codesign", "hdiutil", "spctl"] {
+            let url = temp.appendingPathComponent(tool)
+            try Data(stub.utf8).write(to: url)
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        }
+        let result = try execute("/bin/bash", ["scripts/notarize-dmgs.sh", temp.path, "v\(number)"], root: root,
+            environment: ["PATH": "\(temp.path):/usr/bin:/bin", "RUNNER_TEMP": temp.path, "CASE": scenario,
+                          "APPLE_TEAM_ID": "A123456789", "ASC_KEY_ID": "ABCDEFGHIJ",
+                          "ASC_ISSUER_ID": "12345678-1234-1234-1234-123456789abc",
+                          "ASC_KEY_BASE64": scenario == "MissingKey" ? "" : Data("fake".utf8).base64EncodedString()])
+        let manifest = temp.appendingPathComponent("SHA256SUMS")
+        let log = temp.appendingPathComponent("submissions")
+        let remaining = try files.contentsOfDirectory(atPath: temp.path)
+        #expect(!remaining.contains { $0.hasPrefix("notary.") || $0.hasSuffix(".p8") })
+        if scenario == "Accepted" {
+            try #require(result.0 == 0, "\(result.1)")
+            let sums = try execute("/usr/bin/shasum", ["-a", "256"] + images, root: temp)
+            #expect(try String(contentsOf: manifest, encoding: .utf8) == sums.1)
+            for image in images {
+                #expect(try String(contentsOf: temp.appendingPathComponent(image), encoding: .utf8) == image + "ticket\n")
+            }
+        } else {
+            #expect(result.0 != 0 && !files.fileExists(atPath: manifest.path))
+            if scenario == "Unsigned" || scenario == "MissingKey" {
+                #expect(!files.fileExists(atPath: log.path))
+            } else {
+                let submitted = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+                #expect(submitted.count == 2)
+            }
+        }
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_UNIVERSAL2"] == "1"))

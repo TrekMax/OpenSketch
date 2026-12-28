@@ -1,15 +1,22 @@
 #!/bin/bash
-# Package the local Release app. Only explicit production mode contacts Apple.
+# Package the local Release app. Only signed-dmg and production contact Apple.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 mode="${1:-dmg}"
 usage() {
-    echo "Usage: $0 dmg|local|production [output-directory [vX.Y.Z]]" >&2
+    echo "Usage: $0 dmg|signed-dmg|local|production [output-directory [vX.Y.Z]]" >&2
     exit 2
 }
 (( $# <= 3 )) || usage
 case "$mode" in
     dmg|local) ;;
+    signed-dmg)
+        (( $# == 3 )) || usage
+        : "${MACOS_P12_BASE64:?Missing MACOS_P12_BASE64}" "${MACOS_P12_PASSWORD:?Missing MACOS_P12_PASSWORD}"
+        export -n MACOS_P12_BASE64 MACOS_P12_PASSWORD
+        source "$repo/scripts/developer-id.sh"
+        requirement="$(developer_id_requirement)"
+        ;;
     production)
         : "${DEVELOPER_ID_APPLICATION:?Set DEVELOPER_ID_APPLICATION to a Developer ID Application identity}"
         : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}"
@@ -24,7 +31,12 @@ out="${2:-$default_out}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 stage="$(mktemp -d "$out/.package.XXXXXXXX")"
-trap 'rm -rf "$stage"' EXIT
+keychain=""
+cleanup() {
+    if [[ -n "$keychain" ]]; then security delete-keychain "$keychain" >/dev/null 2>&1 || true; fi
+    rm -rf "$stage"
+}
+trap cleanup EXIT
 app="$stage/OpenSketch.app"
 codesign --verify --deep --strict "$source_app"
 ditto "$source_app" "$app"
@@ -46,7 +58,14 @@ fi
 cp "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
 binary="$app/Contents/MacOS/OpenSketch"
 archs="$(macos_binary_arch "$binary")"
-if [[ "$mode" == dmg ]]; then
+if [[ "$mode" == dmg || "$mode" == signed-dmg ]]; then
+    if [[ "$mode" == signed-dmg ]]; then
+        [[ "$archs" == universal2 ]] || { echo "Build Release universal2 before signing." >&2; exit 1; }
+        [[ ! -e "$out/SHA256SUMS" ]] || { echo "Use a fresh signing directory." >&2; exit 1; }
+        keychain="$stage/signing.keychain-db"
+        import_developer_id "$keychain" "$stage/signing.p12"
+        signing=(--keychain "$keychain" --sign "$identity" --timestamp)
+    fi
     variants=("$archs")
     if [[ "$archs" == universal2 ]]; then variants=(arm64 x86_64 universal2); fi
     images=()
@@ -61,20 +80,32 @@ if [[ "$mode" == dmg ]]; then
         fi
         [[ "$(macos_binary_arch "$executable")" == "$arch" ]]
         verify_macos_sdk "$executable" "$(plutil -extract LSMinimumSystemVersion raw "$plist")"
-        codesign --force --sign - "$copy"
-        codesign --verify --deep --strict --all-architectures "$copy"
+        if [[ "$mode" == signed-dmg ]]; then
+            codesign --force "${signing[@]}" --options runtime "$copy"
+            codesign --verify --deep --strict --all-architectures -R="$requirement" "$copy"
+        else
+            codesign --force --sign - "$copy"
+            codesign --verify --deep --strict --all-architectures "$copy"
+        fi
         ln -s /Applications "$volume/Applications"
 
         # Create a read-only compressed HFS+ image without mounting a writable volume.
         image="OpenSketch-$version-$arch.dmg"
         hdiutil makehybrid -hfs -hfs-volume-name OpenSketch -o "$stage/$arch-raw.dmg" "$volume"
         hdiutil convert "$stage/$arch-raw.dmg" -format UDZO -o "$stage/$image"
+        if [[ "$mode" == signed-dmg ]]; then
+            codesign "${signing[@]}" -i "org.opensketch.app.$arch.dmg" "$stage/$image"
+            codesign --verify --strict -R="$requirement" "$stage/$image"
+        fi
         hdiutil verify "$stage/$image"
         images+=("$image")
     done
-    # Publish only after every image passed verification.
-    (cd "$stage" && shasum -a 256 "${images[@]}" > SHA256SUMS)
-    for file in "${images[@]}" SHA256SUMS; do
+    # Stapling changes the bytes. Only the notarization step can finalize signed images.
+    if [[ "$mode" == dmg ]]; then
+        (cd "$stage" && shasum -a 256 "${images[@]}" > SHA256SUMS)
+        images+=(SHA256SUMS)
+    fi
+    for file in "${images[@]}"; do
         mv "$stage/$file" "$out/"
         echo "$out/$file"
     done

@@ -1,9 +1,16 @@
 #!/bin/bash
 # Verify the three release images and copy the mounted apps into an isolated test directory.
 set -euo pipefail
-[[ $# == 2 ]] || { echo "Usage: $0 image-directory test-directory" >&2; exit 2; }
+[[ $# == 2 || ( $# == 3 && "$3" == notarized ) ]] || {
+    echo "Usage: $0 image-directory test-directory [notarized]" >&2; exit 2;
+}
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 source "$repo/scripts/macos-sdk.sh"
+mode="${3:-test}"
+if [[ "$mode" == notarized ]]; then
+    source "$repo/scripts/developer-id.sh"
+    requirement="$(developer_id_requirement)"
+fi
 assets="$(cd "$1" && pwd)"
 mkdir -p "$2"
 dest="$(cd "$2" && pwd)"
@@ -25,7 +32,12 @@ verify_image() (
     binary="$target/Contents/MacOS/OpenSketch"
     [[ -x "$binary" && "$(macos_binary_arch "$binary")" == "$arch" ]]
     [[ "$(plutil -extract CFBundleShortVersionString raw "$target/Contents/Info.plist")" == "$version" ]]
-    codesign --verify --deep --strict --all-architectures "$target"
+    if [[ "$mode" == notarized ]]; then
+        codesign --verify --deep --strict --all-architectures -R="$requirement" "$target"
+        spctl --assess --type execute --verbose=2 "$target"
+    else
+        codesign --verify --deep --strict --all-architectures "$target"
+    fi
     verify_macos_sdk "$binary" "$minimum"
 )
 for arch in arm64 x86_64 universal2; do verify_image "$arch"; done

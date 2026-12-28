@@ -44,7 +44,7 @@ codesign --verify --deep --strict build/OpenSketch.app
 
 ## DMG 安装包
 
-在「关于本机」中查看芯片或处理器。选择与 Mac 匹配的版本，打开映像，将 OpenSketch 拖入旁边的 Applications 文件夹，随后推出映像。替换旧版前请先保存文档并退出应用。当前测试包使用临时签名，未经 Apple 公证。
+在「关于本机」中查看芯片或处理器。选择与 Mac 匹配的版本，打开映像，将 OpenSketch 拖入旁边的 Applications 文件夹，随后推出映像。替换旧版前请先保存文档并退出应用。本地打包与普通 CI 构建使用临时签名。推送版本标签后生成的发布包使用 Developer ID 签名，并附带 Apple 公证票据。
 
 | 版本 | 文件名后缀 | 适用场景 |
 | --- | --- | --- |
@@ -91,7 +91,7 @@ scripts/package-release.sh dmg
 
 [OpenSketch macOS 工作流](../.github/workflows/ci.yml)在拉取请求、推送到 `main` 或手动运行时构建 Universal 2 应用，分别挂载三份 DMG，检查签名及架构并运行测试。成功后可从该次运行的摘要或 **Artifacts** 单独下载 Apple Silicon（推荐）、Intel 或 Universal 2 映像和 `SHA256SUMS`。测试报告与日志单独保存。
 
-推送与应用版本匹配的标签（例如 `v0.4.0`）后，工作流会在测试通过时创建 GitHub 预发布草稿，附上同一次构建的文件。公开发布需人工确认。下载与验证步骤见 [GitHub Actions 使用说明](development/2026-12-28-ci-cd.md)。生产分发还需完成 [Developer ID 签名与公证](development/2026-12-26-m5.md)及系统集成复验。
+推送与应用版本匹配的标签（例如 `v0.4.0`）后，测试通过才会在 `macos-release` 环境签名、公证并验证三份 DMG。工作流将最终映像与 `SHA256SUMS` 附到 GitHub 预发布草稿，公开发布仍需人工确认。环境配置和验收步骤见 [GitHub Actions 使用说明](development/2026-12-28-ci-cd.md)。
 
 ## 开发参考
 

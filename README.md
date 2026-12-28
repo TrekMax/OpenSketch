@@ -36,7 +36,7 @@ OpenSketch 支持 **macOS 15.0 或更高版本**，运行时无需安装 Xcode�
 
 ## 快速开始
 
-在 [GitHub Actions](https://github.com/TrekMax/OpenSketch/actions/workflows/ci.yml) 选择一次成功的构建，下载对应的 [DMG 安装包](docs/build.md#dmg-安装包)。打开映像，将 OpenSketch 拖到 Applications 文件夹。测试包未经 Apple 公证。
+从 [Releases](https://github.com/TrekMax/OpenSketch/releases) 选择已通过 Apple 公证的 [DMG 安装包](docs/build.md#dmg-安装包)。打开映像，将 OpenSketch 拖到 Applications 文件夹。若尚无公开版本，可从 [GitHub Actions](https://github.com/TrekMax/OpenSketch/actions/workflows/ci.yml) 下载测试包，普通构建未经公证。
 
 从源码构建需要 **Swift 6** 和 **macOS SDK 26 或更高版本**。在仓库根目录运行以下命令。
 
