@@ -35,14 +35,27 @@ import OpenSketchCore
     @Test func goldenPaperPlaneBrowserDimensions() async throws {
         let root = try TestPaths.repositoryRoot()
         let source = try Data(contentsOf: root.appendingPathComponent("Resources/AppIcon/AppIcon.svg"))
-        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 256, height: 256))
-        web.loadHTMLString("<img id='preview' width='256' height='256' src='data:image/svg+xml;base64,\(source.base64EncodedString())'>", baseURL: nil)
-        for _ in 0..<100 {
-            if (try? await web.evaluateJavaScript("document.getElementById('preview').complete")) as? Bool == true { break }
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 256, height: 256), configuration: configuration)
+        // A broken image also reports complete. Observe the load result without a forced display size.
+        web.loadHTMLString("""
+            <!doctype html><script>
+            const image = new Image();
+            image.onload = () => { window.intrinsicSize = [image.naturalWidth, image.naturalHeight]; };
+            image.onerror = () => { window.intrinsicSize = []; };
+            image.src = 'data:image/svg+xml;base64,\(source.base64EncodedString())';
+            </script>
+            """, baseURL: nil)
+        for _ in 0..<250 {
+            if !web.isLoading, let size = try await web.evaluateJavaScript("window.intrinsicSize || null") as? [NSNumber] {
+                try #require(!size.isEmpty, "WebKit failed to load AppIcon.svg")
+                #expect(size.map(\.doubleValue) == [1024, 1024])
+                return
+            }
             try await Task.sleep(for: .milliseconds(20))
         }
-        #expect((try await web.evaluateJavaScript("document.getElementById('preview').naturalWidth")) as? Int == 1024)
-        #expect((try await web.evaluateJavaScript("document.getElementById('preview').naturalHeight")) as? Int == 1024)
+        Issue.record("Timed out waiting for WebKit to load AppIcon.svg")
     }
 
     @Test func exportDiagnosticsAreStableAcrossSaveReopen() throws {

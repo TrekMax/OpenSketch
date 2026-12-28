@@ -229,6 +229,10 @@ import OpenSketchCore
 
     private static func color(_ color: RGBAColor) -> String { "#" + [color.red, color.green, color.blue].map { String(format: "%02X", Int(($0 * 255).rounded())) }.joined() }
     private static func number(_ value: CGFloat) -> String { number(Double(value)) }
-    private static func number(_ value: Double) -> String { String(format: "%.10g", locale: Locale(identifier: "en_US_POSIX"), value == 0 ? 0 : value) }
+    private static func number(_ value: Double) -> String {
+        // Round-trip fractional coordinates and matrix coefficients without rounding to 10 digits.
+        if let integer = Int(exactly: value) { return String(integer) }
+        return String(value)
+    }
     private static func escape(_ value: String) -> String { value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;") }
 }
