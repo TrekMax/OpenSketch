@@ -188,9 +188,9 @@ import OpenSketchCore
         window.contentView = canvas
         #expect(window.makeFirstResponder(canvas))
         controller.makeMenus()
-        let edit = try #require(app.mainMenu?.item(withTitle: "编辑")?.submenu)
-        let undo = try #require(edit.item(withTitle: "撤销"))
-        let redo = try #require(edit.item(withTitle: "重做"))
+        let edit = try #require(app.mainMenu?.item(withTitle: L10n.text("编辑"))?.submenu)
+        let undo = try #require(edit.item(withTitle: L10n.text("撤销")))
+        let redo = try #require(edit.item(withTitle: L10n.text("重做")))
         let node = DesignNode(kind: .rectangle)
         controller.session.insert([node])
         #expect(window.undoManager?.canUndo == false)
@@ -232,9 +232,9 @@ import OpenSketchCore
         }
         textView.allowsUndo = true
         controller.makeMenus()
-        let edit = try #require(app.mainMenu?.item(withTitle: "编辑")?.submenu)
-        let undo = try #require(edit.item(withTitle: "撤销"))
-        let redo = try #require(edit.item(withTitle: "重做"))
+        let edit = try #require(app.mainMenu?.item(withTitle: L10n.text("编辑"))?.submenu)
+        let undo = try #require(edit.item(withTitle: L10n.text("撤销")))
+        let redo = try #require(edit.item(withTitle: L10n.text("重做")))
         controller.session.insert([DesignNode(kind: .rectangle)])
         let document = controller.session.document
         let manager = try #require(textView.undoManager)
@@ -376,7 +376,8 @@ import OpenSketchCore
         let restored = try DocumentCodec.decode(DocumentCodec.encode(document))
         #expect(restored.pages.count == 1)
         #expect(restored.pages[0].nodes.first?.kind == .frame)
-        #expect(SceneGeometry.traversal(in: restored.pages[0]).contains { $0.kind == .text && $0.text.contains("你好") })
+        let greeting = L10n.text("你好，OpenSketch ✨")
+        #expect(SceneGeometry.traversal(in: restored.pages[0]).contains { $0.kind == .text && $0.text == greeting })
     }
     @Test func exampleShowsEditableOpenSketchIconAfterReopening() throws {
         let controller = AppController()

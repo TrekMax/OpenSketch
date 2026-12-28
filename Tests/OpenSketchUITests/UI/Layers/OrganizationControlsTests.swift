@@ -223,7 +223,7 @@ import OpenSketchCore
         #expect(menu.title == "100%")
         #expect(control.isContinuous)
         #expect(control.accessibilityIdentifier() == "view.zoomSlider")
-        #expect(control.accessibilityLabel() == "缩放")
+        #expect(control.accessibilityLabel() == L10n.text("缩放"))
         control.doubleValue = 1
         control.sendAction(control.action, to: control.target)
         #expect(first.zoom == 2)
@@ -302,7 +302,7 @@ import OpenSketchCore
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         let menu = try #require(zoomMenu(in: host))
-        let command = try #require(menu.menu?.item(withTitle: "适合画布"))
+        let command = try #require(menu.menu?.item(withTitle: L10n.text("适合画布")))
         workspace.newDocument()
         let node = DesignNode(kind: .rectangle, frame: CGRect(x: 100, y: 100, width: 200, height: 100))
         let second = workspace.current.session

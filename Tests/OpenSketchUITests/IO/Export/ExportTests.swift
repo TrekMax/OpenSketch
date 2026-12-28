@@ -227,7 +227,7 @@ import OpenSketchCore
 
     @Test func filenamesAreSingleSafeUnicodeComponentsWithinByteBudget() {
         #expect(Exporter.filename(name: "  a/b\\c:d\u{1}e  ", format: .png, scale: 2) == "a-b-c-d-e@2x.png")
-        #expect(Exporter.filename(name: "   ", format: .png) == "设计.png")
+        #expect(Exporter.filename(name: "   ", format: .png) == L10n.text("设计") + ".png")
         #expect(Exporter.filename(name: "图标 👩🏽‍💻", format: .pdf, scale: 3) == "图标 👩🏽‍💻.pdf")
         #expect(Exporter.filename(name: "图标", format: .png, scale: 3) == "图标@3x.png")
         let filename = Exporter.filename(name: String(repeating: "中文👩🏽‍💻", count: 100), format: .png, scale: 2)

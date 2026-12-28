@@ -364,8 +364,8 @@ import OpenSketchCore
         #expect(session.history.isEditing)
         #expect(session.document != original)
         let bar = try #require(app.mainMenu)
-        let menu = try #require(bar.item(withTitle: "编辑")?.submenu)
-        let undo = try #require(menu.item(withTitle: "撤销"))
+        let menu = try #require(bar.item(withTitle: L10n.text("编辑"))?.submenu)
+        let undo = try #require(menu.item(withTitle: L10n.text("撤销")))
         menu.update()
         #expect(undo.isEnabled)
         #expect(session.history.isEditing)
@@ -396,8 +396,8 @@ import OpenSketchCore
         f.window.makeFirstResponder(canvas)
         controller.makeMenus()
         let bar = try #require(app.mainMenu)
-        let menu = try #require(bar.item(withTitle: "编辑")?.submenu)
-        let undo = try #require(menu.item(withTitle: "撤销"))
+        let menu = try #require(bar.item(withTitle: L10n.text("编辑"))?.submenu)
+        let undo = try #require(menu.item(withTitle: L10n.text("撤销")))
         session.selection = [session.page.nodes[0].id]
         let original = session.document
         canvas.keyDown(with: try key(124, f)); canvas.keyDown(with: try key(123, f))
@@ -440,8 +440,8 @@ import OpenSketchCore
         controller.makeMenus(); canvas.beginText(id)
         let editor = try #require(canvas.editor)
         #expect(f.window.firstResponder === editor)
-        let menu = try #require(app.mainMenu?.item(withTitle: "编辑")?.submenu)
-        let undo = try #require(menu.item(withTitle: "撤销"))
+        let menu = try #require(app.mainMenu?.item(withTitle: L10n.text("编辑"))?.submenu)
+        let undo = try #require(menu.item(withTitle: L10n.text("撤销")))
         for _ in 0..<3 { menu.update(); #expect(undo.isEnabled == (editor.undoManager?.canUndo ?? false)) }
         #expect(session.history.isEditing)
         #expect(session.document == original)
@@ -470,8 +470,8 @@ import OpenSketchCore
         f.window.makeFirstResponder(canvas)
         controller.makeMenus()
         let bar = try #require(app.mainMenu)
-        let menu = try #require(bar.item(withTitle: "编辑")?.submenu)
-        let undo = try #require(menu.item(withTitle: "撤销"))
+        let menu = try #require(bar.item(withTitle: L10n.text("编辑"))?.submenu)
+        let undo = try #require(menu.item(withTitle: L10n.text("撤销")))
         session.selection = [id]
         let baseline = session.document
         canvas.keyDown(with: try key(124, f)); canvas.keyDown(with: try key(123, f))

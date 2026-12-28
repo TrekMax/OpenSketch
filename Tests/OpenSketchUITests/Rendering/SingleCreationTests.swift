@@ -31,6 +31,7 @@ import OpenSketchCore
         try fixture.create()
         let node = try #require(fixture.session.page.nodes.first)
         let editor = try #require(fixture.canvas.editor)
+        #expect(node.text == L10n.text("输入文字"))
         #expect(fixture.session.tool == .text)
         #expect(fixture.window.firstResponder === editor)
         editor.string = "你好 👩🏽‍💻"
@@ -41,12 +42,12 @@ import OpenSketchCore
         }
         #expect(fixture.canvas.editor == nil)
         #expect(fixture.session.tool == .select)
-        #expect(fixture.session.document.node(id: node.id)?.text == (cancel ? "输入文字" : "你好 👩🏽‍💻"))
+        #expect(fixture.session.document.node(id: node.id)?.text == (cancel ? node.text : "你好 👩🏽‍💻"))
         try fixture.click(at: CGPoint(x: 340, y: 240))
         #expect(fixture.session.page.nodes.map(\.id) == [node.id])
         if !cancel {
             fixture.session.undo()
-            #expect(fixture.session.document.node(id: node.id)?.text == "输入文字")
+            #expect(fixture.session.document.node(id: node.id)?.text == node.text)
         }
         fixture.session.undo()
         #expect(fixture.session.page.nodes.isEmpty)

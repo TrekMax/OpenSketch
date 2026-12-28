@@ -28,7 +28,7 @@ import OpenSketchCore
         #expect(controller.session !== first)
         #expect(first.document == original)
         #expect(!first.isDirty)
-        #expect(controller.session.document.name == "示例设计")
+        #expect(controller.session.document.name == L10n.text("示例设计"))
         #expect(controller.session.isDirty)
     }
 
@@ -58,7 +58,7 @@ import OpenSketchCore
         defer { app.mainMenu = previousMenu; app.nextResponder = previousResponder }
         let controller = makeController()
         controller.makeMenus()
-        let file = try #require(app.mainMenu?.item(withTitle: "文件")?.submenu)
+        let file = try #require(app.mainMenu?.item(withTitle: L10n.text("文件"))?.submenu)
         let close = try #require(file.items.first { $0.keyEquivalent == "w" })
         #expect(close.target === controller)
         #expect(close.action != #selector(NSWindow.performClose(_:)))

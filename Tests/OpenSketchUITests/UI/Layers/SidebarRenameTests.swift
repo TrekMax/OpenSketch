@@ -53,9 +53,9 @@ import OpenSketchCore
         session.undo()
         let original = session.document
         let cancelled = try #require(session.beginSidebarRename(.page(id)))
-        #expect(cancelled.originalName == "页面 1")
+        #expect(cancelled.originalName == request.originalName)
         #expect(session.document == original && session.history.canRedo && !session.isDirty)
-        try session.commitSidebarRename(cancelled, name: "页面 1")
+        try session.commitSidebarRename(cancelled, name: request.originalName)
         #expect(session.document == original && session.history.canRedo && !session.history.canUndo)
     }
 
@@ -189,7 +189,7 @@ import OpenSketchCore
         #expect(session.document == original)
         #expect(field.control(field, textView: editor, doCommandBy: NSSelectorFromString(cancel ? "cancelOperation:" : "insertNewline:")))
         #expect(session.sidebarRename == nil)
-        #expect(session.page.name == (cancel ? "页面 1" : "原行新名"))
+        #expect(session.page.name == (cancel ? original.pages[0].name : "原行新名"))
         if cancel { #expect(!session.history.canUndo) }
         else { session.undo(); #expect(session.document == original && !session.history.canUndo) }
     }
@@ -224,7 +224,7 @@ import OpenSketchCore
         editor.string = "最新编辑内容"
         session.finishInput?()
         #expect(session.page.name == "最新编辑内容" && session.sidebarRename == nil)
-        session.undo(); #expect(session.page.name == "页面 1" && !session.history.canUndo)
+        session.undo(); #expect(session.page.name == request.originalName && !session.history.canUndo)
     }
 
     @Test func nativeInlineFieldFocusLossCommitsExactlyOnce() throws {
@@ -242,6 +242,6 @@ import OpenSketchCore
         window.makeFirstResponder(nil)
         #expect(session.page.name == "失焦提交" && session.sidebarRename == nil)
         field.controlTextDidEndEditing(Notification(name: NSControl.textDidEndEditingNotification, object: field))
-        session.undo(); #expect(session.page.name == "页面 1" && !session.history.canUndo)
+        session.undo(); #expect(session.page.name == request.originalName && !session.history.canUndo)
     }
 }
