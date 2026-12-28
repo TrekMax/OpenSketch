@@ -1,0 +1,68 @@
+name: OpenSketch macOS
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    name: Build, test and package
+    if: github.event.deleted != true
+    runs-on: macos-26
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build Release with the Liquid Glass SDK check
+        run: |
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-version
+          swift --version
+          scripts/build.sh release
+
+      - name: Verify archive and installer in an isolated directory
+        run: |
+          scripts/package-release.sh local build/ci/assets
+          (cd build/ci/assets && shasum -a 256 -c ./*.zip.sha256 && ./Install-OpenSketch.command --check)
+          scripts/install-local.sh build/ci/assets/OpenSketch-*-local.zip build/ci/smoke
+
+      - name: Run Swift tests with the packaged renderer
+        env:
+          OPENSKETCH_TEST_RELEASE: '1'
+          OPENSKETCH_PREVIEW_EXECUTABLE: ${{ github.workspace }}/build/ci/smoke/OpenSketch.app/Contents/MacOS/OpenSketch
+        run: |
+          mkdir -p build/ci/results
+          swift test --no-parallel --xunit-output "$PWD/build/ci/results/tests.xml" 2>&1 | tee build/ci/results/tests.log
+
+      - name: Save test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ github.run_attempt }}
+          path: build/ci/results/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Save verified Apple Silicon package
+        id: package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: OpenSketch-macOS-arm64-${{ github.run_attempt }}
+          path: build/ci/assets/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

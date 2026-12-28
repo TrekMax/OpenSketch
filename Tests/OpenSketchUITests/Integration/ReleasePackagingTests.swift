@@ -24,6 +24,26 @@ struct ReleasePackagingTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_RELEASE"] == "1"))
+    func releaseTagMustMatchThePackagedVersion() throws {
+        let root = try TestPaths.repositoryRoot()
+        let app = try #require(Bundle(url: root.appendingPathComponent("build/OpenSketch.app")))
+        let version = try #require(app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        let temp = root.appendingPathComponent("build/\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let otherVersion = version == "0.0.0" ? "v0.0.1" : "v0.0.0"
+        for tag in [otherVersion, "v\(version).1", "v\(version)-beta", version, ""] {
+            let result = try execute("/bin/bash", ["scripts/package-release.sh", "local", temp.path, tag], root: root)
+            #expect(result.0 != 0 && result.1.contains("v\(version)"), "Unexpected result for \(tag)")
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: temp.path)) ?? []
+            #expect(files.isEmpty)
+        }
+        let valid = try execute("/bin/bash", ["scripts/package-release.sh", "local", temp.path, "v\(version)"], root: root)
+        try #require(valid.0 == 0, "\(valid.1)")
+        let files = try FileManager.default.contentsOfDirectory(atPath: temp.path)
+        #expect(files.contains { $0.hasPrefix("OpenSketch-\(version)-") && $0.hasSuffix("-local.zip") })
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_RELEASE"] == "1"))
     func packagingRejectsSignedReleaseLinkedAgainstLegacySDK() throws {
         let root = try TestPaths.repositoryRoot()
         let temp = root.appendingPathComponent("build/\(UUID().uuidString)")

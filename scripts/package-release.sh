@@ -3,6 +3,11 @@
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
 mode="${1:-local}"
+usage() {
+    echo "Usage: $0 local|production [output-directory [vX.Y.Z]]" >&2
+    exit 2
+}
+(( $# <= 3 )) || usage
 case "$mode" in
     local) ;;
     production)
@@ -10,7 +15,7 @@ case "$mode" in
         : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}"
         [[ "$DEVELOPER_ID_APPLICATION" == "Developer ID Application: "* ]] || exit 2
         ;;
-    *) echo "Usage: $0 local|production [output directory]" >&2; exit 2 ;;
+    *) usage ;;
 esac
 source_app="$repo/build/OpenSketch.app"
 out="${2:-$repo/build/releases}"
@@ -32,6 +37,10 @@ verify_macos_sdk "$app/Contents/MacOS/OpenSketch" "$(plutil -extract LSMinimumSy
 version="$(plutil -extract CFBundleShortVersionString raw "$plist")"
 [[ "$version" == "$(plutil -extract CFBundleShortVersionString raw "$repo/Resources/Info.plist")" ]]
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+if (( $# == 3 )) && [[ "$3" != "v$version" ]]; then
+    echo "Release tag must match the bundled version v$version." >&2
+    exit 2
+fi
 archs="$(lipo -archs "$app/Contents/MacOS/OpenSketch" | tr ' ' '-')"
 name="OpenSketch-$version-$archs-$mode.zip"
 cp "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"

@@ -30,6 +30,10 @@ open build/OpenSketch.app
 
 构建脚本从当前工具链选择 macOS SDK，并在替换应用包前检查可执行文件的 SDK 和最低系统版本。遇到 SDK 版本错误时，用 `xcrun --sdk macosx --show-sdk-version` 检查当前选择。安装了多个 Xcode 时，可通过 `DEVELOPER_DIR` 为本次构建指定版本。直接运行 `swift build` 不包含这些检查。
 
+### 持续集成
+
+[OpenSketch macOS](.github/workflows/ci.yml) 在拉取请求、推送到 `main` 或手动运行时构建 Apple Silicon 版应用，验证安装包并串行运行 Swift 测试。通过后可在该次运行的 Artifacts 下载 ZIP、SHA-256 校验文件和一键安装脚本。测试报告与日志单独保存。详见 [GitHub Actions 使用与验证](docs/development/2026-12-28-ci-cd.md)。
+
 ### 一键安装或替换
 
 运行 `scripts/package-release.sh local` 后，双击 `build/releases/Install-OpenSketch.command` 即可安装至 `/Applications/OpenSketch.app`。脚本内嵌本次 Release 的 ZIP，可以单独移动，安装时无需源码、Xcode 或联网。只运行自己构建的可信脚本。本地包为临时签名，未经 Apple 公证，需要当前用户对应用程序目录有写权限。
