@@ -13,6 +13,13 @@ open build/OpenSketch.app
 
 调试时改用 `scripts/build.sh debug`。两种配置都会更新 `build/OpenSketch.app`，使用本地临时签名（ad-hoc），不会自动安装到 `/Applications`。
 
+默认构建当前 Mac 的架构。需要同时支持 Apple Silicon 和 Intel 时，运行 `scripts/build.sh release universal2`。脚本分别编译 `arm64` 和 `x86_64`，用 `lipo` 合并主程序，再校验最低系统版本、SDK 和应用签名。可用以下命令检查两种架构。
+
+```sh
+lipo -archs build/OpenSketch.app/Contents/MacOS/OpenSketch
+xcrun vtool -show-build build/OpenSketch.app/Contents/MacOS/OpenSketch
+```
+
 ### 检查 SDK
 
 为保留 [Liquid Glass 工具栏](https://developer.apple.com/videos/play/wwdc2025/310/)，[构建脚本](../scripts/build.sh)会检查当前 SDK，并在替换应用包前核对可执行文件记录的 SDK 和最低系统版本。直接执行 `swift build` 会跳过这些检查和应用打包步骤。

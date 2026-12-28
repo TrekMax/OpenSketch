@@ -23,6 +23,24 @@ struct ReleasePackagingTests {
         #expect(result.1.contains("DEVELOPER_ID_APPLICATION"))
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_UNIVERSAL2"] == "1"))
+    func universalReleaseTargetsBothMacArchitectures() throws {
+        let root = try TestPaths.repositoryRoot()
+        let binary = "build/OpenSketch.app/Contents/MacOS/OpenSketch"
+        let list = try execute("/usr/bin/lipo", ["-archs", binary], root: root)
+        try #require(list.0 == 0, "\(list.1)")
+        let expected: Set<String> = ["arm64", "x86_64"]
+        #expect(Set(list.1.split(whereSeparator: \.isWhitespace).map(String.init)) == expected)
+        for arch in expected {
+            let info = try execute("/usr/bin/vtool", ["-arch", arch, "-show-build", binary], root: root)
+            try #require(info.0 == 0, "\(info.1)")
+            let fields = info.1.split(separator: "\n").map { $0.split(separator: " ") }
+            #expect(fields.contains(["minos", "15.0"]))
+            let sdk = try #require(fields.first { $0.first == "sdk" }?.last)
+            #expect((Int(sdk.prefix(while: \.isNumber)) ?? 0) >= 26)
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_RELEASE"] == "1"))
     func releaseTagMustMatchThePackagedVersion() throws {
         let root = try TestPaths.repositoryRoot()

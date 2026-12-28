@@ -1,8 +1,12 @@
 #!/bin/bash
 set -euo pipefail
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
+usage() { echo 'Usage: build.sh [debug|release] [native|universal2]' >&2; exit 2; }
 configuration="${1:-debug}"
-case "$configuration" in debug|release) ;; *) echo 'Usage: build.sh [debug|release]' >&2; exit 2;; esac
+target="${2:-native}"
+(( $# <= 2 )) || usage
+case "$configuration" in debug|release) ;; *) usage;; esac
+case "$target" in native|universal2) ;; *) usage;; esac
 cd "$repo_dir"
 source "$repo_dir/scripts/macos-sdk.sh"
 sdk_path="$(xcrun --sdk macosx --show-sdk-path)"
@@ -16,15 +20,33 @@ fi
 # Supply the two actual versions separately at link time, then verify the Mach-O.
 build_args=(-c "$configuration" --sdk "$sdk_path"
     -Xlinker -platform_version -Xlinker macos -Xlinker "$deployment" -Xlinker "$sdk_version")
-swift build "${build_args[@]}" --product OpenSketch
-binary_dir="$(swift build "${build_args[@]}" --show-bin-path)"
 mkdir -p "$repo_dir/build"
 stage="$(mktemp -d "$repo_dir/build/.assemble.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
 bundle_dir="$stage/OpenSketch.app"
 mkdir -p "$bundle_dir/Contents/MacOS" "$bundle_dir/Contents/Resources"
-cp "$binary_dir/OpenSketch" "$bundle_dir/Contents/MacOS/OpenSketch"
-verify_macos_sdk "$bundle_dir/Contents/MacOS/OpenSketch" "$deployment" "$sdk_version"
+binary="$bundle_dir/Contents/MacOS/OpenSketch"
+build_product() {
+    swift build "${build_args[@]}" "$@" --product OpenSketch
+    binary_dir="$(swift build "${build_args[@]}" "$@" --show-bin-path)"
+}
+if [[ "$target" == universal2 ]]; then
+    # Swift Build can use the same Products path for different architectures.
+    slices=()
+    for arch in arm64 x86_64; do
+        build_product --arch "$arch" --scratch-path "$repo_dir/.build/universal2/$arch"
+        [[ "$(macos_binary_arch "$binary_dir/OpenSketch")" == "$arch" ]] || {
+            echo "Expected a single $arch executable in $binary_dir" >&2; exit 1;
+        }
+        slices+=("$binary_dir/OpenSketch")
+    done
+    lipo -create "${slices[@]}" -output "$binary"
+    [[ "$(macos_binary_arch "$binary")" == universal2 ]]
+else
+    build_product
+    cp "$binary_dir/OpenSketch" "$binary"
+fi
+verify_macos_sdk "$binary" "$deployment" "$sdk_version"
 cp "$repo_dir/Resources/Info.plist" "$bundle_dir/Contents/Info.plist"
 plutil -insert OpenSketchConfiguration -string "$configuration" "$bundle_dir/Contents/Info.plist"
 cp "$repo_dir/Resources/AppIcon/AppIcon.icns" "$bundle_dir/Contents/Resources/AppIcon.icns"

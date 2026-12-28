@@ -2,6 +2,16 @@
 # Shared by the app builder and the release packager.
 liquid_glass_sdk_major=26
 
+macos_binary_arch() {
+    local archs
+    archs="$(lipo -archs "$1")" || return 1
+    case "$archs" in
+        arm64|x86_64) echo "$archs" ;;
+        "arm64 x86_64"|"x86_64 arm64") echo universal2 ;;
+        *) echo "Unsupported architectures: $archs" >&2; return 1 ;;
+    esac
+}
+
 verify_macos_sdk() {
     local executable="$1" deployment="$2" expected_sdk="${3:-}" metadata
     metadata="$(xcrun vtool -show-build "$executable")" || return 1
