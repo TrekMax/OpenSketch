@@ -1,6 +1,6 @@
 # OpenSketch 构建与安装
 
-[返回首页](../README.md) · [使用指南](usage.md) · [一键安装或替换](#一键安装或替换) · [持续集成与发布](#持续集成与发布)
+[返回首页](../README.md) · [使用指南](usage.md) · [DMG 安装包](#dmg-安装包) · [持续集成与发布](#持续集成与发布)
 
 OpenSketch 可在 macOS 15 及以上系统运行。从源码构建应用包需要 Swift 6 和 macOS 26 或更新版本的 SDK。项目没有第三方 Swift 包依赖。以下命令均在仓库根目录执行。
 
@@ -42,9 +42,29 @@ codesign --verify --deep --strict build/OpenSketch.app
 
 测试目录、可选样本和覆盖率统计见[测试开发约定](../Tests/README.md)。
 
+## DMG 安装包
+
+在「关于本机」中查看芯片或处理器。选择与 Mac 匹配的版本，打开映像，将 OpenSketch 拖入旁边的 Applications 文件夹，随后推出映像。替换旧版前请先保存文档并退出应用。当前测试包使用临时签名，未经 Apple 公证。
+
+| 版本 | 文件名后缀 | 适用场景 |
+| --- | --- | --- |
+| **Apple Silicon（推荐）** | `-arm64.dmg` | 使用 Apple 芯片的 Mac |
+| Intel | `-x86_64.dmg` | 使用 Intel 处理器的 Mac |
+| Universal 2 | `-universal2.dmg` | 在两种架构的 Mac 之间共用一个安装包 |
+
+默认打包格式为 DMG。仅构建本机架构时生成对应的一份映像。以下命令会生成全部三份和校验清单。
+
+```sh
+scripts/build.sh release universal2
+scripts/package-release.sh dmg
+(cd build/releases/dmg && shasum -a 256 -c SHA256SUMS)
+```
+
+脚本从同一份 Universal 2 应用提取两个单架构版本，逐个签名并核对架构、最低系统版本和 SDK。每份压缩只读映像均包含应用、许可、第三方声明及指向 `/Applications` 的链接。
+
 ## 一键安装或替换
 
-本地包仅供测试，使用临时签名，未经 Apple 公证。请只运行来源可信的安装脚本，并确认当前用户对 `/Applications` 有写权限。
+如果本地开发时需要自动备份和失败回滚，可显式选择 `local` 模式。此模式独立于 DMG 交付。请只运行来源可信的安装脚本，并确认当前用户对 `/Applications` 有写权限。
 
 1. 完成 Release 构建后，运行以下命令生成安装包并验证内嵌文件。`--check` 不会安装应用。
 

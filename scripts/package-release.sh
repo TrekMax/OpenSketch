@@ -2,14 +2,14 @@
 # Package the local Release app. Only explicit production mode contacts Apple.
 set -euo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-mode="${1:-local}"
+mode="${1:-dmg}"
 usage() {
-    echo "Usage: $0 local|production [output-directory [vX.Y.Z]]" >&2
+    echo "Usage: $0 dmg|local|production [output-directory [vX.Y.Z]]" >&2
     exit 2
 }
 (( $# <= 3 )) || usage
 case "$mode" in
-    local) ;;
+    dmg|local) ;;
     production)
         : "${DEVELOPER_ID_APPLICATION:?Set DEVELOPER_ID_APPLICATION to a Developer ID Application identity}"
         : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}"
@@ -18,7 +18,9 @@ case "$mode" in
     *) usage ;;
 esac
 source_app="$repo/build/OpenSketch.app"
-out="${2:-$repo/build/releases}"
+default_out="$repo/build/releases"
+if [[ "$mode" == dmg ]]; then default_out="$default_out/dmg"; fi
+out="${2:-$default_out}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 stage="$(mktemp -d "$out/.package.XXXXXXXX")"
@@ -41,9 +43,46 @@ if (( $# == 3 )) && [[ "$3" != "v$version" ]]; then
     echo "Release tag must match the bundled version v$version." >&2
     exit 2
 fi
-archs="$(lipo -archs "$app/Contents/MacOS/OpenSketch" | tr ' ' '-')"
-name="OpenSketch-$version-$archs-$mode.zip"
 cp "$repo/LICENSE" "$repo/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
+binary="$app/Contents/MacOS/OpenSketch"
+archs="$(macos_binary_arch "$binary")"
+if [[ "$mode" == dmg ]]; then
+    variants=("$archs")
+    if [[ "$archs" == universal2 ]]; then variants=(arm64 x86_64 universal2); fi
+    images=()
+    for arch in "${variants[@]}"; do
+        volume="$stage/$arch"
+        copy="$volume/OpenSketch.app"
+        executable="$copy/Contents/MacOS/OpenSketch"
+        mkdir "$volume"
+        ditto "$app" "$copy"
+        if [[ "$archs" != "$arch" ]]; then
+            lipo "$binary" -thin "$arch" -output "$executable"
+        fi
+        [[ "$(macos_binary_arch "$executable")" == "$arch" ]]
+        verify_macos_sdk "$executable" "$(plutil -extract LSMinimumSystemVersion raw "$plist")"
+        codesign --force --sign - "$copy"
+        codesign --verify --deep --strict --all-architectures "$copy"
+        ln -s /Applications "$volume/Applications"
+
+        # Create a read-only compressed HFS+ image without mounting a writable volume.
+        image="OpenSketch-$version-$arch.dmg"
+        hdiutil makehybrid -hfs -hfs-volume-name OpenSketch -o "$stage/$arch-raw.dmg" "$volume"
+        hdiutil convert "$stage/$arch-raw.dmg" -format UDZO -o "$stage/$image"
+        hdiutil verify "$stage/$image"
+        images+=("$image")
+    done
+    # Publish only after every image passed verification.
+    (cd "$stage" && shasum -a 256 "${images[@]}" > SHA256SUMS)
+    for file in "${images[@]}" SHA256SUMS; do
+        mv "$stage/$file" "$out/"
+        echo "$out/$file"
+    done
+    exit 0
+fi
+
+# Preserve the explicit local replacement script and production notarization paths.
+name="OpenSketch-$version-$archs-$mode.zip"
 if [[ "$mode" == production ]]; then
     codesign --force --options runtime --timestamp --sign "$DEVELOPER_ID_APPLICATION" "$app"
     codesign --verify --deep --strict -R='anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' "$app"

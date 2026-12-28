@@ -41,6 +41,33 @@ struct ReleasePackagingTests {
         }
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_UNIVERSAL2"] == "1"))
+    func diskImagesShipThreeVerifiedDownloadsWithoutZIPs() throws {
+        let root = try TestPaths.repositoryRoot()
+        let app = try #require(Bundle(url: root.appendingPathComponent("build/OpenSketch.app")))
+        let version = try #require(app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        let temp = root.appendingPathComponent("build/DMG 测试 \(UUID().uuidString)")
+        let files = FileManager.default
+        defer { try? files.removeItem(at: temp) }
+        let command = ["scripts/package-release.sh", "dmg", temp.path]
+        let bad = try execute("/bin/bash", command + ["v\(version)-beta"], root: root)
+        #expect(bad.0 != 0 && bad.1.contains("v\(version)"))
+        #expect(((try? files.contentsOfDirectory(atPath: temp.path)) ?? []).isEmpty)
+        let build = try execute("/bin/bash", command + ["v\(version)"], root: root)
+        try #require(build.0 == 0, "\(build.1)")
+        let images = ["arm64", "x86_64", "universal2"].map { "OpenSketch-\(version)-\($0).dmg" }
+        let outputs = try files.contentsOfDirectory(atPath: temp.path)
+        #expect(Set(outputs) == Set(images + ["SHA256SUMS"]))
+        let sums = try execute("/usr/bin/shasum", ["-a", "256"] + images, root: temp)
+        try #require(sums.0 == 0)
+        let manifest = try String(contentsOf: temp.appendingPathComponent("SHA256SUMS"), encoding: .utf8)
+        #expect(sums.1 == manifest)
+        for image in images {
+            let verify = try execute("/usr/bin/hdiutil", ["verify", image], root: temp)
+            #expect(verify.0 == 0, "\(verify.1)")
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_RELEASE"] == "1"))
     func releaseTagMustMatchThePackagedVersion() throws {
         let root = try TestPaths.repositoryRoot()
