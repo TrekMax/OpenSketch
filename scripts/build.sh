@@ -16,10 +16,7 @@ if [[ ! "$sdk_version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || (( ${sdk_version%%.*
     echo "Liquid Glass requires macOS SDK $liquid_glass_sdk_major+ (found $sdk_version). Check DEVELOPER_DIR or xcode-select." >&2
     exit 1
 fi
-# Swift Build can pass the deployment target as both minOS and SDK even with --sdk.
-# Supply the two actual versions separately at link time, then verify the Mach-O.
-build_args=(-c "$configuration" --sdk "$sdk_path"
-    -Xlinker -platform_version -Xlinker macos -Xlinker "$deployment" -Xlinker "$sdk_version")
+build_args=(-c "$configuration" --sdk "$sdk_path")
 mkdir -p "$repo_dir/build"
 stage="$(mktemp -d "$repo_dir/build/.assemble.XXXXXXXX")"
 trap 'rm -rf "$stage"' EXIT
@@ -32,8 +29,16 @@ if [[ "$target" == universal2 || "$(uname -m)" == x86_64 ]]; then
     expected=universal2
     build_args+=(--arch arm64 --arch x86_64 --scratch-path "$repo_dir/.build/universal2")
 fi
-swift build "${build_args[@]}" --product OpenSketch
 binary_dir="$(swift build "${build_args[@]}" --show-bin-path)"
+# SwiftPM selects the backend for the requested architectures. XCBuild puts
+# -Xlinker values in OTHER_LDFLAGS verbatim, so clang needs one -Wl argument.
+# Swift Build and native SwiftPM forward the values to ld themselves.
+if [[ "$(dirname "$binary_dir")" == */apple/Products ]]; then
+    build_args+=(-Xlinker "-Wl,-platform_version,macos,$deployment,$sdk_version")
+else
+    build_args+=(-Xlinker -platform_version -Xlinker macos -Xlinker "$deployment" -Xlinker "$sdk_version")
+fi
+swift build "${build_args[@]}" --product OpenSketch
 cp "$binary_dir/OpenSketch" "$binary"
 [[ "$(macos_binary_arch "$binary")" == "$expected" ]] || {
     echo "SwiftPM did not produce the requested $expected executable." >&2; exit 1;

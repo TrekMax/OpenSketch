@@ -196,8 +196,8 @@ struct ReleasePackagingTests {
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_UNIVERSAL2"] == "1"),
-          arguments: ["universal2", "native"])
-    func intelBuildRequestsOneUniversalProduct(target: String) throws {
+          arguments: ["universal2", "native"], ["apple", "out"])
+    func intelBuildRequestsOneUniversalProduct(target: String, backend: String) throws {
         let root = try TestPaths.repositoryRoot()
         let files = FileManager.default
         let temp = root.appendingPathComponent("build/Build test \(UUID().uuidString)")
@@ -209,17 +209,32 @@ struct ReleasePackagingTests {
         }
         try files.createSymbolicLink(at: temp.appendingPathComponent("Resources"),
                                      withDestinationURL: root.appendingPathComponent("Resources"))
-        // Stand in for SwiftPM with the already-built universal binary and resources.
+        // Model each SwiftPM backend's handoff to clang, then link a real, tiny Mach-O.
         let contents = root.appendingPathComponent("build/OpenSketch.app/Contents")
-        try files.copyItem(at: contents.appendingPathComponent("MacOS/OpenSketch"), to: temp.appendingPathComponent("OpenSketch"))
+        let products = temp.appendingPathComponent(".build/universal2/\(backend)/Products/Release")
+        try files.createDirectory(at: products, withIntermediateDirectories: true)
         let bundle = "OpenSketch_OpenSketchUI.bundle"
-        try files.copyItem(at: contents.appendingPathComponent("Resources/\(bundle)"), to: temp.appendingPathComponent(bundle))
+        try files.copyItem(at: contents.appendingPathComponent("Resources/\(bundle)"), to: products.appendingPathComponent(bundle))
         let swift = #"""
         #!/bin/bash
         set -eu
-        if [[ " $* " == *" --show-bin-path "* ]]; then echo "$PWD"; exit 0; fi
-        [[ " $* " == *" --arch arm64 "* && " $* " == *" --arch x86_64 "* ]] || exit 2
+        if [[ " $* " == *" --show-bin-path "* ]]; then echo "$PRODUCTS"; exit 0; fi
         echo build >> invocations
+        # Reproduce the incorrect SDK recorded when the explicit linker flags are missing.
+        flags=(-mmacosx-version-min=15.0 -Wl,-platform_version,macos,15.0,15.0)
+        while (( $# )); do
+            case "$1" in
+                --arch) flags+=(-arch "$2"); shift ;;
+                --sdk) flags+=(-isysroot "$2"); shift ;;
+                -Xlinker)
+                    # XCBuild forwards values verbatim. Swift Build wraps them for clang.
+                    if [[ "$BACKEND" == out ]]; then flags+=(-Xlinker); fi
+                    flags+=("$2"); shift ;;
+            esac
+            shift
+        done
+        echo 'int main(void) { return 0; }' > main.c
+        xcrun clang "${flags[@]}" main.c -o "$PRODUCTS/OpenSketch"
         """#
         for (name, source) in ["swift": swift, "uname": "#!/bin/bash\necho x86_64\n"] {
             let url = tools.appendingPathComponent(name)
@@ -227,9 +242,13 @@ struct ReleasePackagingTests {
             try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
         }
         let result = try execute("/bin/bash", ["scripts/build.sh", "release", target], root: temp,
-                                 environment: ["PATH": "\(tools.path):/usr/bin:/bin"])
+                                 environment: ["PATH": "\(tools.path):/usr/bin:/bin", "PRODUCTS": products.path, "BACKEND": backend])
         try #require(result.0 == 0, "\(result.1)")
         #expect(try String(contentsOf: temp.appendingPathComponent("invocations"), encoding: .utf8) == "build\n")
+
+        let sdk = try execute("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-version"], root: temp)
+        try #require(sdk.0 == 0, "\(sdk.1)")
+        try checkUniversalProduct(root: temp, expectedSDK: sdk.1.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_RELEASE"] == "1"))
@@ -250,7 +269,10 @@ struct ReleasePackagingTests {
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_UNIVERSAL2"] == "1"))
     func universalReleaseTargetsBothMacArchitectures() throws {
-        let root = try TestPaths.repositoryRoot()
+        try checkUniversalProduct(root: TestPaths.repositoryRoot())
+    }
+
+    private func checkUniversalProduct(root: URL, expectedSDK: String? = nil) throws {
         let binary = "build/OpenSketch.app/Contents/MacOS/OpenSketch"
         let list = try execute("/usr/bin/lipo", ["-archs", binary], root: root)
         try #require(list.0 == 0, "\(list.1)")
@@ -263,6 +285,7 @@ struct ReleasePackagingTests {
             #expect(fields.contains(["minos", "15.0"]))
             let sdk = try #require(fields.first { $0.first == "sdk" }?.last)
             #expect((Int(sdk.prefix(while: \.isNumber)) ?? 0) >= 26)
+            if let expectedSDK { #expect(String(sdk) == expectedSDK) }
         }
     }
 
