@@ -35,6 +35,89 @@ struct ReleasePackagingTests {
         #expect(!FileManager.default.fileExists(atPath: output.path))
     }
 
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_TEST_UNIVERSAL2"] == "1"),
+          arguments: ["Success", "EmptyList", "NotVisible", "WrongTeam", "Duplicate", "SignFailed", "ImportFailed"])
+    func signingIdentityIsVisibleToCodesignAndKeychainsAreRestored(scenario: String) throws {
+        let root = try TestPaths.repositoryRoot()
+        let app = try #require(Bundle(url: root.appendingPathComponent("build/OpenSketch.app")))
+        let version = try #require(app.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        let files = FileManager.default
+        let temp = root.appendingPathComponent("build/Signing test \(UUID().uuidString)")
+        try files.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: temp) }
+        let original = scenario == "EmptyList" ? "" : "/Users/Test User/login.keychain-db\n/test/other.keychain-db\n"
+        let list = temp.appendingPathComponent("list")
+        try Data(original.utf8).write(to: list)
+        // A scoped lookup can succeed even when the runner's search list cannot resolve the signer.
+        let stub = #"""
+        #!/bin/bash
+        set -eu
+        cd "$RUNNER_TEMP"
+        hash=0123456789ABCDEF0123456789ABCDEF01234567
+        visible() { [[ "$CASE" != NotVisible ]] && grep -Fxq "$(cat created)" list; }
+        case "$(basename "$0")" in
+            security)
+                case "$1" in
+                    list-keychains)
+                        [[ "$2 $3" == "-d user" ]]
+                        if [[ "$#" == 3 ]]; then
+                            while IFS= read -r item; do echo "    \"$item\""; done < list
+                        else
+                            [[ "$4" == -s ]]
+                            shift 4
+                            for item in "$@"; do echo "$item"; done > list
+                        fi ;;
+                    create-keychain) echo "${!#}" > created; touch "${!#}" ;;
+                    set-keychain-settings|unlock-keychain|set-key-partition-list) ;;
+                    import) echo "$2" > imported; [[ "$CASE" != ImportFailed ]] ;;
+                    find-identity)
+                        if [[ "${!#}" != "$(cat created)" ]] && ! visible; then exit 0; fi
+                        echo '  1) 0000000000000000000000000000000000000000 "Apple Development: Example (A123456789)"'
+                        echo '  2) 1111111111111111111111111111111111111111 "Developer ID Application: Other (B123456789)"'
+                        if [[ "$CASE" != WrongTeam ]]; then
+                            echo "  3) $hash \"Developer ID Application: Example (A123456789)\""
+                        fi
+                        if [[ "$CASE" == Duplicate ]]; then
+                            echo '  4) 2222222222222222222222222222222222222222 "Developer ID Application: Example (A123456789)"'
+                        fi ;;
+                    delete-keychain) [[ "$2" == "$(cat created)" ]]; touch deleted ;;
+                    *) exit 2 ;;
+                esac ;;
+            codesign)
+                if [[ "$1" == --verify ]]; then exit 0; fi
+                echo "${!#}" >> attempts
+                visible || { echo "$hash: no identity found" >&2; exit 1; }
+                [[ " $* " == *" --sign $hash "* && " $* " == *" --timestamp "* ]]
+                [[ "${!#}" != *.app || " $* " == *" --options runtime "* ]]
+                [[ "$CASE" != SignFailed ]] ;;
+            hdiutil) if [[ "$1" == create ]]; then touch "${!#}"; fi ;;
+        esac
+        """#
+        for tool in ["security", "codesign", "hdiutil"] {
+            let url = temp.appendingPathComponent(tool)
+            try Data(stub.utf8).write(to: url)
+            try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: url.path)
+        }
+        let output = temp.appendingPathComponent("assets")
+        let result = try execute("/bin/bash", ["scripts/package-release.sh", "signed-dmg", output.path, "v\(version)"],
+            root: root, environment: ["PATH": "\(temp.path):/usr/bin:/bin", "RUNNER_TEMP": temp.path, "CASE": scenario,
+                                      "APPLE_TEAM_ID": "A123456789", "MACOS_P12_BASE64": "ZHVtbXk=",
+                                      "MACOS_P12_PASSWORD": "fake-password"])
+        let success = scenario == "Success" || scenario == "EmptyList"
+        #expect((result.0 == 0) == success, "\(result.1)")
+        #expect(!result.1.contains("fake-password") && !result.1.contains("ZHVtbXk="))
+        #expect(try String(contentsOf: list, encoding: .utf8) == original)
+        #expect(files.fileExists(atPath: temp.appendingPathComponent("deleted").path))
+        for record in ["created", "imported"] {
+            let path = try String(contentsOf: temp.appendingPathComponent(record), encoding: .utf8)
+            #expect(!files.fileExists(atPath: path.trimmingCharacters(in: .newlines)))
+        }
+        let log = try? String(contentsOf: temp.appendingPathComponent("attempts"), encoding: .utf8)
+        #expect((log?.split(separator: "\n").count ?? 0) == (success ? 6 : scenario == "SignFailed" ? 1 : 0))
+        #expect(try files.contentsOfDirectory(atPath: output.path).count == (success ? 3 : 0))
+        if scenario == "NotVisible" { #expect(result.1.contains("search list")) }
+    }
+
     @Test(arguments: ["Accepted", "Invalid", "Timeout", "BadTicket", "Unsigned", "MissingKey"])
     func onlyFullyNotarizedImagesGetFinalChecksums(scenario: String) throws {
         let root = try TestPaths.repositoryRoot()

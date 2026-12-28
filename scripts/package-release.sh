@@ -31,10 +31,13 @@ out="${2:-$default_out}"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 stage="$(mktemp -d "$out/.package.XXXXXXXX")"
-keychain=""
+signing_dir=""
+signing_keychain=""
 cleanup() {
-    if [[ -n "$keychain" ]]; then security delete-keychain "$keychain" >/dev/null 2>&1 || true; fi
-    rm -rf "$stage"
+    local status=$?
+    if [[ -n "$signing_dir" ]]; then cleanup_developer_id || status=1; fi
+    rm -rf "$stage" || status=1
+    exit "$status"
 }
 trap cleanup EXIT
 app="$stage/OpenSketch.app"
@@ -62,9 +65,8 @@ if [[ "$mode" == dmg || "$mode" == signed-dmg ]]; then
     if [[ "$mode" == signed-dmg ]]; then
         [[ "$archs" == universal2 ]] || { echo "Build Release universal2 before signing." >&2; exit 1; }
         [[ ! -e "$out/SHA256SUMS" ]] || { echo "Use a fresh signing directory." >&2; exit 1; }
-        keychain="$stage/signing.keychain-db"
-        import_developer_id "$keychain" "$stage/signing.p12"
-        signing=(--keychain "$keychain" --sign "$identity" --timestamp)
+        import_developer_id
+        signing=(--sign "$identity" --timestamp)
     fi
     variants=("$archs")
     if [[ "$archs" == universal2 ]]; then variants=(arm64 x86_64 universal2); fi
