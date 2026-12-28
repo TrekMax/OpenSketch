@@ -1,4 +1,7 @@
-<img src="Resources/AppIcon/AppIcon.png" align="right" width="80" alt="">
+<img src="Resources/AppIcon/AppIcon.png"
+    alt="OpenSketch 应用图标"
+    title="OpenSketch"
+    align="right" width="80" />
 
 # OpenSketch
 
@@ -11,16 +14,35 @@ OpenSketch 是一款开源的 macOS 矢量设计工具。你可以在本地绘�
   <img src="docs/assets/interface-preview.png" width="100%" alt="OpenSketch 编辑器中选中了金色纸飞机图标，左侧展开了矢量图层，右侧显示布局和样式">
 </picture>
 
+## 主要特性
+
+| 特性 | 可以做什么 |
+| --- | --- |
+| [Sketch 导入](docs/usage.md#导入-sketch-文件) | 导入多页设计稿、组件实例和覆盖项，查看迁移报告，另存为 `.opensketch`，不写回原稿 |
+| [SVG 编辑](docs/development/svg-support.md) | 导入静态 SVG，调整路径节点、文字和渐变，再导出为 SVG |
+| [画布与图层](docs/usage.md#画布与图层) | 在预览地图上定位画板，悬停图层查看对应元素，按住 Option 比较间距 |
+| 组件与布局 | 复用组件和共享样式，单独修改实例，用 Stack 和边缘约束控制布局 |
+| 矢量绘图 | 用钢笔绘制曲线，编辑贝塞尔控制柄，叠加多层填充和阴影 |
+| 导出与交付 | 导出 PNG、JPEG、SVG、PDF，批量打包切片，生成离线交互式 HTML 原型 |
+| [文档恢复](docs/usage.md#保存与恢复) | 自动保留本地草稿，异常退出后恢复编辑，也可打开上一次保存的副本 |
+| [本地 MCP](docs/usage.md#插件与本地预览) | 预览操作计划与修改差异，批准后执行，支持一次撤销整组修改 |
+
+## 系统运行要求
+
+OpenSketch 需要 **macOS 15.0 或更高版本**。目前的预编译测试包仅支持搭载 **Apple Silicon（arm64）** 的 Mac。运行应用无需安装 Xcode，导入 `.sketch` 文件也无需安装 Sketch。
+
 ## 快速开始
 
-使用 Swift 6 和 macOS 26 或更新版本的 SDK，在仓库根目录运行以下命令。
+可以从 [GitHub Actions 下载并校验测试包](docs/development/2026-12-28-ci-cd.md)，再使用随附的[一键安装脚本](docs/build.md#一键安装或替换)。测试包未经 Apple 公证。
+
+从源码构建需要 **Swift 6** 和 **macOS SDK 26 或更高版本**。在仓库根目录运行以下命令。
 
 ```sh
 scripts/build.sh release
 open build/OpenSketch.app
 ```
 
-选择 **文件 → 打开示例设计**，展开图层组，试着修改纸飞机的机翼和渐变。也可以[导入 Sketch 文件](docs/usage.md#导入-sketch-文件)，将可编辑副本保存为 `.opensketch`，原文件保持不变。
+启动后选择 **文件 → 打开示例设计**，展开图层组，试着修改纸飞机的机翼和渐变。
 
 ## 文档
 

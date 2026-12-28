@@ -10,7 +10,7 @@ SVG 滤镜渲染使用 macOS 自带 CoreImage 的 GaussianBlur、ColorMatrix、S
 
 原型使用 macOS 自带的 Foundation、CoreGraphics、AppKit、SwiftUI、Observation、UniformTypeIdentifiers 与 Darwin API；测试使用工具链提供的 Swift Testing。字体按系统字体名称调用，缺失字体回退，不随项目分发字体文件。工具栏使用系统 SF Symbols API，没有复制符号资源。
 
-构建/验证使用系统 Swift、Xcode SDK、Bash、`codesign`、`plutil`；基准另外读取 `sw_vers`、`uname`、`sysctl`、`xcodebuild`。Sketch 元数据检查通过系统 `/usr/bin/unzip` 有界读取 ZIP 的 `meta.json`，不解压到磁盘。Apple 系统框架、SDK 和工具由系统/开发环境提供，遵循各自条款，仓库 MIT 许可不覆盖它们。
+构建/验证使用系统 Swift、Xcode SDK、Bash、`codesign`、`plutil`；基准另外读取 `sw_vers`、`uname`、`sysctl`、`xcodebuild`。检查和导入 Sketch 文件时，OpenSketch 按需读取 ZIP 中的条目，使用系统 zlib 解压 Deflate 数据，遇到 ZIP64 等情况时调用系统 `/usr/bin/unzip`。读取量受限，归档内容不解压到磁盘。Apple 系统框架、SDK 和工具由系统/开发环境提供，遵循各自条款，仓库 MIT 许可不覆盖它们。
 
 ## 当前来源审核结论
 
@@ -22,7 +22,7 @@ SVG 滤镜渲染使用 macOS 自带 CoreImage 的 GaussianBlur、ColorMatrix、S
 
 历史对标对象为本机 Sketch 2026.3.1（234013），依据其公开文档、正常应用交互和原创本地测试文档观察格式。原始测试文档放在 Git 忽略的 `research/local/`，不分发用户项目。观察到的 `meta.json` 字段为 `version=196`、`appVersion=2026.3.1`、`build=234013`、`compatibilityVersion=99`，这四项含义独立。
 
-Sketch 应用本体、框架、图标和品牌素材没有复制进项目；公开 JSON Schema 未作为依赖引入。当前功能仅检查元数据，不声明可编辑导入或无损往返。Sketch 名称及相关商标归其权利人所有；OpenSketch 与 Sketch 官方产品没有隶属关系。
+Sketch 应用本体、框架、图标和品牌素材没有复制进项目；公开 JSON Schema 未作为依赖引入。OpenSketch 支持检查元数据和导入可编辑副本，不支持写回 `.sketch` 或无损往返。Sketch 名称及相关商标归其权利人所有；OpenSketch 与 Sketch 官方产品没有隶属关系。
 
 ## OpenSketch 纸飞机图标
 
