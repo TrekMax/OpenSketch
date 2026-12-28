@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ['v[0-9]*']
   workflow_dispatch:
 
 permissions:
@@ -19,6 +20,8 @@ jobs:
     if: github.event.deleted != true
     runs-on: macos-26
     timeout-minutes: 35
+    outputs:
+      package_id: ${{ steps.package.outputs.artifact-id }}
     defaults:
       run:
         shell: bash
@@ -36,7 +39,11 @@ jobs:
 
       - name: Verify archive and installer in an isolated directory
         run: |
-          scripts/package-release.sh local build/ci/assets
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            scripts/package-release.sh local build/ci/assets "$GITHUB_REF_NAME"
+          else
+            scripts/package-release.sh local build/ci/assets
+          fi
           (cd build/ci/assets && shasum -a 256 -c ./*.zip.sha256 && ./Install-OpenSketch.command --check)
           scripts/install-local.sh build/ci/assets/OpenSketch-*-local.zip build/ci/smoke
 
@@ -66,3 +73,47 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+  draft:
+    name: Prepare a GitHub Release draft
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.build.outputs.package_id != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      # Never check out source or execute the downloaded installer with write access.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.package_id }}
+          path: delivery
+          digest-mismatch: error
+
+      - name: Check the tag and attach the tested files
+        working-directory: delivery
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          archive="OpenSketch-${tag#v}-arm64-local.zip"
+          sha256sum "$archive" | cmp - "$archive.sha256"
+          test -s Install-OpenSketch.command
+
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/tags/$tag" --jq .sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "The tag no longer points to the tested commit." >&2
+            exit 1
+          fi
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r --arg tag "$tag" '.[] | select(.tag_name == $tag) | .id')
+          if [[ -n "$existing" ]]; then
+            echo "A draft or release for $tag already exists. Leaving it untouched." >&2
+            exit 1
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --prerelease \
+            --title "OpenSketch $tag (Apple Silicon Beta)" \
+            --notes "macOS 15+ · Apple Silicon · Ad-hoc signed, not notarized by Apple. Build $GITHUB_SHA." \
+            "$archive" "$archive.sha256" Install-OpenSketch.command
