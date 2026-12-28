@@ -89,7 +89,7 @@ scripts/package-release.sh dmg
 
 ## 持续集成与发布
 
-[OpenSketch macOS 工作流](../.github/workflows/ci.yml)在拉取请求、推送到 `main` 或手动运行时构建 Apple Silicon 版本，验证安装包并串行运行 Swift 测试。成功后可从该次运行的 **Artifacts** 下载 ZIP、SHA-256 校验文件和一键安装脚本。测试报告与日志单独保存。
+[OpenSketch macOS 工作流](../.github/workflows/ci.yml)在拉取请求、推送到 `main` 或手动运行时构建 Universal 2 应用，分别挂载三份 DMG，检查签名及架构并运行测试。成功后可从该次运行的摘要或 **Artifacts** 单独下载 Apple Silicon（推荐）、Intel 或 Universal 2 映像和 `SHA256SUMS`。测试报告与日志单独保存。
 
 推送与应用版本匹配的标签（例如 `v0.4.0`）后，工作流会在测试通过时创建 GitHub 预发布草稿，附上同一次构建的文件。公开发布需人工确认。下载与验证步骤见 [GitHub Actions 使用说明](development/2026-12-28-ci-cd.md)。生产分发还需完成 [Developer ID 签名与公证](development/2026-12-26-m5.md)及系统集成复验。
 

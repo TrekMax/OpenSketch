@@ -30,11 +30,13 @@ OpenSketch 是一款开源的 macOS 矢量设计工具。你可以在本地绘�
 
 ## 系统运行要求
 
-OpenSketch 需要 **macOS 15.0 或更高版本**。目前的预编译测试包仅支持搭载 **Apple Silicon（arm64）** 的 Mac。运行应用无需安装 Xcode。
+OpenSketch 支持 **macOS 15.0 或更高版本**，运行时无需安装 Xcode。
+
+**推荐下载 Apple Silicon 版（`arm64.dmg`）**。使用 Intel Mac 请选择 `x86_64.dmg`，需要在两种 Mac 之间共用安装包时请选择 `universal2.dmg`。
 
 ## 快速开始
 
-可以从 [GitHub Actions 下载并校验测试包](docs/development/2026-12-28-ci-cd.md)，再使用随附的[一键安装脚本](docs/build.md#一键安装或替换)。测试包未经 Apple 公证。
+在 [GitHub Actions](https://github.com/TrekMax/OpenSketch/actions/workflows/ci.yml) 选择一次成功的构建，下载对应的 [DMG 安装包](docs/build.md#dmg-安装包)。打开映像，将 OpenSketch 拖到 Applications 文件夹。测试包未经 Apple 公证。
 
 从源码构建需要 **Swift 6** 和 **macOS SDK 26 或更高版本**。在仓库根目录运行以下命令。
 
