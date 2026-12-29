@@ -30,6 +30,7 @@ import OpenSketchCore
         private var entries: [UUID: Entry] = [:]
         private var recency: [UUID] = []
         private var filterBytes = 0
+        fileprivate var usedViewportContext = false
         let shadows = MaterialRenderer.ShadowCache()
 
         // Instances often share the same PNG. Cache by bytes, never the
@@ -74,7 +75,8 @@ import OpenSketchCore
         // document images, but release scale-specific surfaces and CI scratch
         // once the response has been copied to the pipe. Pan tiles keep their LRU.
         @MainActor func finishViewport() {
-            guard !entries.isEmpty else { return }
+            guard usedViewportContext || !entries.isEmpty else { return }
+            usedViewportContext = false
             entries.removeAll()
             recency.removeAll()
             filterBytes = 0
@@ -88,7 +90,8 @@ import OpenSketchCore
         }
     }
 
-    static func draw(_ node: DesignNode, filter: NodeFilter, in destination: CGContext, cache: Cache? = nil) -> Bool {
+    static func draw(_ node: DesignNode, filter: NodeFilter, in destination: CGContext,
+                     cache: Cache? = nil, viewport: CGRect? = nil) -> Bool {
         guard (try? filter.validate()) != nil else { return false }
         let region = filter.region
         // Match the output scale up to a bounded 16M-pixel intermediate.
@@ -123,9 +126,21 @@ import OpenSketchCore
         NSGraphicsContext.restoreGraphicsState()
         guard let sourceCG = bitmap.makeImage() else { return false }
         let extent = CGRect(x: 0, y: 0, width: width, height: height)
+        // Cropped viewport results are disposable. Keep interpolation
+        // padding and the original image transform. For rotation, shear or
+        // horizontal minification, keep the full filter sampling footprint.
+        var columns: Range<Int>?
+        if let viewport, ctm.b == 0, ctm.c == 0, abs(ctm.a) >= scale, region.intersects(viewport) {
+            let density = CGFloat(width) / region.width
+            let visible = viewport.intersection(region)
+            let left = max(0, Int(floor((visible.minX - region.minX) * density)) - 16)
+            let right = min(width, Int(ceil((visible.maxX - region.minX) * density)) + 16)
+            columns = left..<right
+        }
+        if viewport != nil { cache?.usedViewportContext = true }
         guard let output = coreImage(sourceCG, filter: filter, scale: scale, extent: extent)
-                ?? BitmapFilter.render(sourceCG, filter: filter, scale: scale) else { return false }
-        cache?.store(output, for: node, scale: scale)
+                ?? BitmapFilter.render(sourceCG, filter: filter, scale: scale, columns: columns) else { return false }
+        if viewport == nil { cache?.store(output, for: node, scale: scale) }
         composite(output)
         return true
     }
@@ -240,83 +255,124 @@ import OpenSketchCore
         }
     }
 
-    static func anisotropic(_ image: CGImage, sigmaX: Double, sigmaY: Double) -> CGImage? {
+    // Three odd-width boxes approximate a Gaussian. Transparent samples
+    // beyond the image edges still count in the divisor.
+    private static func radii(_ sigma: Double) -> [Int] {
+        guard sigma > 0 else { return [] }
+        let ideal = sqrt(4 * sigma * sigma + 1)
+        var lower = Int(floor(ideal))
+        if lower.isMultiple(of: 2) { lower -= 1 }
+        lower = max(1, lower)
+        let count = Int(((12 * sigma * sigma - 3 * Double(lower * lower) - 12 * Double(lower) - 9)
+            / (-4 * Double(lower) - 4)).rounded())
+        return (0..<3).map { (lower - 1) / 2 + ($0 < count ? 0 : 1) }.filter { $0 > 0 }
+    }
+
+    static func anisotropic(_ image: CGImage, sigmaX: Double, sigmaY: Double,
+                            columns: Range<Int>? = nil) -> CGImage? {
         let width = image.width, height = image.height
         guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
             bytesPerRow: width * 4, space: image.colorSpace ?? srgb,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let data = bitmap.data else { return nil }
         bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         typealias Pixel = SIMD4<Float>
-        // concurrentPerform joins before swapping or freeing the buffers.
-        // Every band writes distinct pixels and reads only the previous pass.
-        let size = width * height
-        var pixels = UnsafeMutablePointer<Pixel>.allocate(capacity: size)
-        var scratch = UnsafeMutablePointer<Pixel>.allocate(capacity: size)
-        defer { pixels.deallocate(); scratch.deallocate() }
+        let xRadii = radii(sigmaX), yRadii = radii(sigmaY)
+        let kept = columns ?? 0..<width
+        guard kept.lowerBound >= 0, kept.upperBound <= width, !kept.isEmpty else { return nil }
+        let stride = kept.count, size = stride * height
+        // Every row starts at x=0, including the discarded prefix. Changing
+        // that starting point changes floating-point cancellation at the tail.
+        // Only the selected columns need survive the horizontal passes.
         nonisolated(unsafe) let bytes = data.assumingMemoryBound(to: SIMD4<UInt8>.self)
-        nonisolated(unsafe) let input = pixels
-        bands(size, pixels: size) { range in
-            for i in range { input[i] = Pixel(bytes[i]) }
+        // Release large scratch pages immediately instead of letting the
+        // persistent renderer retain previous zoom levels in malloc's cache.
+        let byteCount = size * MemoryLayout<Pixel>.stride
+        let mapped = byteCount >= 4 * 1024 * 1024
+        nonisolated(unsafe) let pixels: UnsafeMutablePointer<Pixel>
+        if mapped {
+            guard let storage = mmap(nil, byteCount, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0),
+                  storage != MAP_FAILED else { return nil }
+            pixels = storage.bindMemory(to: Pixel.self, capacity: size)
+        } else {
+            pixels = .allocate(capacity: size)
         }
-        for (sigma, horizontal) in [(sigmaX, true), (sigmaY, false)] where sigma > 0 {
-            // Three odd-width boxes approximate the Gaussian. Transparent samples
-            // beyond either edge contribute zero, but still count in the divisor.
-            let ideal = sqrt(4 * sigma * sigma + 1)
-            var lower = Int(floor(ideal))
-            if lower.isMultiple(of: 2) { lower -= 1 }
-            lower = max(1, lower)
-            let count = Int(((12 * sigma * sigma - 3 * Double(lower * lower) - 12 * Double(lower) - 9)
-                / (-4 * Double(lower) - 4)).rounded())
-            for pass in 0..<3 {
-                let radius = (lower - 1) / 2 + (pass < count ? 0 : 1)
-                if radius == 0 { continue }
-                let divisor = Float(2 * radius + 1)
-                nonisolated(unsafe) let src = pixels, dst = scratch
-                if horizontal {
-                    bands(height, pixels: size) { rows in
-                        for y in rows {
-                            let row = y * width
-                            var sum = Pixel.zero
-                            for x in 0...min(radius, width - 1) { sum += src[row + x] }
-                            for x in 0..<width {
-                                dst[row + x] = sum / divisor
-                                if x >= radius { sum -= src[row + x - radius] }
-                                if x + radius + 1 < width { sum += src[row + x + radius + 1] }
-                            }
-                        }
-                    }
-                } else {
-                    bands(width, pixels: size) { columns in
-                        let left = columns.lowerBound
-                        let range = 0..<columns.count
-                        var sums = [Pixel](repeating: .zero, count: columns.count)
-                        for y in 0...min(radius, height - 1) {
-                            let row = y * width + left
-                            for x in range { sums[x] += src[row + x] }
-                        }
-                        for y in 0..<height {
-                            let row = y * width + left
-                            for x in range { dst[row + x] = sums[x] / divisor }
-                            if y >= radius {
-                                let out = (y - radius) * width + left
-                                for x in range { sums[x] -= src[out + x] }
-                            }
-                            if y + radius + 1 < height {
-                                let next = (y + radius + 1) * width + left
-                                for x in range { sums[x] += src[next + x] }
-                            }
-                        }
-                    }
+        defer {
+            if mapped { munmap(pixels, byteCount) }
+            else { pixels.deallocate() }
+        }
+        bands(height, pixels: width * height) { rows in
+            var src = UnsafeMutablePointer<Pixel>.allocate(capacity: width)
+            var dst = UnsafeMutablePointer<Pixel>.allocate(capacity: width)
+            let empty = [UInt8](repeating: 0, count: width * 4)
+            defer { src.deallocate(); dst.deallocate() }
+            for y in rows {
+                let input = bytes.advanced(by: y * width)
+                let row = pixels.advanced(by: y * stride)
+                if memcmp(input, empty, width * 4) == 0 {
+                    memset(row, 0, stride * MemoryLayout<Pixel>.stride)
+                    continue
                 }
-                swap(&pixels, &scratch)
+                for x in 0..<width { src[x] = Pixel(input[x]) }
+                for radius in xRadii {
+                    let divisor = Float(2 * radius + 1)
+                    var sum = Pixel.zero
+                    for x in 0...min(radius, width - 1) { sum += src[x] }
+                    for x in 0..<width {
+                        dst[x] = sum / divisor
+                        if x >= radius { sum -= src[x - radius] }
+                        if x + radius + 1 < width { sum += src[x + radius + 1] }
+                    }
+                    swap(&src, &dst)
+                }
+                row.update(from: src.advanced(by: kept.lowerBound), count: stride)
             }
         }
-        // Round only once, after both axes.
-        nonisolated(unsafe) let output = data.assumingMemoryBound(to: UInt8.self)
+        // Each band owns disjoint columns. Save the outgoing samples in a
+        // ring before overwriting them, instead of allocating a second image.
+        bands(stride, pixels: size) { band in
+            let count = band.count
+            let depth = yRadii.map { min($0, height - $0) }.max() ?? 0
+            let ring = UnsafeMutablePointer<Pixel>.allocate(capacity: max(1, depth * count))
+            defer { ring.deallocate() }
+            let base = pixels.advanced(by: band.lowerBound)
+            for radius in yRadii {
+                // For a kernel wider than the image only the first
+                // height - radius input rows will ever leave the window.
+                let slots = max(1, min(radius, height - radius))
+                let divisor = Float(2 * radius + 1)
+                var sums = [Pixel](repeating: .zero, count: count)
+                for y in 0...min(radius, height - 1) {
+                    let row = base.advanced(by: y * stride)
+                    for x in 0..<count { sums[x] += row[x] }
+                }
+                for y in 0..<height {
+                    let row = base.advanced(by: y * stride)
+                    let past = ring.advanced(by: max(0, y - radius) % slots * count)
+                    let save = ring.advanced(by: y % slots * count)
+                    for x in 0..<count {
+                        let sample = row[x]
+                        row[x] = sums[x] / divisor
+                        if y >= radius { sums[x] -= past[x] }
+                        if y + radius < height { save[x] = sample }
+                    }
+                    if y + radius + 1 < height {
+                        let next = base.advanced(by: (y + radius + 1) * stride)
+                        for x in 0..<count { sums[x] += next[x] }
+                    }
+                }
+            }
+        }
+        // Round only once, after both axes. The horizontal bands own entire
+        // output rows, and all column workers have finished by this point.
         pixels.withMemoryRebound(to: Float.self, capacity: size * 4) { components in
             nonisolated(unsafe) let channels = components
-            bands(size * 4, pixels: size) { range in
-                for i in range { output[i] = UInt8(min(255, max(0, channels[i].rounded()))) }
+            nonisolated(unsafe) let output = data.assumingMemoryBound(to: UInt8.self)
+            bands(height, pixels: size) { rows in
+                for y in rows {
+                    let src = channels.advanced(by: y * stride * 4)
+                    let dst = output.advanced(by: (y * width + kept.lowerBound) * 4)
+                    for i in 0..<(stride * 4) { dst[i] = UInt8(min(255, max(0, src[i].rounded()))) }
+                }
             }
         }
         return bitmap.makeImage()

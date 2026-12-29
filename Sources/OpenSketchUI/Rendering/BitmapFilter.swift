@@ -5,13 +5,22 @@ import OpenSketchCore
 /// Bounded fallback for hosts where Core Image cannot produce a CGImage.
 /// All intermediates are premultiplied RGBA8 in the filter's working space.
 @MainActor enum BitmapFilter {
-    static func render(_ source: CGImage, filter: NodeFilter, scale: Double) -> CGImage? {
+    static func render(_ source: CGImage, filter: NodeFilter, scale: Double, columns: Range<Int>? = nil) -> CGImage? {
         let w = source.width, h = source.height
         let bounds = CGRect(x: 0, y: 0, width: w, height: h)
         let steps = filter.primitives
         let buffers = steps.filter { $0.result != nil }.count + 6
         guard w * h * buffers <= 64_000_000,
               let space = CGColorSpace(name: filter.linearRGB ? CGColorSpace.linearSRGB : CGColorSpace.sRGB) else { return nil }
+        // A single sRGB blur already has a premultiplied sRGB source.
+        // Keep the original extent for compositing but avoid two extra
+        // color-space copies. Named outputs still count against the limit.
+        if let columns, !filter.linearRGB, steps.count == 1, let blur = steps.first,
+           blur.kind == .blur, blur.region == nil, blur.input == nil || blur.input == "SourceGraphic",
+           let output = FilterRenderer.anisotropic(source, sigmaX: blur.x * scale, sigmaY: blur.y * scale,
+                                                   columns: columns) {
+            return output
+        }
         func bitmap(_ image: CGImage? = nil) -> CGContext? {
             guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w*4,
                                           space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

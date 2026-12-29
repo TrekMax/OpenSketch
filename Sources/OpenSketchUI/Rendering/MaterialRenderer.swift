@@ -17,18 +17,12 @@ import OpenSketchCore
 
     // Three box convolutions on premultiplied samples approximate a Gaussian.
     // Backdrops have clamped edges. Shadow masks carry their own outer margin.
-    private static func blur(_ image: CGContext, radius: Double, visibleRows: Range<Int>? = nil) -> CGImage? {
-        guard radius > 0.5, let base = image.data else { return image.makeImage() }
+    private static func blur(_ image: CGContext, radius: Double) -> CGImage? {
+        guard radius > 0.5, let pixels = image.data else { return image.makeImage() }
         let half = Int(min(512, radius / 2).rounded())
         guard half > 0 else { return image.makeImage() }
         let kernel = UInt32(2 * half + 1)
-        // Each box pass needs one more kernel radius of input. Leave
-        // additional rows for mask interpolation at the composite boundary.
-        let margin = 3 * half + 12
-        let start = max(0, (visibleRows?.lowerBound ?? 0) - margin)
-        let end = min(image.height, (visibleRows?.upperBound ?? image.height) + margin)
-        let width = image.width, height = end - start
-        let pixels = base.advanced(by: start * image.bytesPerRow)
+        let width = image.width, height = image.height
         let scratch = UnsafeMutableRawPointer.allocate(byteCount: image.bytesPerRow * height, alignment: 64)
         defer { scratch.deallocate() }
         var a = vImage_Buffer(data: pixels, height: UInt(height), width: UInt(width), rowBytes: image.bytesPerRow)
@@ -64,12 +58,8 @@ import OpenSketchCore
             let entry = entries.remove(at: index)
             entries.append(entry)
             guard let data = try? entry.alpha.decompressed(using: .lz4),
-                  data.length == entry.width * entry.height,
-                  let provider = CGDataProvider(data: data) else { return nil }
-            return CGImage(width: entry.width, height: entry.height, bitsPerComponent: 8, bitsPerPixel: 8,
-                bytesPerRow: entry.width, space: CGColorSpaceCreateDeviceGray(),
-                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
-                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+                  data.length == entry.width * entry.height else { return nil }
+            return MaterialRenderer.maskImage(data, width: entry.width, height: entry.height)
         }
 
         func store(_ mask: CGContext, for shadow: LayerShadow, path: CGPath, scale: CGFloat) {
@@ -126,6 +116,45 @@ import OpenSketchCore
         c.fill(rect)
     }
 
+    nonisolated private static func maskImage(_ data: NSData, width: Int, height: Int) -> CGImage? {
+        guard let provider = CGDataProvider(data: data) else { return nil }
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
+            bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    // Keep the original RGBA path rasterization. Only its alpha affects
+    // clipping. A full-size single plane preserves the mask's sample origin.
+    private static func viewportMask(_ image: CGContext, radius: Double, rows: Range<Int>) -> CGImage? {
+        let half = Int(min(512, radius / 2).rounded())
+        let margin = 3 * half + 12 // three kernels plus mask interpolation
+        let start = max(0, rows.lowerBound - margin)
+        let end = min(image.height, rows.upperBound + margin)
+        let width = image.width, height = end - start
+        guard let pixels = image.data, let alpha = NSMutableData(length: width * image.height) else { return nil }
+        var rgba = vImage_Buffer(data: pixels.advanced(by: start * image.bytesPerRow), height: UInt(height),
+                                 width: UInt(width), rowBytes: image.bytesPerRow)
+        var result = vImage_Buffer(data: alpha.mutableBytes.advanced(by: start * width), height: UInt(height),
+                                   width: UInt(width), rowBytes: width)
+        let scratch = half > 0 ? UnsafeMutableRawPointer.allocate(byteCount: width * height, alignment: 64) : nil
+        defer { scratch?.deallocate() }
+        var input = result
+        if let scratch { input.data = scratch }
+        guard vImageExtractChannel_ARGB8888(&rgba, &input, 3, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+            else { return nil }
+        if half > 0 {
+            // An odd number of passes leaves the last result in alpha.
+            let kernel = UInt32(2 * half + 1)
+            for _ in 0..<3 {
+                guard vImageBoxConvolve_Planar8(&input, &result, nil, 0, 0, kernel, kernel, 0,
+                    vImage_Flags(kvImageEdgeExtend)) == kvImageNoError else { return nil }
+                swap(&input, &result)
+            }
+        }
+        return maskImage(alpha, width: width, height: image.height)
+    }
+
     private static func shadowMask(_ shadow: LayerShadow, path: CGPath, region: CGRect,
                                    scale: CGFloat, cache: ShadowCache?, viewport: CGRect?) -> CGImage? {
         guard let mask = bitmap(region.size, scale: scale) else { return nil }
@@ -148,16 +177,18 @@ import OpenSketchCore
             mask.addPath(path)
             mask.strokePath()
         }
-        // Keep the original path rasterization and coordinates. Only the
-        // disposable high-zoom mask may skip convolution outside the crop.
-        var rows: Range<Int>?
-        if let viewport, !viewport.intersection(region).isEmpty {
+        let radius = shadow.blur * min(sx, sy)
+        // At low magnification Core Graphics can round a planar mask
+        // differently from an RGBA mask. Only use it for high zoom.
+        if scale >= 4, let viewport, !viewport.intersection(region).isEmpty {
             let area = viewport.intersection(region)
             let lower = max(0, Int(floor((area.minY - region.minY) * sy)))
             let upper = min(mask.height, Int(ceil((area.maxY - region.minY) * sy)))
-            if lower < upper { rows = lower..<upper }
+            if lower < upper, let output = viewportMask(mask, radius: radius, rows: lower..<upper) {
+                return output
+            }
         }
-        guard let alpha = blur(mask, radius: shadow.blur * min(sx, sy), visibleRows: rows) else { return nil }
+        guard let alpha = blur(mask, radius: radius) else { return nil }
         cache?.store(mask, for: shadow, path: path, scale: scale)
         return alpha
     }

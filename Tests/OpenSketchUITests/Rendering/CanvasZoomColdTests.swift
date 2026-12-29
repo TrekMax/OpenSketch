@@ -164,3 +164,25 @@ extension CanvasZoomColdTests {
         }
     }
 }
+
+extension CanvasZoomColdTests {
+    @Test func aCroppedBlurDoesNotRetainAFullFilterSurfaceOrPoisonLaterViews() throws {
+        var glow = DesignNode(kind: .ellipse, frame: CGRect(x: 0, y: 0, width: 95.4, height: 39),
+                              style: NodeStyle(fill: .black))
+        glow.filter = NodeFilter(region: CGRect(x: -23, y: -23, width: 141.4, height: 85),
+                                 primitives: [.init(kind: .blur, x: 7.4, y: 7.4)], linearRGB: false)
+        let page = DesignPage(nodes: [glow])
+        let rect = CGRect(x: 32, y: 32, width: 320, height: 192)
+        let transient = FilterRenderer.Cache(), full = FilterRenderer.Cache()
+        for y: CGFloat in [-415, 90, -148] {
+            let pan = CGPoint(x: -283, y: y)
+            let reference = try render(page, pan: pan, zoom: 10, visible: nil, filters: full)
+            let result = try render(page, pan: pan, zoom: 10, visible: rect, filters: transient)
+            let pixels = viewport(reference, rect: rect)
+            #expect(Set(pixels.prefix(4096)).count > 3)
+            #expect(Bool(viewport(result, rect: rect) == pixels))
+            #expect(Bool(transient.image(for: glow, scale: 20) == nil))
+        }
+        #expect(full.image(for: glow, scale: 20) != nil)
+    }
+}

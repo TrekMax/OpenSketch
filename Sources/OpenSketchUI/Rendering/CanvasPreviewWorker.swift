@@ -128,18 +128,18 @@ public enum CanvasPreviewWorker {
                 }
                 c.flush()
                 let start = pixels.advanced(by: (y - top + pad) * c.bytesPerRow + pad * 4)
-                if pad == 0 {
-                    try FileHandle.standardOutput.write(contentsOf: Data(bytes: start, count: rows * layout.rowBytes))
-                } else {
-                    var viewport = Data(count: rows * layout.rowBytes)
-                    viewport.withUnsafeMutableBytes { buffer in
+                // This bitmap is never used again. Compact the guarded
+                // rows in place, moving toward lower addresses. The first
+                // rows can overlap their source, so use memmove.
+                try withExtendedLifetime(c) {
+                    if pad > 0 {
                         for row in 0..<rows {
-                            let source = start.advanced(by: row * c.bytesPerRow)
-                            buffer.baseAddress!.advanced(by: row * layout.rowBytes)
-                                .copyMemory(from: source, byteCount: layout.rowBytes)
+                            memmove(start.advanced(by: row * layout.rowBytes),
+                                    start.advanced(by: row * c.bytesPerRow), layout.rowBytes)
                         }
                     }
-                    try FileHandle.standardOutput.write(contentsOf: viewport)
+                    let output = UnsafeRawBufferPointer(start: start, count: rows * layout.rowBytes)
+                    try FileHandle.standardOutput.write(contentsOf: output)
                 }
             }
         }

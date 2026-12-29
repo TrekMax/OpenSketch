@@ -79,7 +79,8 @@ import OpenSketchCore
         }
         defer { if isolate { c.endTransparencyLayer() } }
         if let mask = node.mask, MaskRenderer.draw(node, mask: mask, in: c) { return }
-        if let filter = node.filter, FilterRenderer.draw(node, filter: filter, in: c, cache: filters) { return }
+        if let filter = node.filter,
+           FilterRenderer.draw(node, filter: filter, in: c, cache: filters, viewport: localViewport) { return }
         let rect = CGRect(origin: .zero, size: node.frame.size)
         let path: CGPath = switch node.kind {
         case .ellipse: CGPath(ellipseIn: rect, transform: nil)

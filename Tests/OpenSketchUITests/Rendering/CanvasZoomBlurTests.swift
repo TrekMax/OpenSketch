@@ -1,4 +1,5 @@
 import AppKit
+import OpenSketchCore
 import Testing
 @testable import OpenSketchUI
 
@@ -55,5 +56,50 @@ import Testing
             let expected = Data(reference(input, width: width, height: height, x: x, y: y))
             #expect(Bool(bytes == expected), "Pixel mismatch at \(width)×\(height), sigma \(sx), \(sy)")
         }
+    }
+}
+
+extension CanvasZoomBlurTests {
+    @Test func clippedColumnsPreserveFractionalSumsAcrossTransparentRows() throws {
+        let width = 117, height = 41
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        var input = [UInt8](repeating: 0, count: width * height * 4)
+        for y in 7..<33 where y != 23 {
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                input[i] = UInt8((x * 23 + y * 13) % 187)
+                input[i + 3] = 187
+            }
+        }
+        input.withUnsafeBytes { context.data!.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        let image = try #require(context.makeImage())
+        for (sigma, radii) in [(4.1, [3, 4, 4]), (147.945205479452, [147, 147, 148])] {
+            let expected = Data(reference(input, width: width, height: height, x: [1, 2, 2], y: radii))
+            for columns in [0..<9, 27..<63, 102..<117] {
+                let output = try #require(FilterRenderer.anisotropic(image, sigmaX: 2.3, sigmaY: sigma, columns: columns))
+                let bytes = try #require(output.dataProvider?.data) as Data
+                for row in 0..<height {
+                    let start = (row * width + columns.lowerBound) * 4
+                    let range = start..<(start + columns.count * 4)
+                    #expect(Bool(bytes[range] == expected[range]))
+                }
+            }
+        }
+    }
+
+    @Test func aNamedBlurKeepsTheSameBufferLimitInCroppedAndOrdinaryRenders() throws {
+        // 3072² pixels fit the six-buffer budget but not a seventh named result.
+        var shape = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        let filter = NodeFilter(region: CGRect(x: 0, y: 0, width: 192, height: 192),
+                                primitives: [.init(kind: .blur, result: "out", x: 1, y: 1)], linearRGB: false)
+        shape.filter = filter
+        let c = try #require(CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.scaleBy(x: 16, y: 16)
+        let ordinary = FilterRenderer.draw(shape, filter: filter, in: c)
+        let cropped = FilterRenderer.draw(shape, filter: filter, in: c, viewport: CGRect(x: 0, y: 0, width: 2, height: 2))
+        #expect(cropped == ordinary)
     }
 }
