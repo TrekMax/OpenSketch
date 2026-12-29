@@ -8,7 +8,8 @@ struct ReleasePackagingTests {
         task.executableURL = URL(fileURLWithPath: command)
         task.arguments = arguments
         task.currentDirectoryURL = root
-        task.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory()]
+        task.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": NSHomeDirectory(),
+                            "TMPDIR": NSTemporaryDirectory()]
         task.environment?.merge(environment) { _, new in new }
         task.standardOutput = pipe
         task.standardError = pipe
@@ -192,6 +193,63 @@ struct ReleasePackagingTests {
                 let submitted = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
                 #expect(submitted.count == 2)
             }
+        }
+    }
+
+    @Test(arguments: ["Matching", "Moved", "Missing", "Existing"])
+    func releaseDraftRequiresTheTestedTagCommit(scenario: String) throws {
+        let root = try TestPaths.repositoryRoot()
+        let files = FileManager.default
+        let temp = root.appendingPathComponent("build/Draft test \(UUID().uuidString)")
+        try files.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: temp) }
+
+        // Run the actual draft step without a token or a network connection.
+        let extract = #"""
+        steps = YAML.safe_load(File.read(ARGV[0])).fetch("jobs").fetch("draft").fetch("steps")
+        print steps.find { |s| s["working-directory"] == "delivery" }.fetch("run")
+        """#
+        let step = try execute("/usr/bin/ruby", ["--disable-gems", "-ryaml", "-e", extract,
+                                                ".github/workflows/ci.yml"], root: root)
+        try #require(step.0 == 0, "\(step.1)")
+        let setup = #"""
+        sha256sum() { shasum -a 256 "$@"; }
+        echo arm64 > OpenSketch-0.4.0-arm64.dmg
+        echo universal > OpenSketch-0.4.0-universal2.dmg
+        sha256sum OpenSketch-*.dmg > SHA256SUMS
+        gh() {
+            case "$1 $2" in
+                "api repos/example/project/commits/tags/v0.4.0")
+                    echo "No commit found for SHA: tags/v0.4.0 (HTTP 422)" >&2
+                    return 1 ;;
+                "api repos/example/project/commits/refs/tags/v0.4.0")
+                    [[ "$3 $4" == "--jq .sha" ]] || return 2
+                    if [[ "$CASE" == Missing ]]; then echo "HTTP 404" >&2; return 1; fi
+                    if [[ "$CASE" == Moved ]]; then echo moved; else echo "$GITHUB_SHA"; fi ;;
+                "api --paginate")
+                    if [[ "$CASE" == Existing ]]; then echo '[{"tag_name":"v0.4.0","id":42}]'; else echo '[]'; fi ;;
+                "release create") printf '%s\n' "$@" >> calls ;;
+                *) echo "Unexpected gh command: $*" >&2; return 2 ;;
+            esac
+        }
+        """#
+        let result = try execute("/bin/bash", ["-eo", "pipefail", "-c", setup + "\n" + step.1], root: temp,
+            environment: ["CASE": scenario, "GITHUB_REPOSITORY": "example/project",
+                          "GITHUB_REF_NAME": "v0.4.0", "GITHUB_REF": "refs/tags/v0.4.0",
+                          "GITHUB_SERVER_URL": "https://github.com", "GITHUB_SHA": String(repeating: "a", count: 40)])
+        let calls = temp.appendingPathComponent("calls")
+        if scenario == "Matching" {
+            try #require(result.0 == 0, "\(result.1)")
+            let args = try String(contentsOf: calls, encoding: .utf8).split(separator: "\n")
+            #expect(args.prefix(3) == ["release", "create", "v0.4.0"])
+            #expect(args.filter { $0 == "create" }.count == 1)
+            #expect(args.contains("--draft") && args.contains("--prerelease") && args.contains("--verify-tag"))
+            #expect(args.suffix(3) == ["OpenSketch-0.4.0-arm64.dmg", "OpenSketch-0.4.0-universal2.dmg", "SHA256SUMS"])
+        } else {
+            #expect(result.0 != 0 && !files.fileExists(atPath: calls.path), "\(result.1)")
+            if scenario == "Moved" { #expect(result.1.contains("no longer points")) }
+            if scenario == "Missing" { #expect(result.1.contains("HTTP 404")) }
+            if scenario == "Existing" { #expect(result.1.contains("already exists")) }
         }
     }
 
