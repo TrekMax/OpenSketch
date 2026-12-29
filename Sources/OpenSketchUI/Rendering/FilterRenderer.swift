@@ -22,8 +22,13 @@ import OpenSketchCore
             let scale: CGFloat
             let image: CGImage
         }
+        // A Retina blur can exceed four million pixels at 1000%. Evict
+        // individual cold results so adjacent tiles reuse the large ones.
+        private static let filterBudget = 42 * 1024 * 1024
         private var entries: [UUID: Entry] = [:]
-        private var pixels = 0
+        private var recency: [UUID] = []
+        private var filterBytes = 0
+        let shadows = MaterialRenderer.ShadowCache()
 
         // Instances often share the same PNG. Cache by bytes, never the
         // layer ID, so replacing an image invalidates it immediately.
@@ -44,21 +49,29 @@ import OpenSketchCore
 
         func image(for source: DesignNode, scale: CGFloat) -> CGImage? {
             guard let hit = entries[source.id], hit.scale == scale, hit.source == source else { return nil }
+            if recency.last != source.id {
+                recency.removeAll { $0 == source.id }
+                recency.append(source.id)
+            }
             return hit.image
         }
 
         func store(_ image: CGImage, for source: DesignNode, scale: CGFloat) {
-            let cost = image.width * image.height
-            guard cost <= 4_000_000 else { return }
-            if let previous = entries.removeValue(forKey: source.id) {
-                pixels -= previous.image.width * previous.image.height
-            }
-            if entries.count >= 32 || pixels + cost > 4_000_000 {
-                entries.removeAll()
-                pixels = 0
+            let cost = image.bytesPerRow * image.height
+            guard cost <= Self.filterBudget else { return }
+            evict(source.id)
+            while entries.count >= 32 || filterBytes + cost > Self.filterBudget {
+                evict(recency[0])
             }
             entries[source.id] = Entry(source: source, scale: scale, image: image)
-            pixels += cost
+            recency.append(source.id)
+            filterBytes += cost
+        }
+
+        private func evict(_ id: UUID) {
+            guard let entry = entries.removeValue(forKey: id) else { return }
+            recency.removeAll { $0 == id }
+            filterBytes -= entry.image.bytesPerRow * entry.image.height
         }
     }
 

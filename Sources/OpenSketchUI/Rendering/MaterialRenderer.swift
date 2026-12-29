@@ -34,12 +34,82 @@ import OpenSketchCore
         return image.makeImage()
     }
 
-    static func shadow(_ shadow: LayerShadow, path: CGPath, in c: CGContext) {
+    /// The mask is computed in the layer's local coordinates. Moving the
+    /// viewport or the layer changes only where the mask is composited.
+    final class ShadowCache {
+        private struct Entry {
+            let shadow: LayerShadow
+            let scale: CGFloat
+            let path: CGPath
+            let width, height: Int
+            let alpha: NSData
+        }
+
+        private static let budget = 6 * 1024 * 1024
+        private var entries: [Entry] = []
+        private var bytes = 0
+        var count: Int { entries.count }
+
+        func image(for shadow: LayerShadow, path: CGPath, scale: CGFloat) -> CGImage? {
+            guard let index = entries.lastIndex(where: {
+                $0.scale == scale && $0.shadow == shadow && $0.path == path
+            }) else { return nil }
+            let entry = entries.remove(at: index)
+            entries.append(entry)
+            guard let data = try? entry.alpha.decompressed(using: .lz4),
+                  data.length == entry.width * entry.height,
+                  let provider = CGDataProvider(data: data) else { return nil }
+            return CGImage(width: entry.width, height: entry.height, bitsPerComponent: 8, bitsPerPixel: 8,
+                bytesPerRow: entry.width, space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        }
+
+        func store(_ mask: CGContext, for shadow: LayerShadow, path: CGPath, scale: CGFloat) {
+            // Preserve the exact 8-bit coverage of the original RGBA blur.
+            // Flat interiors and margins compress well even at device scale.
+            guard let pixels = mask.data, let path = path.copy(),
+                  let alpha = NSMutableData(length: mask.width * mask.height) else { return }
+            var src = vImage_Buffer(data: pixels, height: UInt(mask.height), width: UInt(mask.width),
+                                    rowBytes: mask.bytesPerRow)
+            var dst = vImage_Buffer(data: alpha.mutableBytes, height: UInt(mask.height),
+                                    width: UInt(mask.width), rowBytes: mask.width)
+            guard vImageExtractChannel_ARGB8888(&src, &dst, 3, vImage_Flags(kvImageNoFlags)) == kvImageNoError,
+                  let packed = try? alpha.compressed(using: .lz4), packed.length <= Self.budget else { return }
+            while entries.count >= 64 || bytes + packed.length > Self.budget {
+                bytes -= entries.removeFirst().alpha.length
+            }
+            entries.append(Entry(shadow: shadow, scale: scale, path: path,
+                                 width: mask.width, height: mask.height, alpha: packed))
+            bytes += packed.length
+        }
+    }
+
+    static func shadow(_ shadow: LayerShadow, path: CGPath, in c: CGContext, cache: ShadowCache? = nil) {
         guard shadow.color.alpha > 0, !path.isEmpty else { return }
         let bounds = path.boundingBoxOfPath
         let region = shadow.inner ? bounds.union(shadow.bounds(for: bounds)) : shadow.bounds(for: bounds)
         let scale = max(hypot(c.ctm.a, c.ctm.b), hypot(c.ctm.c, c.ctm.d))
-        guard region.intersects(c.boundingBoxOfClipPath), let mask = bitmap(region.size, scale: scale) else { return }
+        guard region.intersects(c.boundingBoxOfClipPath),
+              let alpha = cache?.image(for: shadow, path: path, scale: scale)
+                ?? shadowMask(shadow, path: path, region: region, scale: scale, cache: cache) else { return }
+        c.saveGState()
+        defer { c.restoreGState() }
+        if !shadow.inner { c.addRect(region.union(bounds).insetBy(dx: -1, dy: -1)) }
+        c.addPath(path)
+        c.clip(using: .evenOdd)
+        c.translateBy(x: region.minX, y: region.maxY)
+        c.scaleBy(x: 1, y: -1)
+        let rect = CGRect(origin: .zero, size: region.size)
+        c.clip(to: rect, mask: alpha)
+        c.setBlendMode(CanvasRenderer.modes[shadow.blend.rawValue])
+        c.setFillColor(shadow.color.nsColor.cgColor)
+        c.fill(rect)
+    }
+
+    private static func shadowMask(_ shadow: LayerShadow, path: CGPath, region: CGRect,
+                                   scale: CGFloat, cache: ShadowCache?) -> CGImage? {
+        guard let mask = bitmap(region.size, scale: scale) else { return nil }
         let sx = CGFloat(mask.width) / region.width, sy = CGFloat(mask.height) / region.height
         mask.translateBy(x: 0, y: CGFloat(mask.height))
         mask.scaleBy(x: sx, y: -sy)
@@ -59,19 +129,9 @@ import OpenSketchCore
             mask.addPath(path)
             mask.strokePath()
         }
-        guard let alpha = blur(mask, radius: shadow.blur * min(sx, sy)) else { return }
-        c.saveGState()
-        defer { c.restoreGState() }
-        if !shadow.inner { c.addRect(region.union(bounds).insetBy(dx: -1, dy: -1)) }
-        c.addPath(path)
-        c.clip(using: .evenOdd)
-        c.translateBy(x: region.minX, y: region.maxY)
-        c.scaleBy(x: 1, y: -1)
-        let rect = CGRect(origin: .zero, size: region.size)
-        c.clip(to: rect, mask: alpha)
-        c.setBlendMode(CanvasRenderer.modes[shadow.blend.rawValue])
-        c.setFillColor(shadow.color.nsColor.cgColor)
-        c.fill(rect)
+        guard let alpha = blur(mask, radius: shadow.blur * min(sx, sy)) else { return nil }
+        cache?.store(mask, for: shadow, path: path, scale: scale)
+        return alpha
     }
 
     static func backdrop(_ effects: [BackdropEffect], path: CGPath, source: CGImage, in c: CGContext,

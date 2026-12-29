@@ -304,10 +304,10 @@ struct CanvasHost: NSViewRepresentable {
         renderCache.update(session.page)
         let key = artworkKey(for: page, in: graphics)
         travel.prepare(key, content: renderCache.contentBounds,
-                       enabled: window != nil && renderCache.benefitsFromRaster && textID == nil)
+                       enabled: window != nil && renderCache.benefitsFromRaster && textID == nil, cache: renderCache)
         if !renderCache.benefitsFromRaster || !artwork.draw(key, into: c,
             contentBounds: textID == nil ? renderCache.contentBounds : nil,
-            previewOnMiss: { self.travel.draw(key, into: c) },
+            extendEdges: travel.needsEdges, previewOnMiss: { self.travel.draw(key, into: c) },
             background: { Self.drawBackground(key, in: $0) }, render: { self.drawArtwork(key, in: $0) }) {
             artwork.discard()
             drawArtwork(key, in: c)

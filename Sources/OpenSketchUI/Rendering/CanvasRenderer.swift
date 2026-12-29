@@ -83,7 +83,7 @@ import OpenSketchCore
         }
         let silhouette = node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path
         for shadow in node.style.shadows ?? [] where !shadow.inner {
-            MaterialRenderer.shadow(shadow, path: silhouette, in: c)
+            MaterialRenderer.shadow(shadow, path: silhouette, in: c, cache: filters?.shadows)
         }
         var tinted = false
         if let effects = node.style.backdrops, let background {
@@ -108,7 +108,7 @@ import OpenSketchCore
             c.endTransparencyLayer()
         }
         for shadow in node.style.shadows ?? [] where shadow.inner {
-            MaterialRenderer.shadow(shadow, path: silhouette, in: c)
+            MaterialRenderer.shadow(shadow, path: silhouette, in: c, cache: filters?.shadows)
         }
     }
 
