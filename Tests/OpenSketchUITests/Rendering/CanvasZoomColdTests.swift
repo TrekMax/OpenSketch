@@ -134,3 +134,33 @@ extension CanvasZoomColdTests {
         #expect(result?.width == 64 && result?.height == 64)
     }
 }
+
+extension CanvasZoomColdTests {
+    @Test(arguments: [0.0, -7.0])
+    func croppedShadowBlurMatchesFullConvolutionNearBothMaskEdges(rotation: Double) throws {
+        var shape = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 94, height: 99),
+                               style: NodeStyle(fill: .white))
+        shape.style.cornerRadius = 5.25
+        shape.style.shadows = [
+            LayerShadow(inner: false, offset: CGSize(width: -1.25, height: 1.75),
+                        blur: 4.5, spread: 0.5, color: .black, blend: .normal),
+            LayerShadow(inner: true, offset: CGSize(width: 1, height: -2.5),
+                        blur: 6.75, spread: 0.75, color: .black, blend: .normal)
+        ]
+        var group = DesignNode(kind: .group, frame: shape.frame)
+        group.rotation = rotation
+        group.style.opacity = 0.82
+        group.children = [shape]
+        let page = DesignPage(nodes: [group])
+        let rect = CGRect(x: 64, y: 64, width: 256, height: 128)
+        for y: CGFloat in [115, -850] {
+            let pan = CGPoint(x: -271.5, y: y)
+            let full = try render(page, pan: pan, zoom: 10, visible: nil, filters: FilterRenderer.Cache())
+            let oneShot = try render(page, pan: pan, zoom: 10, visible: rect, filters: FilterRenderer.Cache())
+            let pixels = viewport(full, rect: rect)
+            #expect(Set(pixels).count > 16)
+            let output = viewport(oneShot, rect: rect)
+            #expect(Bool(pixels == output), "angle \(rotation), y \(y)")
+        }
+    }
+}

@@ -53,10 +53,13 @@ private extension FileHandle {
 public enum CanvasTileService {
     public static let argument = "--opensketch-render-tiles-v1"
 
+    static let viewportMode = "--viewport"
+
     @MainActor public static func run() -> Int32 {
         do {
             let input = FileHandle.standardInput
-            guard CommandLine.arguments.count == 2,
+            let viewport = CommandLine.arguments.count == 3 && CommandLine.arguments.last == viewportMode
+            guard viewport || CommandLine.arguments.count == 2,
                   let page = try autoreleasepool(invoking: { () throws -> DesignPage? in
                       guard let data = try input.packet(limit: DocumentCodec.maximumDataBytes) else { return nil }
                       let document = try DocumentCodec.decode(data)
@@ -65,8 +68,23 @@ public enum CanvasTileService {
             let cache = CanvasRenderCache(), filters = FilterRenderer.Cache()
             cache.update(page)
             guard !cache.hasBackdrops else { return EX_DATAERR }
+            if viewport, page.nodes.count == 1, let board = page.nodes.first, board.kind == .frame {
+                autoreleasepool { prepare(board) }
+            }
             while let packet = try input.packet(limit: 1024) {
                 try autoreleasepool {
+                    if viewport {
+                        let request = try JSONDecoder().decode(CanvasPreviewRequest.self, from: packet)
+                        guard request.viewportPan != nil, let layout = request.layout else {
+                            throw CocoaError(.fileReadCorruptFile)
+                        }
+                        // Uncropped renders may cache grayscale shadow masks.
+                        // Never let these change rounding on a later exact draw.
+                        let effects = (request.guardPixels ?? 0) > 0 ? filters : FilterRenderer.Cache()
+                        try CanvasPreviewWorker.write(request, layout: layout, page: page, cache: cache, filters: effects)
+                        effects.finishViewport()
+                        return
+                    }
                     let request = try JSONDecoder().decode(CanvasTileRequest.self, from: packet)
                     guard request.isValid else { throw CocoaError(.fileReadCorruptFile) }
                     let data = try draw(request, page: page, cache: cache, filters: filters)
@@ -75,6 +93,28 @@ public enum CanvasTileService {
             }
             return EX_OK
         } catch { return EX_DATAERR }
+    }
+
+    // Initialize only the frameworks used by this board. Avoid rasterizing
+    // a speculative full viewport or decoding every embedded bitmap.
+    @MainActor private static func prepare(_ board: DesignNode) {
+        var text = false, filter = false
+        func visit(_ node: DesignNode) {
+            guard node.isVisible else { return }
+            if !text, node.kind == .text, !node.text.isEmpty, node.text.utf8.count <= 128 {
+                _ = TextLayout.measure(node)
+                text = true
+            }
+            if !filter, node.filter != nil {
+                FilterRenderer.prepareContexts()
+                filter = true
+            }
+            for child in node.children {
+                if text && filter { break }
+                visit(child)
+            }
+        }
+        visit(board)
     }
 
     @MainActor private static func draw(_ r: CanvasTileRequest, page: DesignPage,
@@ -110,10 +150,15 @@ public enum CanvasTileService {
     }
 }
 
-/// Single-page connection. The scheduler submits one tile at a time and
-/// re-evaluates priorities after each reply, so no stale work piles up.
+/// One immutable snapshot per connection. Keep exact viewport and speculative
+/// tile sessions separate so a tile can never delay a settled zoom or seed its masks.
 final class CanvasTileWorker: Sendable {
-    private typealias Job = (request: CanvasTileRequest, reply: CheckedContinuation<CGImage?, Never>)
+    private struct Job: Sendable {
+        let packet: Data
+        let width, height: Int
+        let reply: CheckedContinuation<CGImage?, Never>
+    }
+
     private final class Channel: Sendable {
         let process = Process()
         let wake = DispatchSemaphore(value: 0)
@@ -141,18 +186,20 @@ final class CanvasTileWorker: Sendable {
         // Keep repeated edits and zoom changes from encoding several large
         // snapshots simultaneously. Once connected, each window is independent.
         private static let encoder = DispatchSemaphore(value: 1)
-        private func snapshot(_ page: DesignPage) throws -> Data? {
-            Self.encoder.wait()
-            defer { Self.encoder.signal() }
+        private static let viewportEncoder = DispatchSemaphore(value: 1)
+        private func snapshot(_ page: DesignPage, viewport: Bool) throws -> Data? {
+            let slot = viewport ? Self.viewportEncoder : Self.encoder
+            slot.wait()
+            defer { slot.signal() }
             guard !state.withLock({ $0.closed }) else { return nil }
             return try DocumentCodec.encode(DesignDocument(pages: [page]))
         }
 
-        func serve(_ page: DesignPage, executable: URL) {
+        func serve(_ page: DesignPage, executable: URL, viewport: Bool) {
             let input = Pipe(), output = Pipe()
             let writer = input.fileHandleForWriting, reader = output.fileHandleForReading
             process.executableURL = executable
-            process.arguments = [CanvasTileService.argument]
+            process.arguments = [CanvasTileService.argument] + (viewport ? [CanvasTileService.viewportMode] : [])
             process.qualityOfService = .userInitiated
             process.standardInput = input
             process.standardOutput = output
@@ -165,28 +212,44 @@ final class CanvasTileWorker: Sendable {
                 if started { process.waitUntilExit() }
             }
             guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { return }
+            // A viewport can send its focused board before the user releases
+            // the slider. Idle sessions do not hold a render or encoding slot.
+            func connect() throws {
+                let watchdog = DispatchWorkItem { [weak self] in self?.close() }
+                DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 45, execute: watchdog)
+                defer { watchdog.cancel() }
+                guard let snapshot = try snapshot(page, viewport: viewport),
+                      !state.withLock({ $0.closed }) else { return }
+                try process.run()
+                started = true
+                guard !state.withLock({ $0.closed }) else { return }
+                try writer.sendPacket(snapshot)
+            }
+            if viewport {
+                do { try autoreleasepool { try connect() } } catch { return }
+                guard started else { return }
+            }
             while let job = next() {
                 let watchdog = DispatchWorkItem { [weak self] in self?.close() }
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 45, execute: watchdog)
                 defer { watchdog.cancel() }
                 let image: CGImage? = autoreleasepool {
                     do {
-                        if !started {
-                            guard let snapshot = try snapshot(page) else { return nil }
-                            guard !state.withLock({ $0.closed }) else { return nil }
-                            try process.run()
-                            started = true
-                            guard !state.withLock({ $0.closed }) else { return nil }
-                            try writer.sendPacket(snapshot)
+                        if !started { try connect() }
+                        if viewport {
+                            while CanvasPreviewJob.renderSlot.wait(timeout: .now() + 0.1) == .timedOut {
+                                if state.withLock({ $0.closed }) { return nil }
+                            }
                         }
-                        let request = job.request
-                        try writer.sendPacket(JSONEncoder().encode(request))
-                        let n = request.side
-                        guard let bytes = try reader.exactBytes(n * n * 4),
+                        defer { if viewport { CanvasPreviewJob.renderSlot.signal() } }
+                        guard started, !state.withLock({ $0.closed }) else { return nil }
+                        try writer.sendPacket(job.packet)
+                        let stride = job.width * 4
+                        guard let bytes = try reader.exactBytes(stride * job.height),
                               let source = CGDataProvider(data: bytes as CFData),
                               let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
-                        return CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 32,
-                                       bytesPerRow: n * 4, space: space,
+                        return CGImage(width: job.width, height: job.height, bitsPerComponent: 8, bitsPerPixel: 32,
+                                       bytesPerRow: stride, space: space,
                                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                                        provider: source, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
                     } catch { return nil }
@@ -198,11 +261,14 @@ final class CanvasTileWorker: Sendable {
     }
 
     private let channel = Channel()
+    private let viewport: Bool
+    var isClosed: Bool { channel.state.withLock { $0.closed } }
 
-    init(page: DesignPage, executable: URL) {
+    init(page: DesignPage, executable: URL, viewport: Bool = false) {
+        self.viewport = viewport
         // DocumentCodec can recurse past the stack of a GCD worker. Keep
         // encoding and blocking pipe I/O on a single dedicated serial thread.
-        let worker = Thread { [channel] in channel.serve(page, executable: executable) }
+        let worker = Thread { [channel] in channel.serve(page, executable: executable, viewport: viewport) }
         worker.stackSize = 8 * 1024 * 1024
         worker.qualityOfService = .userInitiated
         worker.start()
@@ -212,12 +278,22 @@ final class CanvasTileWorker: Sendable {
     func cancel() { channel.close() }
 
     func render(_ request: CanvasTileRequest) async -> CGImage? {
-        guard request.isValid, !Task.isCancelled else { return nil }
+        guard !viewport, request.isValid else { return nil }
+        return await submit(request, width: request.side, height: request.side)
+    }
+
+    func render(_ request: CanvasPreviewRequest) async -> CGImage? {
+        guard viewport, request.viewportPan != nil, let layout = request.layout else { return nil }
+        return await submit(request, width: layout.width, height: layout.height)
+    }
+
+    private func submit(_ request: some Encodable, width: Int, height: Int) async -> CGImage? {
+        guard !Task.isCancelled, let packet = try? JSONEncoder().encode(request) else { return nil }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { reply in
                 let accepted = channel.state.withLock { state in
                     guard !state.closed, state.job == nil else { return false }
-                    state.job = (request, reply)
+                    state.job = Job(packet: packet, width: width, height: height, reply: reply)
                     return true
                 }
                 if accepted { channel.wake.signal() } else { reply.resume(returning: nil) }

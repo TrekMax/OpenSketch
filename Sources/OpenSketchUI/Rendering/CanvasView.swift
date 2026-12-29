@@ -30,6 +30,7 @@ struct CanvasHost: NSViewRepresentable {
     var zoomTool: CanvasZoomTool?
     let liveZoom = CanvasLiveZoom()
     let zoomPyramid = CanvasZoomPyramid()
+    let zoomWorker = CanvasZoomWorker()
     private(set) var lastArtworkKey: CanvasArtwork.Key?
     var guides: [SnapGuide] = []
     var containerDrag: ContainerDrag?
@@ -143,6 +144,7 @@ struct CanvasHost: NSViewRepresentable {
         if window == nil {
             liveZoom.cancel()
             zoomPyramid.discard()
+            zoomWorker.discard()
             lastArtworkKey = nil
             cancelZoomTool()
             clearHover()
@@ -152,7 +154,14 @@ struct CanvasHost: NSViewRepresentable {
             session.finishInput?()
         }
     }
-    @objc private func windowInputEnded(_ notification: Notification) { clearHover(); session.finishInput?() }
+    @objc private func windowInputEnded(_ notification: Notification) {
+        clearHover()
+        session.finishInput?()
+        if notification.name == NSWindow.willCloseNotification {
+            liveZoom.cancel()
+            zoomWorker.discard()
+        }
+    }
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         needsDisplay = true
@@ -330,6 +339,11 @@ struct CanvasHost: NSViewRepresentable {
         // Only the input branch may outgrow its indexed bounds during a draft.
         renderCache.update(session.page)
         let key = artworkKey(for: page, in: graphics)
+        if let previous = lastArtworkKey {
+            if previous.page != key.page { zoomWorker.discard() }
+        } else if window != nil {
+            zoomWorker.prepare(key, cache: renderCache, executable: travel.executable)
+        }
         if !zoomPyramid.matches(key) { zoomPyramid.discard() }
         if drawZoomPreview(key, in: c, screen: graphics.isDrawingToScreen && window?.isVisible == true) { return }
         lastArtworkKey = key

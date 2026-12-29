@@ -7,6 +7,8 @@ import OpenSketchCore
     private static let linear = CGColorSpace(name: CGColorSpace.linearSRGB)!
     private static let contexts = [false: CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb]),
                                    true: CIContext(options: [.workingColorSpace: linear, .outputColorSpace: srgb])]
+    static func prepareContexts() { _ = contexts }
+
     private static let arithmetic = CIColorKernel(source: """
     kernel vec4 arithmetic(__sample a, __sample b, vec4 k) {
         vec4 result = clamp(k.x*a*b + k.y*a + k.z*b + vec4(k.w), 0.0, 1.0);
@@ -66,6 +68,17 @@ import OpenSketchCore
             entries[source.id] = Entry(source: source, scale: scale, image: image)
             recency.append(source.id)
             filterBytes += cost
+        }
+
+        // A persistent viewport changes resolution frequently. Keep decoded
+        // document images, but release scale-specific surfaces and CI scratch
+        // once the response has been copied to the pipe. Pan tiles keep their LRU.
+        @MainActor func finishViewport() {
+            guard !entries.isEmpty else { return }
+            entries.removeAll()
+            recency.removeAll()
+            filterBytes = 0
+            for context in FilterRenderer.contexts.values { context.clearCaches() }
         }
 
         private func evict(_ id: UUID) {

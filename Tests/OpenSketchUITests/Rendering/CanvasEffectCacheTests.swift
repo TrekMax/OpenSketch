@@ -64,3 +64,20 @@ import Testing
         try compare(0, 4)
     }
 }
+
+extension CanvasEffectCacheTests {
+    @Test func completingAViewportReleasesFilteredSurfacesButKeepsDecodedSources() throws {
+        let cache = FilterRenderer.Cache()
+        let node = DesignNode(kind: .ellipse)
+        let image = try #require(try context(200, 120).makeImage())
+        let data = Data([1, 2, 3])
+        cache.remember(image, data: data)
+        cache.store(image, for: node, scale: 20)
+        #expect(cache.image(for: node, scale: 20) === image)
+        cache.finishViewport()
+        #expect(cache.image(for: node, scale: 20) == nil)
+        #expect(cache.decoded[data] === image)
+        cache.store(image, for: node, scale: 24)
+        #expect(cache.image(for: node, scale: 24) === image)
+    }
+}

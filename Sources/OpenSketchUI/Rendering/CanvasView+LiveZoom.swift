@@ -49,7 +49,7 @@ extension CanvasView {
     var isZoomPreviewing: Bool { liveZoom.active }
     func flushZoomFrame() { liveZoom.clock.flush() }
 
-    private func startLiveZoom() {
+    private func startLiveZoom(at anchor: CGPoint? = nil) {
         if !liveZoom.tracking {
             session.finishInput?()
             liveZoom.cancel()
@@ -57,6 +57,7 @@ extension CanvasView {
             liveZoom.page = session.page
             if let key = lastArtworkKey, key.page == session.page, key.grid == session.grid,
                key.appearance == effectiveAppearance.name {
+                zoomWorker.prepare(key, anchor: anchor, cache: renderCache, executable: travel.executable)
                 zoomPyramid.prepare(key)
                 travel.seed(zoomPyramid, for: key)
                 if let native = artwork.nativeSurface(for: key) {
@@ -83,7 +84,7 @@ extension CanvasView {
     func updateMagnification(_ delta: CGFloat, at anchor: CGPoint, phase: NSEvent.Phase) {
         let ending = !phase.intersection([.ended, .cancelled]).isEmpty
         if delta.isFinite && delta != 0 && anchor.x.isFinite && anchor.y.isFinite {
-            startLiveZoom()
+            startLiveZoom(at: anchor)
             liveZoom.tiles.anchor = anchor
             liveZoom.clock.enqueue(zoom: session.zoom, pan: session.pan, factor: 1 + delta,
                                    anchor: anchor, in: self) { [weak self] in
@@ -264,13 +265,17 @@ extension CanvasView {
         let sliced = key.zoom <= 1 && !key.samplesBackdrop && snapshot.nodes.count >= 4
         guard sliced || executable != nil else { return false }
         liveZoom.requested = key
-        liveZoom.recovery = Task { @MainActor [weak self, snapshot, renderCache, filters] in
+        liveZoom.recovery = Task { @MainActor [weak self, snapshot, renderCache, filters, zoomWorker] in
             let result: CGImage?
             if sliced {
                 result = await CanvasZoomRecovery.render(key, rect: rect, nodes: snapshot.nodes,
                                                          cache: renderCache, filters: filters)
             } else if let executable {
-                result = await CanvasPreviewJob().render(snapshot, request: request, executable: executable)
+                if !key.samplesBackdrop {
+                    result = await zoomWorker.render(snapshot, request: request, executable: executable)
+                } else {
+                    result = await CanvasPreviewJob().render(snapshot, request: request, executable: executable)
+                }
             } else { return }
             guard !Task.isCancelled, let self, liveZoom.requested == key else { return }
             liveZoom.finished = (result, rect)

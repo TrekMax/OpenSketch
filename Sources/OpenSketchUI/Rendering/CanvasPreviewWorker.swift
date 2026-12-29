@@ -78,64 +78,71 @@ public enum CanvasPreviewWorker {
             guard let layout = request.layout else { return EX_DATAERR }
             let data = try FileHandle.standardInput.readPreviewBytes(limit: DocumentCodec.maximumDataBytes)
             let document = try DocumentCodec.decode(data)
-            guard document.pages.count == 1, let page = document.pages.first,
-                  let appearance = NSAppearance(named: request.dark ? .darkAqua : .aqua) else { return EX_DATAERR }
-            // Creating NSApplication would register a second GUI app before the
-            // activation policy can be set. Offscreen drawing needs only a graphics context.
-            let cache = CanvasRenderCache(), filters = FilterRenderer.Cache()
+            guard document.pages.count == 1, let page = document.pages.first else { return EX_DATAERR }
+            let cache = CanvasRenderCache()
             cache.update(page)
-            let pad = request.guardPixels ?? 0
-            guard pad == 0 || !cache.hasBackdrops else { return EX_DATAERR }
-            let width = layout.width + pad * 2
-            let band = request.viewportPan == nil ? min(1536, 3_000_000 / layout.width) : layout.height
-            for y in stride(from: 0, to: layout.height, by: band) {
-                try autoreleasepool {
-                    let rows = min(band, layout.height - y)
-                    let gutter = cache.hasBackdrops ? 96 : 24
-                    let top = max(0, y - gutter)
-                    let height = min(layout.height, y + rows + gutter) - top + pad * 2
-                    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                          let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
-                                            bytesPerRow: width * 4, space: space,
-                                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-                          let pixels = c.data else { throw CocoaError(.fileWriteUnknown) }
-                    let scale = request.viewportPan == nil ? layout.density / request.zoom : request.scale
-                    c.translateBy(x: 0, y: CGFloat(height))
-                    c.scaleBy(x: scale, y: -scale)
-                    if request.viewportPan != nil {
-                        let margin = CGFloat(pad) / scale
-                        c.translateBy(x: margin - request.bounds.minX, y: margin - request.bounds.minY)
-                    }
-                    let pan = request.viewportPan ?? CGPoint(x: -layout.origin.x / scale,
-                                                            y: -(layout.origin.y + CGFloat(top)) / scale)
-                    let key = CanvasArtwork.Key(page: page, bounds: c.boundingBoxOfClipPath, pan: pan,
-                        zoom: request.zoom, grid: request.grid, scale: scale, appearance: appearance.name)
-                    appearance.performAsCurrentDrawingAppearance {
-                        NSGraphicsContext.saveGraphicsState()
-                        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
-                        CanvasView.drawArtwork(key, in: c, renderCache: cache, filters: filters,
-                                               visibleBounds: pad > 0 ? request.bounds : nil)
-                        NSGraphicsContext.restoreGraphicsState()
-                    }
-                    c.flush()
-                    let start = pixels.advanced(by: (y - top + pad) * c.bytesPerRow + pad * 4)
-                    if pad == 0 {
-                        try FileHandle.standardOutput.write(contentsOf: Data(bytes: start, count: rows * layout.rowBytes))
-                    } else {
-                        var viewport = Data(count: rows * layout.rowBytes)
-                        viewport.withUnsafeMutableBytes { buffer in
-                            for row in 0..<rows {
-                                let source = start.advanced(by: row * c.bytesPerRow)
-                                buffer.baseAddress!.advanced(by: row * layout.rowBytes)
-                                    .copyMemory(from: source, byteCount: layout.rowBytes)
-                            }
-                        }
-                        try FileHandle.standardOutput.write(contentsOf: viewport)
-                    }
-                }
-            }
+            try write(request, layout: layout, page: page, cache: cache, filters: FilterRenderer.Cache())
             return EX_OK
         } catch { return EX_DATAERR }
+    }
+
+    // Both the single-use preview and the persistent viewport session use
+    // the exact same surface, guard pixels and top-down output layout.
+    @MainActor static func write(_ request: CanvasPreviewRequest, layout: CanvasPreviewRequest.Layout,
+                                 page: DesignPage, cache: CanvasRenderCache, filters: FilterRenderer.Cache) throws {
+        guard let appearance = NSAppearance(named: request.dark ? .darkAqua : .aqua) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let pad = request.guardPixels ?? 0
+        guard pad == 0 || !cache.hasBackdrops else { throw CocoaError(.fileReadCorruptFile) }
+        let width = layout.width + pad * 2
+        let band = request.viewportPan == nil ? min(1536, 3_000_000 / layout.width) : layout.height
+        for y in stride(from: 0, to: layout.height, by: band) {
+            try autoreleasepool {
+                let rows = min(band, layout.height - y)
+                let gutter = cache.hasBackdrops ? 96 : 24
+                let top = max(0, y - gutter)
+                let height = min(layout.height, y + rows + gutter) - top + pad * 2
+                guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                      let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                        bytesPerRow: width * 4, space: space,
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                      let pixels = c.data else { throw CocoaError(.fileWriteUnknown) }
+                let scale = request.viewportPan == nil ? layout.density / request.zoom : request.scale
+                c.translateBy(x: 0, y: CGFloat(height))
+                c.scaleBy(x: scale, y: -scale)
+                if request.viewportPan != nil {
+                    let margin = CGFloat(pad) / scale
+                    c.translateBy(x: margin - request.bounds.minX, y: margin - request.bounds.minY)
+                }
+                let pan = request.viewportPan ?? CGPoint(x: -layout.origin.x / scale,
+                                                        y: -(layout.origin.y + CGFloat(top)) / scale)
+                let key = CanvasArtwork.Key(page: page, bounds: c.boundingBoxOfClipPath, pan: pan,
+                    zoom: request.zoom, grid: request.grid, scale: scale, appearance: appearance.name)
+                appearance.performAsCurrentDrawingAppearance {
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
+                    CanvasView.drawArtwork(key, in: c, renderCache: cache, filters: filters,
+                                           visibleBounds: pad > 0 ? request.bounds : nil)
+                    NSGraphicsContext.restoreGraphicsState()
+                }
+                c.flush()
+                let start = pixels.advanced(by: (y - top + pad) * c.bytesPerRow + pad * 4)
+                if pad == 0 {
+                    try FileHandle.standardOutput.write(contentsOf: Data(bytes: start, count: rows * layout.rowBytes))
+                } else {
+                    var viewport = Data(count: rows * layout.rowBytes)
+                    viewport.withUnsafeMutableBytes { buffer in
+                        for row in 0..<rows {
+                            let source = start.advanced(by: row * c.bytesPerRow)
+                            buffer.baseAddress!.advanced(by: row * layout.rowBytes)
+                                .copyMemory(from: source, byteCount: layout.rowBytes)
+                        }
+                    }
+                    try FileHandle.standardOutput.write(contentsOf: viewport)
+                }
+            }
+        }
     }
 }
 
@@ -143,7 +150,7 @@ public enum CanvasPreviewWorker {
 /// Foundation's blocking pipe I/O off both the main and cooperative executors.
 final class CanvasPreviewJob: Sendable {
     private static let pageSlot = DispatchSemaphore(value: 1)
-    private static let renderSlot = DispatchSemaphore(value: 1)
+    static let renderSlot = DispatchSemaphore(value: 1)
     private let encode: @Sendable (DesignDocument) throws -> Data
     private let process = Process()
     private let stopped = Mutex(false)

@@ -17,11 +17,18 @@ import OpenSketchCore
 
     // Three box convolutions on premultiplied samples approximate a Gaussian.
     // Backdrops have clamped edges. Shadow masks carry their own outer margin.
-    private static func blur(_ image: CGContext, radius: Double) -> CGImage? {
-        guard radius > 0.5, let pixels = image.data else { return image.makeImage() }
-        let width = image.width, height = image.height
-        let kernel = UInt32(2 * Int(min(512, radius / 2).rounded()) + 1)
-        guard kernel > 1 else { return image.makeImage() }
+    private static func blur(_ image: CGContext, radius: Double, visibleRows: Range<Int>? = nil) -> CGImage? {
+        guard radius > 0.5, let base = image.data else { return image.makeImage() }
+        let half = Int(min(512, radius / 2).rounded())
+        guard half > 0 else { return image.makeImage() }
+        let kernel = UInt32(2 * half + 1)
+        // Each box pass needs one more kernel radius of input. Leave
+        // additional rows for mask interpolation at the composite boundary.
+        let margin = 3 * half + 12
+        let start = max(0, (visibleRows?.lowerBound ?? 0) - margin)
+        let end = min(image.height, (visibleRows?.upperBound ?? image.height) + margin)
+        let width = image.width, height = end - start
+        let pixels = base.advanced(by: start * image.bytesPerRow)
         let scratch = UnsafeMutableRawPointer.allocate(byteCount: image.bytesPerRow * height, alignment: 64)
         defer { scratch.deallocate() }
         var a = vImage_Buffer(data: pixels, height: UInt(height), width: UInt(width), rowBytes: image.bytesPerRow)
@@ -93,7 +100,10 @@ import OpenSketchCore
         let scale = max(hypot(c.ctm.a, c.ctm.b), hypot(c.ctm.c, c.ctm.d))
         c.saveGState()
         defer { c.restoreGState() }
-        if let viewport {
+        // Clipping a transformed rectangle adds an antialiased polygon.
+        // Preserve the original coverage for rotations and skew.
+        let crop = c.ctm.b == 0 && c.ctm.c == 0 ? viewport : nil
+        if let viewport = crop {
             // Keep the full mask for blur and spread, but avoid compositing
             // into the discarded guard. An outer shadow can reach the view
             // even when its path is outside, an inner one cannot.
@@ -103,7 +113,7 @@ import OpenSketchCore
         guard region.intersects(c.boundingBoxOfClipPath),
               let alpha = cache?.image(for: shadow, path: path, scale: scale)
                 ?? shadowMask(shadow, path: path, region: region, scale: scale,
-                              cache: viewport == nil ? cache : nil) else { return }
+                              cache: viewport == nil ? cache : nil, viewport: crop) else { return }
         if !shadow.inner { c.addRect(region.union(bounds).insetBy(dx: -1, dy: -1)) }
         c.addPath(path)
         c.clip(using: .evenOdd)
@@ -117,7 +127,7 @@ import OpenSketchCore
     }
 
     private static func shadowMask(_ shadow: LayerShadow, path: CGPath, region: CGRect,
-                                   scale: CGFloat, cache: ShadowCache?) -> CGImage? {
+                                   scale: CGFloat, cache: ShadowCache?, viewport: CGRect?) -> CGImage? {
         guard let mask = bitmap(region.size, scale: scale) else { return nil }
         let sx = CGFloat(mask.width) / region.width, sy = CGFloat(mask.height) / region.height
         mask.translateBy(x: 0, y: CGFloat(mask.height))
@@ -138,7 +148,16 @@ import OpenSketchCore
             mask.addPath(path)
             mask.strokePath()
         }
-        guard let alpha = blur(mask, radius: shadow.blur * min(sx, sy)) else { return nil }
+        // Keep the original path rasterization and coordinates. Only the
+        // disposable high-zoom mask may skip convolution outside the crop.
+        var rows: Range<Int>?
+        if let viewport, !viewport.intersection(region).isEmpty {
+            let area = viewport.intersection(region)
+            let lower = max(0, Int(floor((area.minY - region.minY) * sy)))
+            let upper = min(mask.height, Int(ceil((area.maxY - region.minY) * sy)))
+            if lower < upper { rows = lower..<upper }
+        }
+        guard let alpha = blur(mask, radius: shadow.blur * min(sx, sy), visibleRows: rows) else { return nil }
         cache?.store(mask, for: shadow, path: path, scale: scale)
         return alpha
     }
