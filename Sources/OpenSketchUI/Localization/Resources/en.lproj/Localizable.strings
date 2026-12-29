@@ -222,6 +222,7 @@
 "填充颜色" = "Fill color";
 "复制图层" = "Duplicate Layers";
 "外观" = "Appearance";
+"单击切换浅色和深色，右键选择自动。" = "Click to switch between Light and Dark. Right-click to choose Auto.";
 "好" = "OK";
 "字体名称" = "Font name";
 "字号" = "Font Size";

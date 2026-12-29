@@ -3,7 +3,7 @@ import Testing
 @testable import OpenSketchUI
 
 @MainActor struct TitlebarTests {
-    @Test func appearanceControlShowsAndChangesTheSharedMode() async throws {
+    @Test func appearanceControlTogglesWithOneClickAndKeepsAutomaticInItsMenu() async throws {
         let controller = makeControllerWithToolbar()
         let window = try #require(controller.window)
         let previous = NSApp.appearance
@@ -18,35 +18,37 @@ import Testing
         let index = try #require(ids.firstIndex(of: "view.appearance"))
         let plugin = try #require(ids.firstIndex(of: "plugin.manager"))
         #expect(index < plugin && ids[..<index].contains(NSToolbarItem.Identifier.flexibleSpace.rawValue))
-        let control = try #require(toolbar.items[index].view as? NSPopUpButton)
+        let control = try #require(toolbar.items[index].view as? NSButton)
         let menu = try #require(control.menu)
         #expect(control.imagePosition == .imageOnly)
-        #expect(control.selectedItem?.representedObject as? String == controller.appearance.mode.rawValue)
         #expect(control.accessibilityLabel() == L10n.text("外观"))
         #expect(menu.items.map(\.title) == ["浅色", "深色", "自动"].map { L10n.text($0) })
         let document = controller.session.document
-        let choices: [(AppearanceMode, String)] = [(.light, "sun.max"), (.dark, "moon"), (.system, "circle.lefthalf.filled")]
-        for (mode, symbol) in choices {
+        let settings = SettingsWindowController(appearance: controller.appearance)
+        defer { settings.close() }
+        settings.appearance.mode = .light
+        await settleLayout(in: window)
+        #expect(control.toolTip?.contains(L10n.text("浅色")) == true)
+        try #require(control.action != nil, "Clicking the icon must switch themes directly")
+        control.performClick(nil)
+        #expect(controller.appearance.mode == .dark)
+        control.performClick(nil)
+        #expect(controller.appearance.mode == .light)
+        for mode in AppearanceMode.allCases {
             let choice = try #require(menu.items.first { $0.representedObject as? String == mode.rawValue })
-            let expectedIcon = try #require(NSImage(systemSymbolName: symbol, accessibilityDescription: nil))
             menu.performActionForItem(at: menu.index(of: choice))
             await settleLayout(in: window)
             #expect(controller.appearance.mode == mode)
-            #expect(control.selectedItem === choice)
-            let displayedIcon = try #require(control.image)
-            #expect(displayedIcon.tiffRepresentation == expectedIcon.tiffRepresentation)
             #expect(control.toolTip?.contains(choice.title) == true)
-            #expect(controller.session.document == document)
-            #expect(!controller.session.isDirty)
+            #expect(control.accessibilityValue() as? String == choice.title)
+            #expect(menu.items.filter { $0.state == .on } == [choice])
         }
         #expect(NSApp.appearance == nil)
-        // Changing the same preference from Settings must also refresh the toolbar.
-        let settings = SettingsWindowController(appearance: controller.appearance)
-        defer { settings.close() }
-        settings.appearance.mode = .dark
-        await settleLayout(in: window)
-        #expect(control.selectedItem?.representedObject as? String == "dark")
-        #expect(control.toolTip?.contains(L10n.text("深色")) == true)
+        let dark = control.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        control.performClick(nil)
+        #expect(controller.appearance.mode == (dark ? .light : .dark))
+        #expect(controller.session.document == document)
+        #expect(!controller.session.isDirty)
     }
 
     @Test func toolbarFitsTheOpenDocumentsAndReturnsSpaceWhenClosing() async throws {

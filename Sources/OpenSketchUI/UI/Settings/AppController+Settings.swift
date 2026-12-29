@@ -8,13 +8,19 @@ extension AppController {
             let item = menu.addItem(withTitle: mode.title, action: #selector(changeAppearance(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = mode.rawValue
-            item.image = NSImage(systemSymbolName: mode.symbol, accessibilityDescription: nil)
+            item.image = AppearanceIcon(mode).image(side: 16)
         }
         return menu
     }
 
+    @objc func toggleAppearance(_ sender: NSButton) {
+        let dark = appearance.mode == .dark || (appearance.mode == .system &&
+            sender.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+        appearance.mode = dark ? .light : .dark
+    }
+
     func configureAppearanceMenu(for item: NSToolbarItem) {
-        guard let button = item.view as? NSPopUpButton else { return }
+        guard let button = item.view as? AppearanceButton else { return }
         item.label = L10n.text("外观")
         button.setAccessibilityLabel(item.label)
         button.menu = makeAppearanceMenu()
@@ -22,11 +28,17 @@ extension AppController {
     }
 
     private func updateAppearanceSelection(for item: NSToolbarItem) {
-        guard let button = item.view as? NSPopUpButton else { return }
+        guard let button = item.view as? AppearanceButton else { return }
         let mode = appearance.mode
-        button.selectItem(at: button.indexOfItem(withRepresentedObject: mode.rawValue))
-        item.toolTip = "\(item.label) · \(mode.title)"
+        button.show(mode)
+        for choice in button.menu?.items ?? [] {
+            choice.state = choice.representedObject as? String == mode.rawValue ? .on : .off
+        }
+        let help = L10n.text("单击切换浅色和深色，右键选择自动。")
+        item.toolTip = "\(item.label) · \(mode.title)\n\(help)"
         button.toolTip = item.toolTip
+        button.setAccessibilityValue(mode.title)
+        button.setAccessibilityHelp(help)
     }
 
     func observeAppearance(for item: NSToolbarItem) {

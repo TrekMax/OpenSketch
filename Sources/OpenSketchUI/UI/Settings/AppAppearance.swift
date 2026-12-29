@@ -11,14 +11,6 @@ enum AppearanceMode: String, CaseIterable {
         case .system: L10n.text("自动")
         }
     }
-
-    var symbol: String {
-        switch self {
-        case .light: "sun.max"
-        case .dark: "moon"
-        case .system: "circle.lefthalf.filled"
-        }
-    }
 }
 
 @MainActor @Observable final class AppAppearance {

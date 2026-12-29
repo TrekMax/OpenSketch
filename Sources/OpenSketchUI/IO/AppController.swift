@@ -232,10 +232,11 @@ import OpenSketchCore
             host.setFrameSize(host.fittingSize)
             item.view = host
         case "view.appearance":
-            let button = NSPopUpButton(frame: .zero, pullsDown: false)
+            let button = AppearanceButton(frame: .zero)
             button.bezelStyle = .texturedRounded
             button.imagePosition = .imageOnly
-            (button.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+            button.target = self
+            button.action = #selector(toggleAppearance(_:))
             button.setAccessibilityIdentifier(identifier.rawValue)
             item.view = button
             configureAppearanceMenu(for: item)
