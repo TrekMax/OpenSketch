@@ -136,6 +136,25 @@ struct CanvasTilePlan {
         }
     }
 
+    /// Share immutable textures before the single-scale pan worker closes.
+    func seed(_ pyramid: CanvasZoomPyramid, zoom: CGFloat) {
+        guard let plan, zoom > 0, zoom.isFinite else { return }
+        let level = Int(log2(zoom).rounded())
+        guard exp2(CGFloat(level)) == zoom else { return }
+        // Do not let a single pan's speculative border displace every
+        // other level. Only import a few visible tiles near the focus.
+        func distance(_ t: Tile) -> CGFloat {
+            hypot(t.rect.midX - plan.viewport.midX, t.rect.midY - plan.viewport.midY)
+        }
+        let near = plan.visible.sorted { distance($0) < distance($1) }
+        for tile in near.prefix(8).reversed() {
+            guard let image = images[tile] else { continue }
+            let id = CanvasZoomTile(level: level, column: tile.x / CanvasTilePlan.side,
+                                    row: tile.y / CanvasTilePlan.side)
+            pyramid.insert(image, at: id)
+        }
+    }
+
     private var next: Tile? { plan?.priority.first { images[$0] == nil } }
 
     /// Never mix a partially ready grid with a lower-resolution snapshot.

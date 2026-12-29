@@ -217,18 +217,34 @@ import OpenSketchCore
         return CIColorKernel(source: source)?.apply(extent: extent, arguments: [input])
     }
 
+    /// Perform each pass on disjoint bands. A horizontal band owns complete rows,
+    /// a vertical band owns complete columns, preserving the Float summation order.
+    private static func bands(_ count: Int, pixels: Int, _ work: @Sendable (Range<Int>) -> Void) {
+        guard pixels >= 262_144, count >= 16 else { work(0..<count); return }
+        let parts = 8
+        DispatchQueue.concurrentPerform(iterations: parts) { index in
+            work((index * count / parts)..<((index + 1) * count / parts))
+        }
+    }
+
     static func anisotropic(_ image: CGImage, sigmaX: Double, sigmaY: Double) -> CGImage? {
         let width = image.width, height = image.height
         guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
             bytesPerRow: width * 4, space: image.colorSpace ?? srgb,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let data = bitmap.data else { return nil }
         bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        // Process premultiplied RGBA together and alternate two buffers across all six passes.
         typealias Pixel = SIMD4<Float>
-        let bytes = data.assumingMemoryBound(to: SIMD4<UInt8>.self)
-        var pixels = [Pixel](repeating: .zero, count: width * height)
-        for i in pixels.indices { pixels[i] = Pixel(bytes[i]) }
-        var scratch = [Pixel](repeating: .zero, count: pixels.count)
+        // concurrentPerform joins before swapping or freeing the buffers.
+        // Every band writes distinct pixels and reads only the previous pass.
+        let size = width * height
+        var pixels = UnsafeMutablePointer<Pixel>.allocate(capacity: size)
+        var scratch = UnsafeMutablePointer<Pixel>.allocate(capacity: size)
+        defer { pixels.deallocate(); scratch.deallocate() }
+        nonisolated(unsafe) let bytes = data.assumingMemoryBound(to: SIMD4<UInt8>.self)
+        nonisolated(unsafe) let input = pixels
+        bands(size, pixels: size) { range in
+            for i in range { input[i] = Pixel(bytes[i]) }
+        }
         for (sigma, horizontal) in [(sigmaX, true), (sigmaY, false)] where sigma > 0 {
             // Three odd-width boxes approximate the Gaussian. Transparent samples
             // beyond either edge contribute zero, but still count in the divisor.
@@ -242,45 +258,52 @@ import OpenSketchCore
                 let radius = (lower - 1) / 2 + (pass < count ? 0 : 1)
                 if radius == 0 { continue }
                 let divisor = Float(2 * radius + 1)
+                nonisolated(unsafe) let src = pixels, dst = scratch
                 if horizontal {
-                    for row in stride(from: 0, to: pixels.count, by: width) {
-                        var sum = Pixel.zero
-                        for x in 0...min(radius, width - 1) { sum += pixels[row + x] }
-                        for x in 0..<width {
-                            scratch[row + x] = sum / divisor
-                            if x >= radius { sum -= pixels[row + x - radius] }
-                            if x + radius + 1 < width { sum += pixels[row + x + radius + 1] }
+                    bands(height, pixels: size) { rows in
+                        for y in rows {
+                            let row = y * width
+                            var sum = Pixel.zero
+                            for x in 0...min(radius, width - 1) { sum += src[row + x] }
+                            for x in 0..<width {
+                                dst[row + x] = sum / divisor
+                                if x >= radius { sum -= src[row + x - radius] }
+                                if x + radius + 1 < width { sum += src[row + x + radius + 1] }
+                            }
                         }
                     }
                 } else {
-                    // Advance every column together to stream contiguous rows.
-                    // Subtract before adding, preserving the scalar Float order.
-                    var sums = [Pixel](repeating: .zero, count: width)
-                    for y in 0...min(radius, height - 1) {
-                        for x in 0..<width { sums[x] += pixels[y * width + x] }
-                    }
-                    for y in 0..<height {
-                        for x in 0..<width { scratch[y * width + x] = sums[x] / divisor }
-                        if y >= radius {
-                            let row = (y - radius) * width
-                            for x in 0..<width { sums[x] -= pixels[row + x] }
+                    bands(width, pixels: size) { columns in
+                        let left = columns.lowerBound
+                        let range = 0..<columns.count
+                        var sums = [Pixel](repeating: .zero, count: columns.count)
+                        for y in 0...min(radius, height - 1) {
+                            let row = y * width + left
+                            for x in range { sums[x] += src[row + x] }
                         }
-                        if y + radius + 1 < height {
-                            let row = (y + radius + 1) * width
-                            for x in 0..<width { sums[x] += pixels[row + x] }
+                        for y in 0..<height {
+                            let row = y * width + left
+                            for x in range { dst[row + x] = sums[x] / divisor }
+                            if y >= radius {
+                                let out = (y - radius) * width + left
+                                for x in range { sums[x] -= src[out + x] }
+                            }
+                            if y + radius + 1 < height {
+                                let next = (y + radius + 1) * width + left
+                                for x in range { sums[x] += src[next + x] }
+                            }
                         }
                     }
                 }
                 swap(&pixels, &scratch)
             }
         }
-        // Round only once. Contiguous scalar conversion avoids Swift's per-lane
-        // saturating SIMD conversion overhead on large images.
-        let output = data.assumingMemoryBound(to: UInt8.self)
-        pixels.withUnsafeBytes { raw in
-            let channels = raw.bindMemory(to: Float.self)
-            for i in channels.indices {
-                output[i] = UInt8(min(255, max(0, channels[i].rounded())))
+        // Round only once, after both axes.
+        nonisolated(unsafe) let output = data.assumingMemoryBound(to: UInt8.self)
+        pixels.withMemoryRebound(to: Float.self, capacity: size * 4) { components in
+            nonisolated(unsafe) let channels = components
+            bands(size * 4, pixels: size) { range in
+                for i in range { output[i] = UInt8(min(255, max(0, channels[i].rounded()))) }
             }
         }
         return bitmap.makeImage()

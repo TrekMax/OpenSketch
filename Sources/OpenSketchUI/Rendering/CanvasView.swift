@@ -29,6 +29,7 @@ struct CanvasHost: NSViewRepresentable {
     var precision: PrecisionInput?
     var zoomTool: CanvasZoomTool?
     let liveZoom = CanvasLiveZoom()
+    let zoomPyramid = CanvasZoomPyramid()
     private(set) var lastArtworkKey: CanvasArtwork.Key?
     var guides: [SnapGuide] = []
     var containerDrag: ContainerDrag?
@@ -141,6 +142,7 @@ struct CanvasHost: NSViewRepresentable {
         }
         if window == nil {
             liveZoom.cancel()
+            zoomPyramid.discard()
             lastArtworkKey = nil
             cancelZoomTool()
             clearHover()
@@ -158,6 +160,7 @@ struct CanvasHost: NSViewRepresentable {
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         liveZoom.cancel()
+        zoomPyramid.discard()
         travel.discard()
         artwork.discard()
         if let view = editor as? InlineTextView, let id = textID,
@@ -276,12 +279,14 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     static func drawArtwork(_ key: CanvasArtwork.Key, in c: CGContext, renderCache: CanvasRenderCache,
-                            filters: FilterRenderer.Cache, draftBranch: Set<UUID> = []) {
+                            filters: FilterRenderer.Cache, draftBranch: Set<UUID> = [], visibleBounds: CGRect? = nil) {
         drawBackground(key, in: c)
         c.saveGState()
         c.translateBy(x: key.pan.x, y: key.pan.y)
         c.scaleBy(x: key.zoom, y: key.zoom)
-        let viewport = c.boundingBoxOfClipPath.insetBy(dx: -2/key.zoom, dy: -2/key.zoom)
+        let region = visibleBounds?.offsetBy(dx: -key.pan.x, dy: -key.pan.y)
+            .applying(CGAffineTransform(scaleX: 1 / key.zoom, y: 1 / key.zoom))
+        let viewport = (region ?? c.boundingBoxOfClipPath).insetBy(dx: -2/key.zoom, dy: -2/key.zoom)
         let omitted = key.omittedBranch
         let visible: (UUID) -> Bool = { [renderCache, draftBranch] id in
             id != omitted && (draftBranch.contains(id) || renderCache.includes(id, in: viewport))
@@ -304,7 +309,11 @@ struct CanvasHost: NSViewRepresentable {
                                                  y: (p.y * ratio).rounded() / ratio))
         }
         let rect = CGRect(origin: aligned(bounds.origin), size: bounds.size)
-        return CanvasArtwork.Key(page: page, bounds: rect, pan: aligned(session.pan), zoom: session.zoom,
+        let pan = aligned(session.pan)
+        let zoom = renderCache.benefitsFromRaster
+            ? CanvasZoomPyramid.samplingZoom(session.zoom, page: page, bounds: rect, pan: pan, scale: scale, grid: session.grid)
+            : session.zoom
+        return CanvasArtwork.Key(page: page, bounds: rect, pan: pan, zoom: zoom,
                                  grid: session.grid, scale: scale, appearance: effectiveAppearance.name,
                                  omittedBranch: textOverlay?.node.id, samplesBackdrop: renderCache.hasBackdrops)
     }
@@ -316,6 +325,7 @@ struct CanvasHost: NSViewRepresentable {
         // Only the input branch may outgrow its indexed bounds during a draft.
         renderCache.update(session.page)
         let key = artworkKey(for: page, in: graphics)
+        if !zoomPyramid.matches(key) { zoomPyramid.discard() }
         if drawZoomPreview(key, in: c, screen: graphics.isDrawingToScreen && window?.isVisible == true) { return }
         lastArtworkKey = key
         travel.prepare(key, content: renderCache.contentBounds,

@@ -11,9 +11,9 @@ import OpenSketchCore
     var requested: CanvasArtwork.Key?
     var finished: (CGImage?, CGRect)?
     var panSource: CanvasZoomImage?
-    var detail: CanvasZoomImage?
+    let tiles = CanvasZoomRefinement()
     var base: CanvasZoomImage?
-    var lastDetailZoom: CGFloat?
+    var backdropDetail: CanvasZoomImage?
     var refinement: Task<Void, Never>?
     var page: DesignPage?
 
@@ -27,10 +27,10 @@ import OpenSketchCore
         finished = nil
         refinement?.cancel()
         refinement = nil
-        detail = nil
+        tiles.cancel()
         panSource = nil
         base = nil
-        lastDetailZoom = nil
+        backdropDetail = nil
         page = nil
         tracking = false
         active = false
@@ -57,7 +57,13 @@ extension CanvasView {
             liveZoom.page = session.page
             if let key = lastArtworkKey, key.page == session.page, key.grid == session.grid,
                key.appearance == effectiveAppearance.name {
-                liveZoom.panSource = artwork.capturePan(key, travel: travel)
+                zoomPyramid.prepare(key)
+                travel.seed(zoomPyramid, for: key)
+                if let native = artwork.nativeSurface(for: key) {
+                    zoomPyramid.remember(native.image, source: native.source)
+                } else {
+                    liveZoom.panSource = artwork.capturePan(key, travel: travel)
+                }
             }
             travel.discard()
         }
@@ -67,6 +73,7 @@ extension CanvasView {
     func trackSliderZoom(_ value: CGFloat) {
         guard value.isFinite else { return }
         startLiveZoom()
+        liveZoom.tiles.anchor = CGPoint(x: bounds.midX, y: bounds.midY)
         liveZoom.clock.enqueue(zoom: session.zoom, pan: session.pan, absolute: value,
                                anchor: CGPoint(x: bounds.midX, y: bounds.midY), in: self) { [weak self] in
             self?.presentZoom($0, $1)
@@ -77,6 +84,7 @@ extension CanvasView {
         let ending = !phase.intersection([.ended, .cancelled]).isEmpty
         if delta.isFinite && delta != 0 && anchor.x.isFinite && anchor.y.isFinite {
             startLiveZoom()
+            liveZoom.tiles.anchor = anchor
             liveZoom.clock.enqueue(zoom: session.zoom, pan: session.pan, factor: 1 + delta,
                                    anchor: anchor, in: self) { [weak self] in
                 self?.presentZoom($0, $1)
@@ -97,6 +105,7 @@ extension CanvasView {
     private func presentZoom(_ zoom: CGFloat, _ pan: CGPoint) {
         guard liveZoom.page == session.page else { liveZoom.cancel(); return }
         guard zoom != session.zoom || pan != session.pan else { return }
+        liveZoom.tiles.growth = log2(zoom / session.zoom)
         liveZoom.active = true
         session.zoom = zoom
         session.pan = pan
@@ -110,6 +119,7 @@ extension CanvasView {
         liveZoom.tracking = false
         liveZoom.quiet?.cancel()
         liveZoom.quiet = nil
+        liveZoom.tiles.cancel()
         liveZoom.refinement?.cancel()
         liveZoom.refinement = nil
         if liveZoom.active { needsDisplay = true }
@@ -121,6 +131,8 @@ extension CanvasView {
     func drawZoomPreview(_ key: CanvasArtwork.Key, in c: CGContext, screen: Bool) -> Bool {
         guard liveZoom.active else { return false }
         guard key.omittedBranch == nil, liveZoom.page == key.page,
+              lastArtworkKey?.grid == key.grid, lastArtworkKey?.appearance == key.appearance,
+              lastArtworkKey?.scale == key.scale,
               liveZoom.requested == nil || liveZoom.requested == key,
               let source = liveZoom.panSource ?? artwork.zoomSource(for: key) else {
             liveZoom.cancel()
@@ -128,7 +140,7 @@ extension CanvasView {
         }
         if !liveZoom.tracking {
             overview?.deferThumbnailForPan()
-            if artwork.hasExactSurface(key) {
+            if artwork.hasExactSurface(key) || zoomPyramid.restore(key, into: artwork) {
                 liveZoom.cancel()
                 return false
             }
@@ -145,17 +157,38 @@ extension CanvasView {
         let viewport = key.bounds.offsetBy(dx: -key.pan.x, dy: -key.pan.y)
             .applying(CGAffineTransform(scaleX: 1 / key.zoom, y: 1 / key.zoom))
         let exposed = viewport.intersection(renderCache.contentBounds)
-        var images = [source]
-        if !exposed.isNull, !source.world.contains(exposed),
+        var images = zoomPyramid.originals(in: viewport, density: key.zoom * key.scale, source: source)
+        if !exposed.isNull, !images.contains(where: { $0.world.contains(exposed) }),
            let base = liveZoom.base ?? overview?.zoomSource(for: key.page) {
             images.insert(base, at: 0)
         }
-        if let detail = liveZoom.detail, detail.world.intersects(viewport) { images.append(detail) }
-        // Skip covered images, particularly on the return trip from a
-        // zoom-in, when the latest detail patch can fill the entire viewport.
-        if let top = images.last, top.world.contains(viewport) { images = [top] }
-        if liveZoom.tracking && !exposed.isNull {
-            refineZoom(key, viewport: viewport, images: images, exposed: exposed)
+        if let detail = liveZoom.backdropDetail, detail.world.intersects(viewport),
+           detail.density > source.density && key.zoom * key.scale > source.density {
+            images.append(detail)
+        }
+        let density = images.last(where: { $0.opaque && $0.world.contains(viewport) })?.density ?? 0
+        if density < key.zoom * key.scale {
+            let patches = zoomPyramid.samples(viewport: viewport, zoom: key.zoom, above: density)
+            if !patches.isEmpty {
+                images.append(contentsOf: patches)
+                images.sort { $0.density < $1.density }
+            }
+        }
+        if let i = images.lastIndex(where: { $0.opaque && $0.world.contains(viewport) }) {
+            images.removeFirst(i)
+        }
+        if liveZoom.tracking && !exposed.isNull, let executable = travel.executable {
+            if !images.contains(where: { $0.world.contains(exposed) }) {
+                loadFallback(key, executable: executable)
+            } else if key.samplesBackdrop {
+                let available = liveZoom.backdropDetail?.density ?? source.density
+                if key.zoom * key.scale > 4 * available {
+                    loadFallback(key, executable: executable, detail: viewport)
+                }
+            } else {
+                liveZoom.tiles.update(key, viewport: viewport, density: density,
+                                      canvas: self, executable: executable)
+            }
         }
         if screen {
             if liveZoom.surface == nil {
@@ -177,38 +210,21 @@ extension CanvasView {
         return true
     }
 
-    /// At most one speculative job. A zoom-out needs a whole-page fallback,
-    /// while a long zoom-in needs fresh detail near the current focus.
-    private func refineZoom(_ key: CanvasArtwork.Key, viewport: CGRect,
-                            images: [CanvasZoomImage], exposed: CGRect) {
-        guard liveZoom.refinement == nil, let executable = travel.executable else { return }
-        let whole = !images.contains { $0.world.contains(exposed) }
-        let target = key.zoom * key.scale
-        if whole {
-            guard liveZoom.base == nil else { return }
-        } else {
-            guard let density = images.last?.density, target > 4 * density,
-                  liveZoom.lastDetailZoom.map({ key.zoom > $0 * 2 }) ?? true else { return }
-        }
-        let area = whole ? renderCache.contentBounds : viewport
-        // Cap the overview to a megapixel. A close-up is useful at the next
-        // few zoom steps, so use the central part of the current viewport.
-        let scale = whole ? 1024 / max(area.width, area.height) : target
-        let region = whole ? area : area.insetBy(dx: area.width * 0.25, dy: area.height * 0.25)
-        guard scale.isFinite, scale > 0 else { return }
-        let request = CanvasPreviewRequest(bounds: region, zoom: whole ? min(1, scale) : key.zoom,
-            scale: whole ? 1 : key.scale, grid: false,
-            dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+    // A backdrop needs its surroundings. Keep one temporary patch for that
+    // gesture, without mixing it into the reusable opaque page tiles.
+    private func loadFallback(_ key: CanvasArtwork.Key, executable: URL, detail: CGRect? = nil) {
+        guard liveZoom.refinement == nil, detail != nil || liveZoom.base == nil else { return }
+        let area = detail.map { $0.insetBy(dx: $0.width * 0.25, dy: $0.height * 0.25) } ?? renderCache.contentBounds
+        let zoom = detail == nil ? min(1, 1024 / max(area.width, area.height)) : key.zoom
+        let request = CanvasPreviewRequest(bounds: area, zoom: zoom, scale: detail == nil ? 1 : key.scale,
+            grid: false, dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
         guard let layout = request.layout else { return }
         var snapshot = key.page
-        let padded = region.insetBy(dx: -8 / layout.density, dy: -8 / layout.density)
-        if !whole {
+        if detail != nil {
+            let padded = area.insetBy(dx: -96 / layout.density, dy: -96 / layout.density)
             snapshot.nodes.removeAll { !renderCache.includes($0.id, in: padded) }
-            liveZoom.lastDetailZoom = key.zoom
         }
         liveZoom.refinement = Task { @MainActor [weak self, snapshot] in
-            // Suppress speculative process startup for short drags. A final
-            // exact render should never have to wait for a stale page encode.
             try? await Task.sleep(for: .milliseconds(32))
             guard !Task.isCancelled else { return }
             let image = await CanvasPreviewJob().render(snapshot, request: request, executable: executable)
@@ -219,8 +235,8 @@ extension CanvasView {
                              height: CGFloat(layout.height))
                 .applying(CGAffineTransform(scaleX: 1 / layout.density, y: 1 / layout.density))
             let sample = CanvasZoomImage(image: image, world: box)
-            if whole { liveZoom.base = sample }
-            else { liveZoom.detail = sample }
+            if detail != nil { liveZoom.backdropDetail = sample }
+            else { liveZoom.base = sample }
             needsDisplay = true
         }
     }
@@ -228,9 +244,16 @@ extension CanvasView {
     private func recoverZoom(_ key: CanvasArtwork.Key) -> Bool {
         let content = renderCache.contentBounds.applying(CGAffineTransform(translationX: key.pan.x, y: key.pan.y)
             .scaledBy(x: key.zoom, y: key.zoom)).insetBy(dx: -2, dy: -2)
-        let rect = artwork.surface(for: key, content: content)
+        // Keep the original antialiasing and layer boundaries, but avoid
+        // computing expensive filters solely for the offscreen pan margin.
+        let surface = artwork.surface(for: key, content: content)
+        let margin = (key.bounds.minX - surface.minX) * key.scale
+        let crop = key.zoom >= 4 && !key.samplesBackdrop && margin > 0 && margin <= 512
+            && margin.rounded() == margin
+        let rect = crop ? key.bounds : surface
         let request = CanvasPreviewRequest(bounds: rect, zoom: key.zoom, scale: key.scale, grid: key.grid,
-            dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, viewportPan: key.pan)
+            dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua, viewportPan: key.pan,
+            guardPixels: crop ? Int(margin) : nil)
         guard request.layout != nil else { return false }
         let visible = rect.offsetBy(dx: -key.pan.x, dy: -key.pan.y)
             .applying(CGAffineTransform(scaleX: 1 / key.zoom, y: 1 / key.zoom))

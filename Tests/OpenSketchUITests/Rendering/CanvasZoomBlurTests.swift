@@ -35,6 +35,8 @@ import Testing
             (11, 1, 2.3, 0, [1, 2, 2], []),
             (3, 5, 4.1, 3, [3, 4, 4], [2, 2, 3]),
             (107, 61, 1.5, 2.3, [1, 1, 1], [1, 2, 2]),
+            // Large enough for parallel passes, with uneven row and column bands.
+            (513, 515, 2.3, 4.1, [1, 2, 2], [3, 4, 4]),
             (349, 173, 147.945205479452, 147.945205479452, [147, 147, 148], [147, 147, 148])
         ]
         for (width, height, sx, sy, x, y) in cases {

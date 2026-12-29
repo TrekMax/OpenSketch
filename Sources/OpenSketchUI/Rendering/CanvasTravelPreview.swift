@@ -25,6 +25,12 @@ import OpenSketchCore
         settle?.cancel()
     }
 
+    func seed(_ pyramid: CanvasZoomPyramid, for key: CanvasArtwork.Key) {
+        guard let tiles, page == key.page, request?.scale == key.scale, request?.grid == key.grid,
+              request?.zoom == key.zoom, appearance == key.appearance else { return }
+        tiles.seed(pyramid, zoom: key.zoom)
+    }
+
     func discard() {
         settle?.cancel()
         settle = nil

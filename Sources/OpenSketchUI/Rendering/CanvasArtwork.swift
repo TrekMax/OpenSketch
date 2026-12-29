@@ -97,6 +97,11 @@ import OpenSketchCore
         return old.key.bounds.offsetBy(dx: offset.x, dy: offset.y).contains(key.bounds)
     }
 
+    func nativeSurface(for key: Key) -> (image: CGImage, source: Key)? {
+        guard hasExactSurface(key), let cached else { return nil }
+        return (cached.image, cached.key)
+    }
+
     /// Pan tiles may be newer than the viewport history. Flatten only when
     /// the last displayed viewport was not contained in the cached surface.
     func capturePan(_ key: Key, travel: CanvasTravelPreview) -> CanvasZoomImage? {

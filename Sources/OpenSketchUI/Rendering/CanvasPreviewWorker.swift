@@ -11,18 +11,25 @@ struct CanvasPreviewRequest: Codable, Sendable, Equatable {
     // For a settled zoom, bounds are the viewport surface in points.
     // Use the same transform and one contiguous bitmap as CanvasArtwork.
     var viewportPan: CGPoint? = nil
+    // Rasterize against the original surface edges, but return the viewport
+    // only. The guard is in backing pixels on each side.
+    var guardPixels: Int? = nil
 
     // Reserve padding for rounding and antialiasing before sizing a very large page.
     // Both sides derive the pixel count independently. Never trust an input byte count.
     var layout: Layout? {
-        guard !bounds.isEmpty, !bounds.isInfinite,
+        let pad = guardPixels ?? 0
+        guard (0...512).contains(pad), pad == 0 || viewportPan != nil,
+              !bounds.isEmpty, !bounds.isInfinite,
               [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY].allSatisfy({ abs($0) < 1e12 }),
               zoom > 0, zoom <= 1024, scale > 0, scale <= 16 else { return nil }
         if let viewportPan {
             let w = ceil(bounds.width * scale), h = ceil(bounds.height * scale)
+            let extra = CGFloat(2 * pad)
             guard (CanvasZoomRange.minimum...CanvasZoomRange.maximum).contains(zoom),
                   abs(viewportPan.x) < 1e12, abs(viewportPan.y) < 1e12,
-                  max(w, h) <= 16384, w * h <= 16_000_000 else { return nil }
+                  w > 0, h > 0, (CGFloat(pad) / scale).isFinite,
+                  max(w, h) + extra <= 16384, (w + extra) * (h + extra) <= 16_000_000 else { return nil }
             return Layout(origin: .zero, density: zoom * scale, width: Int(w), height: Int(h))
         }
         let side = max(bounds.width, bounds.height)
@@ -77,23 +84,27 @@ public enum CanvasPreviewWorker {
             // activation policy can be set. Offscreen drawing needs only a graphics context.
             let cache = CanvasRenderCache(), filters = FilterRenderer.Cache()
             cache.update(page)
+            let pad = request.guardPixels ?? 0
+            guard pad == 0 || !cache.hasBackdrops else { return EX_DATAERR }
+            let width = layout.width + pad * 2
             let band = request.viewportPan == nil ? min(1536, 3_000_000 / layout.width) : layout.height
             for y in stride(from: 0, to: layout.height, by: band) {
                 try autoreleasepool {
                     let rows = min(band, layout.height - y)
                     let gutter = cache.hasBackdrops ? 96 : 24
                     let top = max(0, y - gutter)
-                    let height = min(layout.height, y + rows + gutter) - top
+                    let height = min(layout.height, y + rows + gutter) - top + pad * 2
                     guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-                          let c = CGContext(data: nil, width: layout.width, height: height, bitsPerComponent: 8,
-                                            bytesPerRow: layout.rowBytes, space: space,
+                          let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                            bytesPerRow: width * 4, space: space,
                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
                           let pixels = c.data else { throw CocoaError(.fileWriteUnknown) }
                     let scale = request.viewportPan == nil ? layout.density / request.zoom : request.scale
                     c.translateBy(x: 0, y: CGFloat(height))
                     c.scaleBy(x: scale, y: -scale)
                     if request.viewportPan != nil {
-                        c.translateBy(x: -request.bounds.minX, y: -request.bounds.minY)
+                        let margin = CGFloat(pad) / scale
+                        c.translateBy(x: margin - request.bounds.minX, y: margin - request.bounds.minY)
                     }
                     let pan = request.viewportPan ?? CGPoint(x: -layout.origin.x / scale,
                                                             y: -(layout.origin.y + CGFloat(top)) / scale)
@@ -102,12 +113,25 @@ public enum CanvasPreviewWorker {
                     appearance.performAsCurrentDrawingAppearance {
                         NSGraphicsContext.saveGraphicsState()
                         NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
-                        CanvasView.drawArtwork(key, in: c, renderCache: cache, filters: filters)
+                        CanvasView.drawArtwork(key, in: c, renderCache: cache, filters: filters,
+                                               visibleBounds: pad > 0 ? request.bounds : nil)
                         NSGraphicsContext.restoreGraphicsState()
                     }
                     c.flush()
-                    let start = pixels.advanced(by: (y - top) * layout.rowBytes)
-                    try FileHandle.standardOutput.write(contentsOf: Data(bytes: start, count: rows * layout.rowBytes))
+                    let start = pixels.advanced(by: (y - top + pad) * c.bytesPerRow + pad * 4)
+                    if pad == 0 {
+                        try FileHandle.standardOutput.write(contentsOf: Data(bytes: start, count: rows * layout.rowBytes))
+                    } else {
+                        var viewport = Data(count: rows * layout.rowBytes)
+                        viewport.withUnsafeMutableBytes { buffer in
+                            for row in 0..<rows {
+                                let source = start.advanced(by: row * c.bytesPerRow)
+                                buffer.baseAddress!.advanced(by: row * layout.rowBytes)
+                                    .copyMemory(from: source, byteCount: layout.rowBytes)
+                            }
+                        }
+                        try FileHandle.standardOutput.write(contentsOf: viewport)
+                    }
                 }
             }
             return EX_OK
