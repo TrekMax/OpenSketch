@@ -62,8 +62,16 @@ import OpenSketchCore
     var canUndoPendingNudge: (() -> Bool)?
     var needsInitialFit = false
     var fitCanvas: (() -> Void)?
+    @ObservationIgnored var zoomToSelection: (() -> Void)?
+    @ObservationIgnored var centerSelection: (() -> Void)?
+    @ObservationIgnored var zoomToFrame: (() -> Void)?
+    enum ZoomTarget { case selection, frame }
+    @ObservationIgnored var zoomTargetAvailable: ((ZoomTarget) -> Bool)?
+    var canZoomToSelection: Bool { zoomTargetAvailable?(.selection) == true }
+    var canZoomToFrame: Bool { zoomTargetAvailable?(.frame) == true }
     var zoomCanvas: ((CGFloat) -> Void)?
     var setCanvasZoom: ((CGFloat) -> Void)?
+    @ObservationIgnored var activateZoomTool: (() -> Void)?
     var pathEditingRequest: UUID?
     var clipEditingTarget: UUID?
     var clipEditingPath: UUID?
@@ -343,7 +351,7 @@ import OpenSketchCore
     func setZoom(_ value: CGFloat) {
         guard value.isFinite else { return }
         finishInput?()
-        let value = min(10, max(0.01, value))
+        let value = CanvasZoomRange.clamp(value)
         if let setCanvasZoom { setCanvasZoom(value) }
         else { zoom = value }
     }

@@ -20,7 +20,8 @@ struct CanvasTilePlan {
         // Include the extra row/column on a partially aligned viewport.
         let columns = ceil(key.bounds.width * key.scale / CGFloat(side)) + 1
         let rows = ceil(key.bounds.height * key.scale / CGFloat(side)) + 1
-        return !key.samplesBackdrop && (1...10).contains(key.zoom) && (1...4).contains(key.scale)
+        return !key.samplesBackdrop && (1...CanvasZoomRange.maximum).contains(key.zoom)
+            && (1...4).contains(key.scale)
             && key.scale.rounded() == key.scale && columns * rows <= CGFloat(capacity)
             && content.width * content.height * density * density > 6_000_000
     }

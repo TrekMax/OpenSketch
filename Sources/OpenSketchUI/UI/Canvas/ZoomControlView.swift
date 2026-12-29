@@ -10,7 +10,7 @@ struct ZoomControlView: View {
         let session = workspace.current.session
         ZoomControlsHost(workspace: workspace, zoom: session.zoom)
             .environment(\.locale, LanguageSettings.shared.locale)
-            .frame(width: 176, height: 32)
+            .frame(width: 192, height: 32)
     }
 }
 
@@ -71,51 +71,42 @@ private struct ZoomControlsHost: NSViewRepresentable {
     }
 }
 
-@MainActor private final class ZoomMenuButton: NSPopUpButton {
+@MainActor private final class ZoomMenuButton: NSPopUpButton, NSMenuItemValidation {
     weak var workspace: DocumentWorkspace?
+    private var language: String?
 
     override init(frame buttonFrame: NSRect, pullsDown flag: Bool) {
         super.init(frame: buttonFrame, pullsDown: flag)
         isBordered = false
         font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         setAccessibilityIdentifier("view.zoomMenu")
-        setAccessibilityLabel(L10n.text("缩放比例"))
-        toolTip = L10n.text("缩放比例与画布适合")
-        let menu = NSMenu()
-        // A pull-down uses its first item as the always-visible button title.
-        menu.addItem(withTitle: "100%", action: nil, keyEquivalent: "")
-        let fit = menu.addItem(withTitle: L10n.text("适合画布"), action: #selector(fitCanvas(_:)), keyEquivalent: "")
-        fit.target = self
-        addZoomItem(title: L10n.text("实际尺寸（100%）"), value: 1, to: menu)
-        menu.addItem(.separator())
-        for percent in [10, 25, 50, 100, 200, 400, 800, 1000] {
-            addZoomItem(title: "\(percent)%", value: Double(percent) / 100, to: menu)
-        }
-        self.menu = menu
+        refreshLanguage()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
 
     func refreshLanguage() {
+        let identifier = L10n.locale.identifier
+        guard language != identifier else { return }
+        language = identifier
         setAccessibilityLabel(L10n.text("缩放比例"))
         toolTip = L10n.text("缩放比例与画布适合")
-        menu?.item(at: 1)?.title = L10n.text("适合画布")
-        menu?.item(at: 2)?.title = L10n.text("实际尺寸（100%）")
+        let menu = NSMenu()
+        // The first item supplies the persistent percentage, not a command.
+        menu.addItem(withTitle: title.isEmpty ? "100%" : title, action: nil, keyEquivalent: "")
+        ZoomCommand.populate(menu, target: self, action: #selector(performZoom(_:)), main: false)
+        self.menu = menu
     }
 
-    private func addZoomItem(title: String, value: Double, to menu: NSMenu) {
-        let item = menu.addItem(withTitle: title, action: #selector(setZoom(_:)), keyEquivalent: "")
-        item.target = self
-        item.representedObject = value
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        guard let command = item.representedObject as? ZoomCommand,
+              let session = workspace?.current.session else { return true }
+        return command.validate(item, session: session, responder: window?.firstResponder)
     }
 
-    @objc private func fitCanvas(_ sender: NSMenuItem) {
-        workspace?.current.session.fitCanvas?()
-    }
-
-    @objc private func setZoom(_ sender: NSMenuItem) {
-        guard let value = sender.representedObject as? Double else { return }
-        workspace?.current.session.setZoom(CGFloat(value))
+    @objc private func performZoom(_ item: NSMenuItem) {
+        guard let session = workspace?.current.session else { return }
+        (item.representedObject as? ZoomCommand)?.perform(in: session)
     }
 }
 
@@ -133,8 +124,8 @@ private struct ZoomControlsHost: NSViewRepresentable {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         cell = ZoomSliderCell()
-        minValue = log2(0.01)
-        maxValue = log2(10)
+        minValue = log2(Double(CanvasZoomRange.minimum))
+        maxValue = log2(Double(CanvasZoomRange.maximum))
         isContinuous = true
         target = self
         action = #selector(valueChanged(_:))
@@ -175,7 +166,7 @@ private struct ZoomControlsHost: NSViewRepresentable {
         if self.documentID != documentID { setEditing(false) }
         self.documentID = documentID
         self.onChange = onChange
-        doubleValue = log2(Double(min(10, max(0.01, zoom))))
+        doubleValue = log2(Double(CanvasZoomRange.clamp(zoom)))
         updatePercentage()
     }
 
@@ -214,7 +205,7 @@ private struct ZoomControlsHost: NSViewRepresentable {
         let panel: NSPanel
         if let existing = percentagePanel { panel = existing }
         else {
-            panel = ZoomPercentagePanel(contentRect: CGRect(x: 0, y: 0, width: 72, height: 30),
+            panel = ZoomPercentagePanel(contentRect: CGRect(x: 0, y: 0, width: 84, height: 30),
                                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.isReleasedWhenClosed = false
             panel.isOpaque = false

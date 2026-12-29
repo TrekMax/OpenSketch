@@ -4,7 +4,7 @@ import OpenSketchCore
 @testable import OpenSketchUI
 
 @MainActor struct CanvasTileTests {
-    @Test(arguments: [1, 2, 10])
+    @Test(arguments: [1, 2, 10, 256])
     func preheatedPanSettlesWithoutAnotherFullViewport(_ zoom: Int) async throws {
         let nodes = (0..<300).map { i in
             DesignNode(kind: .rectangle, frame: CGRect(x: i % 20 * 100 - 300,
@@ -52,6 +52,18 @@ import OpenSketchCore
         view.travel.discard()
         view.artwork.discard()
         #expect(Bool(result == pixels()), "Tile edges must agree with a cold raster at the same origin")
+    }
+
+    @Test func maximumZoomStillUsesViewportSizedTiles() {
+        let content = CGRect(x: -300, y: -180, width: 2000, height: 1800)
+        func supports(_ zoom: CGFloat) -> Bool {
+            let key = CanvasArtwork.Key(page: DesignPage(nodes: []),
+                bounds: CGRect(x: 0, y: 0, width: 1024, height: 820), pan: .zero,
+                zoom: zoom, grid: true, scale: 2, appearance: .aqua)
+            return CanvasTilePlan.supports(key, content: content)
+        }
+        #expect(supports(256))
+        #expect(!supports(CGFloat(256).nextUp))
     }
 
     @Test func directionChangesReorderRequestsWithoutDroppingVisibleTiles() throws {

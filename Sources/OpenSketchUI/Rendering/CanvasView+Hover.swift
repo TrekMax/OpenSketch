@@ -135,6 +135,7 @@ extension CanvasView {
     }
 
     override func flagsChanged(with event: NSEvent) {
+        if zoomTool != nil { window?.invalidateCursorRects(for: self) }
         if canHover { mouseMoved(with: event) }
         super.flagsChanged(with: event)
     }

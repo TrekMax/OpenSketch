@@ -27,6 +27,7 @@ struct CanvasHost: NSViewRepresentable {
     private var draftBranch = Set<UUID>()
     private var filters = FilterRenderer.Cache()
     var precision: PrecisionInput?
+    var zoomTool: CanvasZoomTool?
     var guides: [SnapGuide] = []
     var containerDrag: ContainerDrag?
     private var penPoints: [CGPoint] = []
@@ -68,6 +69,7 @@ struct CanvasHost: NSViewRepresentable {
             .mouseMoved, .mouseEnteredAndExited], owner: self, userInfo: nil))
         setAccessibilityIdentifier("editor.canvas"); setAccessibilityLabel(L10n.text("设计画布"))
         session.finishInput = { [weak self] in
+            self?.cancelZoomTool()
             self?.finishText(commit: true)
             self?.finishPrecision()
             self?.finishPathEditing(commit: true)
@@ -89,6 +91,8 @@ struct CanvasHost: NSViewRepresentable {
         }
         session.previewSidebarLayer = { [weak self] id in self?.previewSidebarLayer(id) }
         session.fitCanvas = { [weak self] in self?.fit() }
+        session.activateZoomTool = { [weak self] in self?.activateZoomTool() }
+        bindZoomTargets()
         session.setCanvasZoom = { [weak self] value in
             guard let self else { return }
             self.zoom(to: value, anchor: CGPoint(x: self.bounds.midX, y: self.bounds.midY))
@@ -131,6 +135,7 @@ struct CanvasHost: NSViewRepresentable {
             }
         }
         if window == nil {
+            cancelZoomTool()
             clearHover()
             artwork.discard()
             travel.discard()
@@ -180,7 +185,7 @@ struct CanvasHost: NSViewRepresentable {
     var measurementHit: UUID?
     var hoveringFromSidebar = false
     var canHover: Bool {
-        session.tool == .select && start == nil && precision == nil && pathEditingID == nil && textID == nil
+        session.tool == .select && zoomTool == nil && start == nil && precision == nil && pathEditingID == nil && textID == nil
     }
     private var lastViewport: Viewport?
     private struct Viewport: Equatable {
@@ -346,8 +351,10 @@ struct CanvasHost: NSViewRepresentable {
         titles.draw(in: self, dirty: dirtyRect)
         if canHover { measurement?.draw(in: self, context: c) }
         if session.page.nodes.isEmpty { (L10n.text("开始设计\n选择上方工具，然后在画布中拖动") as NSString).draw(in: CGRect(x: 40, y: 35, width: 340, height: 70), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor.secondaryLabelColor]) }
+        drawZoomMarquee(in: c)
     }
     override func menu(for event: NSEvent) -> NSMenu? {
+        cancelZoomTool()
         let point = convert(event.locationInWindow, from: nil)
         if let editor, editor.frame.contains(point) { return editor.menu(for: event) }
         guard start == nil, precision == nil, pathEditingID == nil else { return nil }
@@ -364,6 +371,11 @@ struct CanvasHost: NSViewRepresentable {
     }
     override func mouseDown(with event: NSEvent) {
         clearHover()
+        if zoomTool != nil {
+            let origin = convert(event.locationInWindow, from: nil)
+            zoomTool = .tracking(origin, origin)
+            return
+        }
         if session.tool == .select, pathEditingID == nil,
            let label = title(at: convert(event.locationInWindow, from: nil)) {
             session.finishInput?()
@@ -440,6 +452,7 @@ struct CanvasHost: NSViewRepresentable {
         needsDisplay = true
     }
     override func mouseDragged(with event: NSEvent) {
+        if zoomTool != nil { adjustZoomMarquee(event); return }
         let p = world(event)
         if creationTool == .pen, let id = creation, let start = penDragStart,
            let segment = penSegmentIndex, let node = session.node(id),
@@ -526,6 +539,7 @@ struct CanvasHost: NSViewRepresentable {
         finishCreation(tool: tool)
     }
     override func mouseUp(with event: NSEvent) {
+        if zoomTool != nil { finishZoomTool(event); return }
         if pathEditingPoint != nil {
             session.commitGesture()
             pathEditingPoint = nil
@@ -540,6 +554,15 @@ struct CanvasHost: NSViewRepresentable {
         finishPrecision(); finishGesture(beginTextEditing: true); needsDisplay = true
     }
     override func keyDown(with event: NSEvent) {
+        if textID == nil, event.charactersIgnoringModifiers?.lowercased() == "z",
+           event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
+            if !event.isARepeat { activateZoomTool() }
+            return
+        }
+        if zoomTool != nil {
+            cancelZoomTool()
+            if event.keyCode == 53 { return }
+        }
         if event.keyCode == 53 {
             finishText(commit: false)
             finishPrecision(cancel: true)
@@ -854,6 +877,7 @@ struct CanvasHost: NSViewRepresentable {
         super.keyUp(with: event)
     }
     override func resignFirstResponder() -> Bool {
+        cancelZoomTool()
         // beginText already owns the shared history when AppKit resigns Canvas.
         finishPrecision()
         if textID == nil { finishGesture() }
@@ -879,8 +903,17 @@ struct CanvasHost: NSViewRepresentable {
         session.pan = CGPoint(x: session.pan.x + dx, y: session.pan.y + dy)
     }
     override func magnify(with event: NSEvent) { session.finishInput?(); zoom(to: session.zoom*(1+event.magnification), anchor: convert(event.locationInWindow, from: nil)) }
-    func zoom(to value: CGFloat, anchor: CGPoint) { session.finishInput?(); let z = min(10,max(0.01,value)); let ratio = z/session.zoom; session.pan = CGPoint(x: anchor.x-(anchor.x-session.pan.x)*ratio, y: anchor.y-(anchor.y-session.pan.y)*ratio); session.zoom = z; needsDisplay = true }
-    func fit() { session.finishInput?(); let rect = CanvasRenderer.bounds(page: session.page); session.zoom = min(2,max(0.05,min((bounds.width-80)/rect.width,(bounds.height-80)/rect.height))); session.pan = CGPoint(x: bounds.midX-rect.midX*session.zoom,y: bounds.midY-rect.midY*session.zoom); needsDisplay = true }
+    func zoom(to value: CGFloat, anchor: CGPoint) {
+        guard value.isFinite, anchor.x.isFinite, anchor.y.isFinite else { return }
+        session.finishInput?()
+        let z = CanvasZoomRange.clamp(value)
+        guard session.zoom != z else { return }
+        let ratio = z / session.zoom
+        session.pan = CGPoint(x: anchor.x - (anchor.x - session.pan.x) * ratio,
+                              y: anchor.y - (anchor.y - session.pan.y) * ratio)
+        session.zoom = z
+        needsDisplay = true
+    }
     func beginText(_ id: UUID, at point: CGPoint? = nil, selectingPlaceholder: Bool = false) {
         guard editor == nil, let node = session.node(id), node.kind == .text, session.editable(id),
               let world = SceneGeometry.worldTransform(id: id, in: session.page) else { return }

@@ -85,8 +85,11 @@ import OpenSketchCore
     @objc func resetMap(_ sender: Any?) { CanvasMapPreferences.shared.reset() }
     @objc func fit(_ sender: Any?) { session.fitCanvas?() }
     @objc func actualSize(_ sender: Any?) { session.setZoom(1) }
-    @objc func zoomIn(_ sender: Any?) { session.zoomCanvas?(1.25) }
-    @objc func zoomOut(_ sender: Any?) { session.zoomCanvas?(0.8) }
+    @objc func zoomIn(_ sender: Any?) { ZoomCommand.stepIn.perform(in: session) }
+    @objc func zoomOut(_ sender: Any?) { ZoomCommand.stepOut.perform(in: session) }
+    @objc private func performZoom(_ item: NSMenuItem) {
+        (item.representedObject as? ZoomCommand)?.perform(in: session)
+    }
     @objc func changeAppearance(_ sender: NSMenuItem) {
         guard let rawValue = sender.representedObject as? String, let mode = AppearanceMode(rawValue: rawValue) else { return }
         appearance.mode = mode
@@ -133,7 +136,8 @@ import OpenSketchCore
         let layers = NSMenuItem(title: L10n.text("图层"), action: nil, keyEquivalent: "")
         layers.submenu = makeLayerMenu()
         bar.addItem(layers)
-        let view = menu(L10n.text("视图")); add(view,L10n.text("适合窗口"),#selector(fit(_:)),"1"); add(view,L10n.text("实际大小 100%"),#selector(actualSize(_:)),"0")
+        let view = menu(L10n.text("视图"))
+        ZoomCommand.populate(view, target: self, action: #selector(performZoom(_:)), main: true)
         view.addItem(.separator())
         add(view, L10n.text("显示全局预览地图"), #selector(toggleMap(_:)))
         view.items.last?.identifier = .init("view.minimap")
@@ -154,6 +158,11 @@ import OpenSketchCore
             #selector(copy(_:)), #selector(paste(_:)), #selector(duplicate(_:)),
             #selector(delete(_:)), #selector(selectAll(_:)), #selector(performLayerCommand(_:))].contains(action) {
             return false
+        }
+        if let command = menuItem.representedObject as? ZoomCommand {
+            let target = focusedWindow ?? window
+            return !isSettingsWindow(target) && (window == nil || target === window)
+                && command.validate(menuItem, session: session, responder: target?.firstResponder)
         }
         if menuItem.action == #selector(clearRecent(_:)) { return !recents.urls.isEmpty }
         if menuItem.action == #selector(revealDocument(_:)) {
@@ -180,9 +189,9 @@ import OpenSketchCore
         return switch menuItem.action { case #selector(undo(_:)): activeTextEditor.map { $0.undoManager?.canUndo ?? false } ?? session.canUndo; case #selector(redo(_:)): activeTextEditor.map { $0.undoManager?.canRedo ?? false } ?? session.history.canRedo; case #selector(copy(_:)), #selector(duplicate(_:)), #selector(delete(_:)): !session.roots.isEmpty; default: true }
     }
 
-    // Reserve the 36 pt appearance button and its 8 pt gap alongside the existing controls.
+    // Reserve the appearance control, gap and extra room for a five-digit percentage.
     var maximumDocumentTabsWidth: CGFloat {
-        let reservedWidth: CGFloat = 630 + 36 + 8
+        let reservedWidth: CGFloat = 630 + 36 + 8 + 16
         return min(660, max(168, (window?.frame.width ?? 1280) - reservedWidth))
     }
 

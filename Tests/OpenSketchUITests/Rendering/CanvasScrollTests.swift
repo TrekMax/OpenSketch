@@ -17,7 +17,7 @@ import Synchronization
         let fixture = CanvasNavigationTests()
         let (session, view, window) = fixture.host([fixture.board])
         defer { window.close() }
-        for zoom in [0.25, 1, 1.11, 10] {
+        for zoom in [0.25, 1, 1.11, 10, 256] {
             session.zoom = zoom
             for (x, y): (Int32, Int32) in [(6, 0), (0, -5), (-3, 7)] {
                 let event = try scroll(.pixel, x: x, y: y)
@@ -99,4 +99,23 @@ extension CanvasScrollTests {
         #expect(abs((session.pan.x - start.x) * scale - 2.4) < 0.0001)
     }
 
+}
+
+extension CanvasScrollTests {
+    @Test func commandWheelStopsAt25600WithoutDriftingFromThePointer() throws {
+        let fixture = CanvasNavigationTests()
+        let (session, view, window) = fixture.host([fixture.board])
+        defer { window.close() }
+        session.zoom = 240
+        let event = try scroll(.pixel, x: 0, y: -50, command: true)
+        let before = view.world(event)
+        view.scrollWheel(with: event)
+        let fixedPan = session.pan
+        for _ in 0..<10 { view.scrollWheel(with: event) }
+        #expect(session.zoom == 256)
+        #expect(session.pan == fixedPan)
+        #expect(abs(before.x - view.world(event).x) < 0.00001)
+        #expect(abs(before.y - view.world(event).y) < 0.00001)
+        #expect(!session.isDirty && !session.canUndo)
+    }
 }

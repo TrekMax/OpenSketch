@@ -40,6 +40,25 @@ struct CanvasTileWorkerTests {
         #expect(await worker.render(request(0)) == nil)
     }
 
+    @Test func maximumZoomRendersOneDocumentPointAt512RetinaPixels() async throws {
+        let page = DesignPage(nodes: [
+            DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 2, height: 2),
+                       style: NodeStyle(fill: .white)),
+            DesignNode(kind: .rectangle, frame: CGRect(x: 1, y: 1, width: 1, height: 1),
+                       style: NodeStyle(fill: .black))
+        ])
+        let worker = CanvasTileWorker(page: page, executable: CanvasWorkerTests.executable)
+        defer { worker.cancel() }
+        #expect(await worker.render(request(0, zoom: CGFloat(256).nextUp)) == nil)
+        let tile = CanvasTileRequest(x: 480, y: 480, side: 64, zoom: 256, scale: 2, grid: false, dark: false)
+        let image = try #require(await worker.render(tile))
+        let data = try #require(image.dataProvider?.data)
+        let bytes = try #require(CFDataGetBytePtr(data))
+        #expect(bytes[31 * image.bytesPerRow + 32 * 4] == 255)
+        #expect(bytes[32 * image.bytesPerRow + 31 * 4] == 255)
+        #expect(bytes[32 * image.bytesPerRow + 32 * 4] == 0)
+    }
+
     @Test func rejectsBadRequestsAndUnavailableWorkers() async {
         let page = DesignPage(nodes: [])
         let worker = CanvasTileWorker(page: page, executable: CanvasWorkerTests.executable)

@@ -26,7 +26,7 @@ import OpenSketchCore
         let toolbar = NSToolbar(identifier: "organization-test")
         #expect(controller.toolbarDefaultItemIdentifiers(toolbar).contains(.init("view.zoomSlider")))
         let item = try #require(controller.toolbar(toolbar, itemForItemIdentifier: .init("view.zoomSlider"), willBeInsertedIntoToolbar: true))
-        #expect(item.view?.frame.size == CGSize(width: 176, height: 32))
+        #expect(item.view?.frame.size == CGSize(width: 192, height: 32))
         #expect(!controller.toolbarDefaultItemIdentifiers(toolbar).contains(.init("view.fit")))
     }
     @Test func selectingAnotherPageClearsSelectionWithoutAddingHistory() {
@@ -161,7 +161,7 @@ import OpenSketchCore
         }
     }
 
-    @Test(arguments: [(CGFloat(-2), CGFloat(0.01)), (0.01, 0.01), (1, 1), (8, 8), (20, 10), (64, 10)])
+    @Test(arguments: [(CGFloat(-2), CGFloat(0.01)), (0.01, 0.01), (1, 1), (8, 8), (20, 20), (64, 64), (256, 256), (300, 256)])
     func absoluteZoomClampsWithoutHistory(input: CGFloat, expected: CGFloat) {
         let session = EditorSession()
         session.setZoom(input)
@@ -179,7 +179,7 @@ import OpenSketchCore
         #expect(!finished)
     }
 
-    @Test(arguments: [CGFloat(0.05), 1, 8]) func absoluteZoomPreservesWorldPointAtCanvasCenter(value: CGFloat) {
+    @Test(arguments: [CGFloat(0.05), 1, 8, 256]) func absoluteZoomPreservesWorldPointAtCanvasCenter(value: CGFloat) {
         _ = NSApplication.shared
         let session = EditorSession()
         let canvas = CanvasView(session: session)
@@ -187,6 +187,7 @@ import OpenSketchCore
         session.pan = CGPoint(x: 20, y: 30)
         session.zoom = 2
         session.setZoom(value)
+        #expect(session.zoom == value)
         #expect(abs((200 - session.pan.x) / session.zoom - 90) < 0.0001)
         #expect(abs((150 - session.pan.y) / session.zoom - 60) < 0.0001)
         #expect(!session.isDirty)
@@ -262,7 +263,12 @@ import OpenSketchCore
         #expect(!first.history.canUndo && !second.history.canUndo)
     }
 
-    @Test(arguments: [("25%", CGFloat(0.25)), ("50%", 0.5), ("100%", 1), ("200%", 2), ("400%", 4), ("800%", 8), ("实际尺寸（100%）", 1)])
+    @Test(arguments: [
+        ("1%", CGFloat(0.01)), ("5%", 0.05), ("10%", 0.1), ("25%", 0.25), ("50%", 0.5),
+        ("100%", 1), ("200%", 2), ("400%", 4), ("800%", 8), ("1000%", 10),
+        ("1600%", 16), ("3200%", 32), ("6400%", 64), ("12800%", 128), ("25600%", 256),
+        ("实际尺寸", 1)
+    ])
     func zoomMenuPresetsRouteToTheCurrentDocumentAndPreserveItsCanvasCenter(title: String, expected: CGFloat) throws {
         _ = NSApplication.shared
         let workspace = DocumentWorkspace()
@@ -273,7 +279,9 @@ import OpenSketchCore
         window.contentView = host
         host.layoutSubtreeIfNeeded()
         let menu = try #require(zoomMenu(in: host))
-        let command = try #require(menu.menu?.items.dropFirst().first { $0.title == L10n.text(title) })
+        let popup = try #require(menu.menu)
+        let parent = popup.item(withTitle: L10n.text("缩放比例"))?.submenu
+        let command = try #require(parent?.item(withTitle: title) ?? popup.items.dropFirst().first { $0.title == L10n.text(title) })
         workspace.newDocument()
         let second = workspace.current.session
         let canvas = CanvasView(session: second)
@@ -424,4 +432,98 @@ import OpenSketchCore
         view.layoutSubtreeIfNeeded()
     }
 
+}
+
+extension OrganizationControlsTests {
+    @Test func maximumZoomFitsLiveTitleAndSlider() throws {
+        _ = NSApplication.shared
+        let workspace = DocumentWorkspace()
+        let session = workspace.current.session
+        let host = NSHostingView(rootView: ZoomControlView(workspace: workspace))
+        let window = offscreenWindow()
+        defer { window.close() }
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let control = try #require(slider(in: host) as? ZoomSlider)
+        let popup = try #require(zoomMenu(in: host))
+        #expect(control.maxValue == 8)
+        control.doubleValue = 8
+        control.sendAction(control.action, to: control.target)
+        refresh(host)
+        #expect(session.zoom == 256)
+        #expect(popup.title == "25600%")
+        #expect(control.accessibilityValue() as? String == "25600%")
+        let textWidth = (popup.title as NSString).size(withAttributes: [.font: try #require(popup.font)]).width
+        #expect(popup.bounds.width >= textWidth + 22)
+        let presets = try #require(popup.menu?.item(withTitle: L10n.text("缩放比例"))?.submenu)
+        presets.update()
+        #expect(presets.items.filter { $0.state == .on }.map(\.title) == ["25600%"])
+        #expect(!session.isDirty && !session.canUndo)
+    }
+
+    @Test func zoomCommandMenuShowsNativeSymbolsShortcutsAndActiveDocumentValidation() throws {
+        _ = NSApplication.shared
+        let oldMenu = NSApp.mainMenu
+        let oldResponder = NSApp.nextResponder
+        defer { NSApp.mainMenu = oldMenu; NSApp.nextResponder = oldResponder }
+        let controller = AppController()
+        let workspace = controller.workspace
+        let first = controller.session
+        let host = NSHostingView(rootView: ZoomControlView(workspace: workspace))
+        let window = offscreenWindow()
+        defer { window.close() }
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        let menu = try #require(zoomMenu(in: host)?.menu)
+        controller.makeMenus()
+        let main = try #require(NSApp.mainMenu?.item(withTitle: L10n.text("视图"))?.submenu)
+        let labels = ["缩放", "缩小", "实际尺寸", "适合画布", "选中项", "画框", "居中选中项"]
+        let keys = ["z", "-", "0", "1", "2", "4", "3"]
+        let rows = menu.items.dropFirst().filter { !$0.isSeparatorItem && $0.submenu == nil }
+        #expect(rows.map(\.title) == labels.map { L10n.text($0) })
+        for (i, title) in labels.enumerated() {
+            for m in [menu, main] {
+                let item = try #require(m.item(withTitle: L10n.text(title)))
+                #expect(item.image != nil)
+                #expect(item.keyEquivalent == keys[i])
+                #expect(item.keyEquivalentModifierMask == (i == 0 ? [] : .command))
+            }
+        }
+        let zoomSelection = try #require(menu.item(withTitle: L10n.text("选中项")))
+        let center = try #require(menu.item(withTitle: L10n.text("居中选中项")))
+        menu.update()
+        #expect(!zoomSelection.isEnabled && !center.isEnabled)
+        workspace.newDocument()
+        let second = controller.session
+        let rect = DesignNode(kind: .rectangle, frame: CGRect(x: 50, y: 45, width: 80, height: 40))
+        second.replace(DesignDocument(pages: [DesignPage(nodes: [rect])]))
+        second.selection = [rect.id]
+        let canvas = CanvasView(session: second)
+        canvas.frame = CGRect(x: 0, y: 0, width: 400, height: 300)
+        defer { withExtendedLifetime(canvas) {} }
+        menu.update()
+        #expect(zoomSelection.isEnabled && center.isEnabled)
+        #expect(NSApp.sendAction(try #require(center.action), to: center.target, from: center))
+        #expect(second.zoom == 1 && second.pan == CGPoint(x: 110, y: 85))
+        #expect(NSApp.sendAction(try #require(zoomSelection.action), to: zoomSelection.target, from: zoomSelection))
+        #expect(second.zoom == 4)
+        #expect(first.zoom == 1 && !second.isDirty && !second.canUndo)
+        let minus = try #require(main.item(withTitle: L10n.text("缩小")))
+        #expect(NSApp.sendAction(try #require(minus.action), to: minus.target, from: minus))
+        #expect(second.zoom == 3.2)
+        second.setZoom(0.01)
+        main.update()
+        #expect(!minus.isEnabled)
+        let lens = try #require(main.item(withTitle: L10n.text("缩放")))
+        let editor = NSTextView(frame: host.bounds)
+        host.addSubview(editor)
+        try #require(window.makeFirstResponder(editor))
+        #expect(!controller.validateMenuItem(lens, focusedWindow: window))
+        menu.update()
+        #expect(menu.item(withTitle: lens.title)?.isEnabled == false)
+        window.makeFirstResponder(nil)
+        #expect(controller.validateMenuItem(lens, focusedWindow: window))
+        #expect(NSApp.sendAction(try #require(lens.action), to: lens.target, from: lens))
+        #expect(canvas.zoomTool != nil)
+    }
 }

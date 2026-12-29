@@ -11,7 +11,8 @@ struct CanvasTileRequest: Codable, Sendable {
     var isValid: Bool {
         let range = -1_000_000_000_000...1_000_000_000_000
         return range.contains(x) && range.contains(y) && (1...1024).contains(side)
-            && (0.01...10).contains(zoom) && (1...4).contains(scale)
+            && (CanvasZoomRange.minimum...CanvasZoomRange.maximum).contains(zoom)
+            && (1...4).contains(scale)
     }
 }
 
