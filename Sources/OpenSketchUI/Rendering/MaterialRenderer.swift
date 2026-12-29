@@ -85,16 +85,25 @@ import OpenSketchCore
         }
     }
 
-    static func shadow(_ shadow: LayerShadow, path: CGPath, in c: CGContext, cache: ShadowCache? = nil) {
+    static func shadow(_ shadow: LayerShadow, path: CGPath, in c: CGContext, cache: ShadowCache? = nil,
+                       viewport: CGRect? = nil) {
         guard shadow.color.alpha > 0, !path.isEmpty else { return }
         let bounds = path.boundingBoxOfPath
         let region = shadow.inner ? bounds.union(shadow.bounds(for: bounds)) : shadow.bounds(for: bounds)
         let scale = max(hypot(c.ctm.a, c.ctm.b), hypot(c.ctm.c, c.ctm.d))
-        guard region.intersects(c.boundingBoxOfClipPath),
-              let alpha = cache?.image(for: shadow, path: path, scale: scale)
-                ?? shadowMask(shadow, path: path, region: region, scale: scale, cache: cache) else { return }
         c.saveGState()
         defer { c.restoreGState() }
+        if let viewport {
+            // Keep the full mask for blur and spread, but avoid compositing
+            // into the discarded guard. An outer shadow can reach the view
+            // even when its path is outside, an inner one cannot.
+            guard !shadow.inner || bounds.intersects(viewport) else { return }
+            c.clip(to: viewport)
+        }
+        guard region.intersects(c.boundingBoxOfClipPath),
+              let alpha = cache?.image(for: shadow, path: path, scale: scale)
+                ?? shadowMask(shadow, path: path, region: region, scale: scale,
+                              cache: viewport == nil ? cache : nil) else { return }
         if !shadow.inner { c.addRect(region.union(bounds).insetBy(dx: -1, dy: -1)) }
         c.addPath(path)
         c.clip(using: .evenOdd)

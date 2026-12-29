@@ -40,10 +40,19 @@ import OpenSketchCore
 
     static func draw(page: DesignPage, in context: CGContext) { for node in page.nodes { draw(node, in: context) } }
     static func draw(_ node: DesignNode, in c: CGContext, visible: ((UUID) -> Bool)? = nil,
-                     filters: FilterRenderer.Cache? = nil) {
+                     filters: FilterRenderer.Cache? = nil, shadowViewport: CGRect? = nil) {
         guard node.isVisible, visible?(node.id) != false else { return }
         c.saveGState(); defer { c.restoreGState() }
-        c.concatenate(SceneGeometry.localTransform(for: node)); c.setAlpha(node.style.opacity)
+        let transform = SceneGeometry.localTransform(for: node)
+        c.concatenate(transform)
+        c.setAlpha(node.style.opacity)
+        // An isolated transparency layer can move the device origin. Pass
+        // the requested region down in local coordinates, not device pixels.
+        let localViewport = shadowViewport.flatMap { rect -> CGRect? in
+            guard transform.a * transform.d != transform.b * transform.c else { return nil }
+            let local = rect.applying(transform.inverted())
+            return local.isInfinite || local.isNull ? nil : local
+        }
         if let clip = node.clip {
             if clip.path.commands.isEmpty { return }
             c.addPath(SceneGeometry.cgPath(for: clip.path)); c.clip()
@@ -83,7 +92,7 @@ import OpenSketchCore
         }
         let silhouette = node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path
         for shadow in node.style.shadows ?? [] where !shadow.inner {
-            MaterialRenderer.shadow(shadow, path: silhouette, in: c, cache: filters?.shadows)
+            MaterialRenderer.shadow(shadow, path: silhouette, in: c, cache: filters?.shadows, viewport: localViewport)
         }
         var tinted = false
         if let effects = node.style.backdrops, let background {
@@ -96,7 +105,9 @@ import OpenSketchCore
         if node.kind == .frame && node.clipsContent { c.clip(to: rect) }
         let tints = node.style.contentTints
         if tints != nil { c.beginTransparencyLayer(auxiliaryInfo: nil) }
-        for child in node.children { draw(child, in: c, visible: visible, filters: filters) }
+        for child in node.children {
+            draw(child, in: c, visible: visible, filters: filters, shadowViewport: localViewport)
+        }
         if let tints {
             // Tint only this container's child pixels, including antialiased
             // edges. Never tint siblings or the container's own background.
@@ -108,7 +119,7 @@ import OpenSketchCore
             c.endTransparencyLayer()
         }
         for shadow in node.style.shadows ?? [] where shadow.inner {
-            MaterialRenderer.shadow(shadow, path: silhouette, in: c, cache: filters?.shadows)
+            MaterialRenderer.shadow(shadow, path: silhouette, in: c, cache: filters?.shadows, viewport: localViewport)
         }
     }
 

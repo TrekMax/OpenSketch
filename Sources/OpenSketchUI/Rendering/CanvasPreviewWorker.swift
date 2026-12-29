@@ -142,10 +142,16 @@ public enum CanvasPreviewWorker {
 /// Single-use job. Serialize expensive page snapshots across windows and keep
 /// Foundation's blocking pipe I/O off both the main and cooperative executors.
 final class CanvasPreviewJob: Sendable {
-    private static let slot = DispatchSemaphore(value: 1)
+    private static let pageSlot = DispatchSemaphore(value: 1)
+    private static let renderSlot = DispatchSemaphore(value: 1)
+    private let encode: @Sendable (DesignDocument) throws -> Data
     private let process = Process()
     private let stopped = Mutex(false)
     private var cancelled: Bool { stopped.withLock { $0 } }
+
+    init(encode: @escaping @Sendable (DesignDocument) throws -> Data = DocumentCodec.encode) {
+        self.encode = encode
+    }
 
     func render(_ page: DesignPage, request: CanvasPreviewRequest, executable: URL) async -> CGImage? {
         await withTaskCancellationHandler {
@@ -166,14 +172,26 @@ final class CanvasPreviewJob: Sendable {
         if process.isRunning { process.terminate() }
     }
 
-    private func run(_ page: DesignPage, request: CanvasPreviewRequest, executable: URL) throws -> CGImage? {
-        guard let layout = request.layout else { return nil }
-        while Self.slot.wait(timeout: .now() + 0.1) == .timedOut {
-            if cancelled { return nil }
+    private func acquire(_ slot: DispatchSemaphore) -> Bool {
+        while slot.wait(timeout: .now() + 0.1) == .timedOut {
+            if cancelled { return false }
         }
-        defer { Self.slot.signal() }
+        return true
+    }
+
+    private func run(_ page: DesignPage, request: CanvasPreviewRequest, executable: URL) throws -> CGImage? {
+        guard let layout = request.layout, !cancelled else { return nil }
+        // A cancelled whole-page encode cannot stop until JSONEncoder returns.
+        // Let an exact viewport proceed in the meantime. At most one speculative
+        // snapshot can be outstanding and only one child can render at a time.
+        let speculative = request.viewportPan == nil
+        let first = speculative ? Self.pageSlot : Self.renderSlot
+        guard acquire(first) else { return nil }
+        defer { first.signal() }
         guard !cancelled else { return nil }
-        let snapshot = try DocumentCodec.encode(DesignDocument(pages: [page]))
+        let snapshot = try encode(DesignDocument(pages: [page]))
+        guard !cancelled, !speculative || acquire(Self.renderSlot) else { return nil }
+        defer { if speculative { Self.renderSlot.signal() } }
         guard !cancelled else { return nil }
         let input = Pipe(), output = Pipe()
         let writer = input.fileHandleForWriting

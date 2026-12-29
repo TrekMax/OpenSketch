@@ -1,0 +1,136 @@
+import AppKit
+import OpenSketchCore
+import Testing
+@testable import OpenSketchUI
+
+@MainActor struct CanvasZoomColdTests {
+    private func render(_ page: DesignPage, pan: CGPoint, zoom: CGFloat, visible: CGRect?,
+                        filters: FilterRenderer.Cache) throws -> Data {
+        let width = 768, height = 512
+        let context = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: 2, y: -2)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        let cache = CanvasRenderCache()
+        cache.update(page)
+        let key = CanvasArtwork.Key(page: page, bounds: context.boundingBoxOfClipPath, pan: pan,
+                                    zoom: zoom, grid: false, scale: 2, appearance: .aqua)
+        CanvasView.drawArtwork(key, in: context, renderCache: cache, filters: filters, visibleBounds: visible)
+        context.flush()
+        return Data(bytes: try #require(context.data), count: context.bytesPerRow * height)
+    }
+
+    // The worker returns only the center of the padded bitmap. The guard
+    // must not change pixel alignment, but is never part of its response.
+    private func viewport(_ data: Data, rect: CGRect) -> Data {
+        var result = Data()
+        for y in Int(rect.minY * 2)..<Int(rect.maxY * 2) {
+            let start = (y * 768 + Int(rect.minX * 2)) * 4
+            result.append(data[start..<(start + Int(rect.width * 2) * 4)])
+        }
+        return result
+    }
+
+    @Test func oneShotZoomDoesNotCompressOrRetainDisposableShadowMasks() throws {
+        var shape = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 216, height: 81),
+                               style: NodeStyle(fill: .white))
+        shape.style.cornerRadius = 7.25
+        shape.style.shadows = [
+            LayerShadow(inner: true, offset: CGSize(width: 0, height: -2), blur: 0,
+                        spread: 0, color: .black, blend: .normal),
+            LayerShadow(inner: false, offset: CGSize(width: 0, height: 1), blur: 3,
+                        spread: 0, color: .black, blend: .normal),
+            LayerShadow(inner: true, offset: CGSize(width: 0, height: -1), blur: 4,
+                        spread: 0.5, color: .black, blend: .normal)
+        ]
+        let page = DesignPage(nodes: [shape])
+        let ordinary = FilterRenderer.Cache(), single = FilterRenderer.Cache()
+        let pan = CGPoint(x: -76.5, y: -667)
+        let rect = CGRect(x: 16, y: 16, width: 352, height: 224)
+        let reference = try render(page, pan: pan, zoom: 10, visible: nil, filters: ordinary)
+        #expect(ordinary.shadows.count == 3)
+        let recovered = try render(page, pan: pan, zoom: 10, visible: rect, filters: single)
+        #expect(single.shadows.count == 0)
+        // The horizontal shadow extends across both discarded side strips.
+        #expect(Bool(recovered != reference), "The disposable guard still received the entire shadow")
+        let pixels = viewport(recovered, rect: rect)
+        #expect(Bool(pixels == viewport(reference, rect: rect)))
+        let reused = try render(page, pan: pan, zoom: 10, visible: nil, filters: ordinary)
+        #expect(Bool(reused == reference))
+    }
+
+    @Test func isolatedRotatedGroupKeepsOffscreenCastersThatReachTheViewport() throws {
+        var shape = DesignNode(kind: .ellipse, frame: CGRect(x: 0, y: 0, width: 36, height: 22),
+                               style: NodeStyle(fill: .white))
+        shape.style.shadows = [LayerShadow(inner: false, offset: CGSize(width: 4, height: 14),
+                                           blur: 5, spread: 2, color: .black, blend: .normal)]
+        var group = DesignNode(kind: .group, frame: CGRect(x: 20, y: 10, width: 36, height: 22))
+        group.rotation = 15
+        group.style.opacity = 0.75
+        group.children = [shape]
+        let page = DesignPage(nodes: [group])
+        let rect = CGRect(x: 48, y: 64, width: 288, height: 128)
+        let pan = CGPoint(x: -185, y: -305)
+        let normal = try render(page, pan: pan, zoom: 10, visible: nil, filters: FilterRenderer.Cache())
+        let transient = FilterRenderer.Cache()
+        let clipped = try render(page, pan: pan, zoom: 10, visible: rect, filters: transient)
+        let reference = viewport(normal, rect: rect)
+        #expect(reference.contains(where: { $0 < 128 }) && reference.contains(255))
+        #expect(Bool(viewport(clipped, rect: rect) == reference))
+        #expect(transient.shadows.count == 0)
+    }
+
+    @Test func fractionalPathsAndSpreadMatchTheOriginalColorMask() throws {
+        for (i, kind) in [NodeKind.ellipse, .rectangle, .ellipse, .rectangle].enumerated() {
+            var node = DesignNode(kind: kind, frame: CGRect(x: 11.7, y: 12.8, width: 44, height: 93),
+                                  style: NodeStyle(fill: .white))
+            node.style.cornerRadius = i == 3 ? 6.4 : 0
+            node.style.shadows = [
+                LayerShadow(inner: i % 2 == 0, offset: CGSize(width: -1.25, height: 2.25),
+                            blur: [7.0, 1, 0, 2.75][i], spread: [3.0, 0, -1.8, 0.5][i],
+                            color: RGBAColor(red: 0.84, green: 0.33, blue: 0.7, alpha: 0.83), blend: .normal)
+            ]
+            let page = DesignPage(nodes: [node])
+            let zoom: CGFloat = [3.25, 0.5, 1, 1.76][i]
+            let exact = try render(page, pan: .zero, zoom: zoom, visible: nil, filters: FilterRenderer.Cache())
+            let single = try render(page, pan: .zero, zoom: zoom,
+                                    visible: CGRect(x: 0, y: 0, width: 384, height: 256), filters: FilterRenderer.Cache())
+            #expect(Bool(exact == single), "Mask case \(i)")
+        }
+    }
+}
+
+extension CanvasZoomColdTests {
+    @Test func cancelledPageEncodingDoesNotBlockTheVisibleZoom() async throws {
+        let page = DesignPage(nodes: [])
+        let bounds = CGRect(x: 0, y: 0, width: 32, height: 32)
+        let preview = CanvasPreviewRequest(bounds: bounds, zoom: 1, scale: 2, grid: false, dark: false)
+        let zoom = CanvasPreviewRequest(bounds: bounds, zoom: 10, scale: 2, grid: false, dark: false,
+                                        viewportPan: .zero, guardPixels: 16)
+        let (started, signal) = AsyncStream<Void>.makeStream()
+        let resume = DispatchSemaphore(value: 0)
+        let job = CanvasPreviewJob { document in
+            signal.yield()
+            // The real encoder cannot observe cancellation mid-call.
+            if resume.wait(timeout: .now() + 5) == .timedOut {
+                Issue.record("Recovery waited for the cancelled page encoder")
+            }
+            return try DocumentCodec.encode(document)
+        }
+        let obsolete = Task {
+            defer { signal.finish() }
+            return await job.render(page, request: preview, executable: CanvasWorkerTests.executable)
+        }
+        var events = started.makeAsyncIterator()
+        try #require(await events.next() != nil)
+        obsolete.cancel()
+        let result = await CanvasPreviewJob().render(page, request: zoom, executable: CanvasWorkerTests.executable)
+        resume.signal()
+        #expect(await obsolete.value == nil)
+        #expect(result?.width == 64 && result?.height == 64)
+    }
+}

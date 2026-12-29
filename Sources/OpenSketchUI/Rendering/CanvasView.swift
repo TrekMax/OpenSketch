@@ -291,7 +291,12 @@ struct CanvasHost: NSViewRepresentable {
         let visible: (UUID) -> Bool = { [renderCache, draftBranch] id in
             id != omitted && (draftBranch.contains(id) || renderCache.includes(id, in: viewport))
         }
-        for node in key.page.nodes { CanvasRenderer.draw(node, in: c, visible: visible, filters: filters) }
+        // Only a cropped, one-shot recovery discards the guard. Ordinary
+        // artwork, tiles and backdrop samples can need those pixels later.
+        let shadowViewport = visibleBounds != nil && !renderCache.hasBackdrops ? viewport : nil
+        for node in key.page.nodes {
+            CanvasRenderer.draw(node, in: c, visible: visible, filters: filters, shadowViewport: shadowViewport)
+        }
         c.restoreGState()
     }
 
