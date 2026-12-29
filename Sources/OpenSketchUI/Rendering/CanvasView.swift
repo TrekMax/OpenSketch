@@ -25,9 +25,11 @@ struct CanvasHost: NSViewRepresentable {
     private var textPreview: DesignPage?
     private var textOverlay: CanvasTextOverlay?
     private var draftBranch = Set<UUID>()
-    private var filters = FilterRenderer.Cache()
+    private(set) var filters = FilterRenderer.Cache()
     var precision: PrecisionInput?
     var zoomTool: CanvasZoomTool?
+    let liveZoom = CanvasLiveZoom()
+    private(set) var lastArtworkKey: CanvasArtwork.Key?
     var guides: [SnapGuide] = []
     var containerDrag: ContainerDrag?
     private var penPoints: [CGPoint] = []
@@ -69,6 +71,7 @@ struct CanvasHost: NSViewRepresentable {
             .mouseMoved, .mouseEnteredAndExited], owner: self, userInfo: nil))
         setAccessibilityIdentifier("editor.canvas"); setAccessibilityLabel(L10n.text("设计画布"))
         session.finishInput = { [weak self] in
+            self?.endLiveZoom()
             self?.cancelZoomTool()
             self?.finishText(commit: true)
             self?.finishPrecision()
@@ -93,6 +96,8 @@ struct CanvasHost: NSViewRepresentable {
         session.fitCanvas = { [weak self] in self?.fit() }
         session.activateZoomTool = { [weak self] in self?.activateZoomTool() }
         bindZoomTargets()
+        session.trackCanvasZoom = { [weak self] in self?.trackSliderZoom($0) }
+        session.endCanvasZoom = { [weak self] in self?.endLiveZoom() }
         session.setCanvasZoom = { [weak self] value in
             guard let self else { return }
             self.zoom(to: value, anchor: CGPoint(x: self.bounds.midX, y: self.bounds.midY))
@@ -135,6 +140,8 @@ struct CanvasHost: NSViewRepresentable {
             }
         }
         if window == nil {
+            liveZoom.cancel()
+            lastArtworkKey = nil
             cancelZoomTool()
             clearHover()
             artwork.discard()
@@ -150,6 +157,7 @@ struct CanvasHost: NSViewRepresentable {
     }
     override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
+        liveZoom.cancel()
         travel.discard()
         artwork.discard()
         if let view = editor as? InlineTextView, let id = textID,
@@ -308,6 +316,8 @@ struct CanvasHost: NSViewRepresentable {
         // Only the input branch may outgrow its indexed bounds during a draft.
         renderCache.update(session.page)
         let key = artworkKey(for: page, in: graphics)
+        if drawZoomPreview(key, in: c, screen: graphics.isDrawingToScreen && window?.isVisible == true) { return }
+        lastArtworkKey = key
         travel.prepare(key, content: renderCache.contentBounds,
                        enabled: window != nil && renderCache.benefitsFromRaster && textID == nil, cache: renderCache)
         if !renderCache.benefitsFromRaster || !artwork.draw(key, into: c,
@@ -317,6 +327,10 @@ struct CanvasHost: NSViewRepresentable {
             artwork.discard()
             drawArtwork(key, in: c)
         }
+        drawIndicators(key, in: c, dirty: dirtyRect)
+    }
+
+    func drawIndicators(_ key: CanvasArtwork.Key, in c: CGContext, dirty dirtyRect: NSRect) {
         c.saveGState()
         c.translateBy(x: key.pan.x, y: key.pan.y)
         c.scaleBy(x: session.zoom, y: session.zoom)
@@ -324,7 +338,7 @@ struct CanvasHost: NSViewRepresentable {
         if showsPixelGrid { drawPixelGrid(in: c) }
         if canHover { hover?.draw(in: c, zoom: session.zoom) }
         for id in session.selection {
-            guard let n = session.node(id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: textPreview ?? page) else { continue }
+            guard let n = session.node(id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: textPreview ?? key.page) else { continue }
             c.saveGState()
             for clip in geometry.clips { c.addPath(clip); c.clip() }
             c.setStrokeColor(EditorPalette.accent.cgColor)
@@ -902,7 +916,9 @@ struct CanvasHost: NSViewRepresentable {
         session.finishInput?()
         session.pan = CGPoint(x: session.pan.x + dx, y: session.pan.y + dy)
     }
-    override func magnify(with event: NSEvent) { session.finishInput?(); zoom(to: session.zoom*(1+event.magnification), anchor: convert(event.locationInWindow, from: nil)) }
+    override func magnify(with event: NSEvent) {
+        updateMagnification(event.magnification, at: convert(event.locationInWindow, from: nil), phase: event.phase)
+    }
     func zoom(to value: CGFloat, anchor: CGPoint) {
         guard value.isFinite, anchor.x.isFinite, anchor.y.isFinite else { return }
         session.finishInput?()

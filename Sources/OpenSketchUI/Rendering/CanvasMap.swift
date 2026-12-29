@@ -164,6 +164,13 @@ import OpenSketchCore
         return c.makeImage()
     }
 
+    func zoomSource(for current: DesignPage) -> CanvasZoomImage? {
+        guard page == current, pending == nil, let thumbnail, !extent.isEmpty else { return nil }
+        let scale = min(336 / extent.width, 224 / extent.height)
+        return CanvasZoomImage(image: thumbnail, world: CGRect(origin: extent.origin,
+            size: CGSize(width: CGFloat(thumbnail.width) / scale, height: CGFloat(thumbnail.height) / scale)), opaque: false)
+    }
+
     private var interior: CGRect { bounds.insetBy(dx: 8, dy: 11) }
     var transform: CGAffineTransform {
         guard !extent.isEmpty, !interior.isEmpty else { return .identity }

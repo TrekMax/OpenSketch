@@ -117,6 +117,8 @@ private struct ZoomControlsHost: NSViewRepresentable {
     var percentageDidChange: ((String) -> Void)?
     private var documentID: UUID?
     private weak var workspace: DocumentWorkspace?
+    private weak var trackingSession: EditorSession?
+    private var mouseDownDocumentID: UUID?
     private(set) var isEditing = false
     private(set) var percentagePanel: NSPanel?
     private let percentageLabel = NSTextField(labelWithString: "100%")
@@ -166,6 +168,8 @@ private struct ZoomControlsHost: NSViewRepresentable {
         if self.documentID != documentID { setEditing(false) }
         self.documentID = documentID
         self.onChange = onChange
+        // During tracking the thumb can be ahead of the last display-link tick.
+        guard trackingSession == nil else { return }
         doubleValue = log2(Double(CanvasZoomRange.clamp(zoom)))
         updatePercentage()
     }
@@ -175,20 +179,42 @@ private struct ZoomControlsHost: NSViewRepresentable {
     private var percentage: String { "\(Int((exp2(doubleValue) * 100).rounded()))%" }
 
     @objc private func valueChanged(_ sender: NSSlider) {
-        onChange?(CGFloat(exp2(doubleValue)))
+        // A tab switch can rebind the toolbar while AppKit is still delivering
+        // actions from the previous document's mouse tracking loop.
+        if let workspace, (isEditing && documentID != workspace.currentID)
+            || (mouseDownDocumentID != nil && mouseDownDocumentID != workspace.currentID) {
+            setEditing(false)
+            bind(to: workspace, zoom: workspace.current.session.zoom)
+            return
+        }
+        let zoom = CGFloat(exp2(doubleValue))
+        if isEditing, let session = workspace?.current.session, let track = session.trackCanvasZoom {
+            trackingSession = session
+            track(zoom)
+        } else {
+            onChange?(zoom)
+        }
         updatePercentage()
     }
 
     override func mouseDown(with event: NSEvent) {
+        mouseDownDocumentID = workspace?.currentID
         setEditing(true)
-        defer { setEditing(false) }
+        defer {
+            mouseDownDocumentID = nil
+            setEditing(false)
+        }
         super.mouseDown(with: event)
     }
 
     func setEditing(_ editing: Bool) {
+        guard editing != isEditing else { return }
         isEditing = editing
-        if editing { showPercentage() }
-        else if let panel = percentagePanel {
+        if editing { showPercentage(); return }
+        let session = trackingSession
+        trackingSession = nil
+        session?.endCanvasZoom?()
+        if let panel = percentagePanel {
             panel.parent?.removeChildWindow(panel)
             panel.orderOut(nil)
         }

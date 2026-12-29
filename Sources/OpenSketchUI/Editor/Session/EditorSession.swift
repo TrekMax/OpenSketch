@@ -71,6 +71,8 @@ import OpenSketchCore
     var canZoomToFrame: Bool { zoomTargetAvailable?(.frame) == true }
     var zoomCanvas: ((CGFloat) -> Void)?
     var setCanvasZoom: ((CGFloat) -> Void)?
+    @ObservationIgnored var trackCanvasZoom: ((CGFloat) -> Void)?
+    @ObservationIgnored var endCanvasZoom: (() -> Void)?
     @ObservationIgnored var activateZoomTool: (() -> Void)?
     var pathEditingRequest: UUID?
     var clipEditingTarget: UUID?

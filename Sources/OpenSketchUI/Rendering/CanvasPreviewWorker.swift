@@ -8,6 +8,9 @@ struct CanvasPreviewRequest: Codable, Sendable, Equatable {
     let scale: CGFloat
     let grid: Bool
     let dark: Bool
+    // For a settled zoom, bounds are the viewport surface in points.
+    // Use the same transform and one contiguous bitmap as CanvasArtwork.
+    var viewportPan: CGPoint? = nil
 
     // Reserve padding for rounding and antialiasing before sizing a very large page.
     // Both sides derive the pixel count independently. Never trust an input byte count.
@@ -15,6 +18,13 @@ struct CanvasPreviewRequest: Codable, Sendable, Equatable {
         guard !bounds.isEmpty, !bounds.isInfinite,
               [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY].allSatisfy({ abs($0) < 1e12 }),
               zoom > 0, zoom <= 1024, scale > 0, scale <= 16 else { return nil }
+        if let viewportPan {
+            let w = ceil(bounds.width * scale), h = ceil(bounds.height * scale)
+            guard (CanvasZoomRange.minimum...CanvasZoomRange.maximum).contains(zoom),
+                  abs(viewportPan.x) < 1e12, abs(viewportPan.y) < 1e12,
+                  max(w, h) <= 16384, w * h <= 16_000_000 else { return nil }
+            return Layout(origin: .zero, density: zoom * scale, width: Int(w), height: Int(h))
+        }
         let side = max(bounds.width, bounds.height)
         let density = min(zoom * scale, 8186 / side, sqrt(23_880_000 / (bounds.width * bounds.height)))
         guard density > 0, density.isFinite else { return nil }
@@ -67,7 +77,7 @@ public enum CanvasPreviewWorker {
             // activation policy can be set. Offscreen drawing needs only a graphics context.
             let cache = CanvasRenderCache(), filters = FilterRenderer.Cache()
             cache.update(page)
-            let band = min(1536, 3_000_000 / layout.width)
+            let band = request.viewportPan == nil ? min(1536, 3_000_000 / layout.width) : layout.height
             for y in stride(from: 0, to: layout.height, by: band) {
                 try autoreleasepool {
                     let rows = min(band, layout.height - y)
@@ -79,11 +89,15 @@ public enum CanvasPreviewWorker {
                                             bytesPerRow: layout.rowBytes, space: space,
                                             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
                           let pixels = c.data else { throw CocoaError(.fileWriteUnknown) }
-                    let scale = layout.density / request.zoom
+                    let scale = request.viewportPan == nil ? layout.density / request.zoom : request.scale
                     c.translateBy(x: 0, y: CGFloat(height))
                     c.scaleBy(x: scale, y: -scale)
-                    let key = CanvasArtwork.Key(page: page, bounds: c.boundingBoxOfClipPath,
-                        pan: CGPoint(x: -layout.origin.x / scale, y: -(layout.origin.y + CGFloat(top)) / scale),
+                    if request.viewportPan != nil {
+                        c.translateBy(x: -request.bounds.minX, y: -request.bounds.minY)
+                    }
+                    let pan = request.viewportPan ?? CGPoint(x: -layout.origin.x / scale,
+                                                            y: -(layout.origin.y + CGFloat(top)) / scale)
+                    let key = CanvasArtwork.Key(page: page, bounds: c.boundingBoxOfClipPath, pan: pan,
                         zoom: request.zoom, grid: request.grid, scale: scale, appearance: appearance.name)
                     appearance.performAsCurrentDrawingAppearance {
                         NSGraphicsContext.saveGraphicsState()
@@ -116,7 +130,7 @@ final class CanvasPreviewJob: Sendable {
                     let image = autoreleasepool { try? run(page, request: request, executable: executable) }
                     continuation.resume(returning: image)
                 }
-                worker.qualityOfService = .utility
+                worker.qualityOfService = request.viewportPan == nil ? .utility : .userInitiated
                 worker.stackSize = 8 * 1024 * 1024
                 worker.start()
             }
@@ -143,7 +157,7 @@ final class CanvasPreviewJob: Sendable {
         guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { return nil }
         process.executableURL = executable
         process.arguments = [CanvasPreviewWorker.argument, try JSONEncoder().encode(request).base64EncodedString()]
-        process.qualityOfService = .utility
+        process.qualityOfService = request.viewportPan == nil ? .utility : .userInitiated
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

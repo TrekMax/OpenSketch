@@ -91,9 +91,43 @@ import OpenSketchCore
 
     func discard() { cached = nil; lastPan = nil; history.removeAll(); edges.removeAll() }
 
-    // Keep a guard band for local pans. A fitted page already has all of
-    // its artwork in the image, so it only needs the original viewport.
-    private func surface(for key: Key, content: CGRect?) -> CGRect {
+    func hasExactSurface(_ key: Key) -> Bool {
+        guard let old = cached, old.key.page == key.page, old.key.omittedBranch == nil,
+              let offset = key.translation(from: old.key) else { return false }
+        return old.key.bounds.offsetBy(dx: offset.x, dy: offset.y).contains(key.bounds)
+    }
+
+    /// Pan tiles may be newer than the viewport history. Flatten only when
+    /// the last displayed viewport was not contained in the cached surface.
+    func capturePan(_ key: Key, travel: CanvasTravelPreview) -> CanvasZoomImage? {
+        guard !hasExactSurface(key), key.omittedBranch == nil, travel.isReady || !edges.isEmpty else { return nil }
+        var copied = false
+        let image = raster(key.bounds, scale: key.scale) { c in
+            copied = travel.draw(key, into: c)
+            if !copied, let base = cached, !edges.isEmpty, let offset = key.translation(from: base.key) {
+                copied = extend(base, by: offset, in: key, into: c, allowGrowth: false, render: { _ in })
+            }
+        }
+        guard copied, let image else { return nil }
+        return CanvasZoomImage(image: image, source: key)
+    }
+
+    /// Always sample the original pixels, never an enlarged intermediate.
+    func zoomSource(for key: Key) -> CanvasZoomImage? {
+        guard let old = cached, old.key.page == key.page, old.key.appearance == key.appearance,
+              old.key.grid == key.grid, old.key.omittedBranch == nil, key.omittedBranch == nil else { return nil }
+        return CanvasZoomImage(image: old.image, source: old.key)
+    }
+
+    func install(_ image: CGImage, for key: Key, surface: CGRect) {
+        var source = key
+        source.bounds = surface
+        discard()
+        promote(Preview(key: source, viewport: key.bounds, image: image, coversPage: false), retaining: nil)
+    }
+
+    // Leave the same guard band on an asynchronous zoom result as on a cold pan.
+    func surface(for key: Key, content: CGRect?) -> CGRect {
         let view = key.bounds
         if let content, view.contains(content) { return view }
         guard key.omittedBranch == nil, key.scale.rounded() == key.scale else { return view }

@@ -218,39 +218,71 @@ import OpenSketchCore
     }
 
     static func anisotropic(_ image: CGImage, sigmaX: Double, sigmaY: Double) -> CGImage? {
-        let width=image.width,height=image.height
-        guard let bitmap=CGContext(data:nil,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,space:image.colorSpace ?? srgb,bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue) else{return nil}
-        bitmap.draw(image,in:CGRect(x:0,y:0,width:width,height:height))
-        guard let data=bitmap.data else{return nil}
-        var pixels=Array(UnsafeBufferPointer(start:data.assumingMemoryBound(to:UInt8.self),count:width*height*4)).map(Float.init)
-        for (sigma,horizontal) in [(sigmaX,true),(sigmaY,false)] where sigma>0 {
-            // Three box convolutions approximate a Gaussian; sliding windows
-            // keep work linear in pixel count instead of blur radius.
-            let ideal=sqrt(4*sigma*sigma+1)
-            var lower=Int(floor(ideal));if lower.isMultiple(of:2){lower-=1};lower=max(1,lower)
-            let upper=lower+2
-            let m=Int(((12*sigma*sigma-3*Double(lower*lower)-12*Double(lower)-9)/(-4*Double(lower)-4)).rounded())
+        let width = image.width, height = image.height
+        guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: image.colorSpace ?? srgb,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue), let data = bitmap.data else { return nil }
+        bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        // Process premultiplied RGBA together and alternate two buffers across all six passes.
+        typealias Pixel = SIMD4<Float>
+        let bytes = data.assumingMemoryBound(to: SIMD4<UInt8>.self)
+        var pixels = [Pixel](repeating: .zero, count: width * height)
+        for i in pixels.indices { pixels[i] = Pixel(bytes[i]) }
+        var scratch = [Pixel](repeating: .zero, count: pixels.count)
+        for (sigma, horizontal) in [(sigmaX, true), (sigmaY, false)] where sigma > 0 {
+            // Three odd-width boxes approximate the Gaussian. Transparent samples
+            // beyond either edge contribute zero, but still count in the divisor.
+            let ideal = sqrt(4 * sigma * sigma + 1)
+            var lower = Int(floor(ideal))
+            if lower.isMultiple(of: 2) { lower -= 1 }
+            lower = max(1, lower)
+            let count = Int(((12 * sigma * sigma - 3 * Double(lower * lower) - 12 * Double(lower) - 9)
+                / (-4 * Double(lower) - 4)).rounded())
             for pass in 0..<3 {
-                let radius=((pass<m ? lower:upper)-1)/2
-                if radius==0{continue}
-                var output=[Float](repeating:0,count:pixels.count)
-                let lines=horizontal ? height:width, count=horizontal ? width:height
-                for line in 0..<lines { for channel in 0..<4 {
-                    func index(_ p:Int)->Int{horizontal ? (line*width+p)*4+channel:(p*width+line)*4+channel}
-                    var sum:Float=0
-                    for p in 0...min(radius,count-1){sum+=pixels[index(p)]}
-                    for p in 0..<count {
-                        output[index(p)]=sum/Float(radius*2+1)
-                        if p-radius>=0{sum-=pixels[index(p-radius)]}
-                        if p+radius+1<count{sum+=pixels[index(p+radius+1)]}
+                let radius = (lower - 1) / 2 + (pass < count ? 0 : 1)
+                if radius == 0 { continue }
+                let divisor = Float(2 * radius + 1)
+                if horizontal {
+                    for row in stride(from: 0, to: pixels.count, by: width) {
+                        var sum = Pixel.zero
+                        for x in 0...min(radius, width - 1) { sum += pixels[row + x] }
+                        for x in 0..<width {
+                            scratch[row + x] = sum / divisor
+                            if x >= radius { sum -= pixels[row + x - radius] }
+                            if x + radius + 1 < width { sum += pixels[row + x + radius + 1] }
+                        }
                     }
-                } }
-                pixels=output
+                } else {
+                    // Advance every column together to stream contiguous rows.
+                    // Subtract before adding, preserving the scalar Float order.
+                    var sums = [Pixel](repeating: .zero, count: width)
+                    for y in 0...min(radius, height - 1) {
+                        for x in 0..<width { sums[x] += pixels[y * width + x] }
+                    }
+                    for y in 0..<height {
+                        for x in 0..<width { scratch[y * width + x] = sums[x] / divisor }
+                        if y >= radius {
+                            let row = (y - radius) * width
+                            for x in 0..<width { sums[x] -= pixels[row + x] }
+                        }
+                        if y + radius + 1 < height {
+                            let row = (y + radius + 1) * width
+                            for x in 0..<width { sums[x] += pixels[row + x] }
+                        }
+                    }
+                }
+                swap(&pixels, &scratch)
             }
         }
-        let bytes=data.assumingMemoryBound(to:UInt8.self)
-        for i in pixels.indices{bytes[i]=UInt8(min(255,max(0,pixels[i].rounded())))}
+        // Round only once. Contiguous scalar conversion avoids Swift's per-lane
+        // saturating SIMD conversion overhead on large images.
+        let output = data.assumingMemoryBound(to: UInt8.self)
+        pixels.withUnsafeBytes { raw in
+            let channels = raw.bindMemory(to: Float.self)
+            for i in channels.indices {
+                output[i] = UInt8(min(255, max(0, channels[i].rounded())))
+            }
+        }
         return bitmap.makeImage()
     }
-
 }
