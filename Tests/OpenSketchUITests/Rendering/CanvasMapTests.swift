@@ -128,3 +128,23 @@ import OpenSketchCore
         #expect(map.renderCount == 1 && map.isHidden)
     }
 }
+
+extension CanvasMapTests {
+    @Test func precisePanDefersAnUnfinishedThumbnailButKeepsTheViewportLive() async throws {
+        let fixture = CanvasNavigationTests()
+        let prefs = CanvasMapPreferences(defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        let (_, view, window) = fixture.host([fixture.board], preferences: prefs)
+        defer { window.contentView = nil; window.close() }
+        let map = try #require(view.overview)
+        let initial = map.viewport
+        let wheel = try CanvasScrollTests().scroll(.pixel, x: -4, y: 2)
+        for _ in 0..<5 {
+            view.scrollWheel(with: wheel)
+            try await Task.sleep(for: .milliseconds(15))
+        }
+        #expect(!map.isHidden && map.viewport != initial)
+        #expect(map.renderCount == 0)
+        for _ in 0..<100 where map.renderCount == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(map.renderCount == 1)
+    }
+}

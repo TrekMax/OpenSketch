@@ -874,6 +874,7 @@ struct CanvasHost: NSViewRepresentable {
         let unit = event.hasPreciseScrollingDeltas ? CGSize(width: 1, height: 1) : Self.wheelLineSize
         let dx = event.scrollingDeltaX * unit.width, dy = event.scrollingDeltaY * unit.height
         guard dx != 0 || dy != 0 else { return }
+        overview?.deferThumbnailForPan()
         session.finishInput?()
         session.pan = CGPoint(x: session.pan.x + dx, y: session.pan.y + dy)
     }

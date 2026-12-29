@@ -47,13 +47,17 @@ import OpenSketchCore
                 return (source, [view.intersection(bounds)])
             }
 
-            // The first pan after editing can grow all four edges. Keep
-            // strips disjoint so diagonal movement never paints a corner twice.
+            return (source, Self.exposed(in: bounds, coveredBy: overlap))
+        }
+
+        /// Non-overlapping strips also give the dot grid tight iteration bounds.
+        static func exposed(in bounds: CGRect, coveredBy overlap: CGRect) -> [CGRect] {
+            guard !overlap.isEmpty else { return [bounds] }
             let (left, rightPart) = bounds.divided(atDistance: overlap.minX - bounds.minX, from: .minXEdge)
             let (right, middle) = rightPart.divided(atDistance: bounds.maxX - overlap.maxX, from: .maxXEdge)
             let (top, _) = middle.divided(atDistance: overlap.minY - bounds.minY, from: .minYEdge)
             let (bottom, _) = middle.divided(atDistance: bounds.maxY - overlap.maxY, from: .maxYEdge)
-            return (source, [left, right, top, bottom])
+            return [left, right, top, bottom]
         }
     }
 
@@ -198,12 +202,13 @@ import OpenSketchCore
         if !rect.contains(viewport), let background {
             // The entire page is cached. Only the canvas and its grid can
             // appear outside this image, even after a very long pan.
-            output.saveGState()
-            output.addRect(viewport)
-            output.addRect(rect)
-            output.clip(using: .evenOdd)
-            background(output)
-            output.restoreGState()
+            let overlap = viewport.intersection(rect)
+            for strip in Key.exposed(in: viewport, coveredBy: overlap) where !strip.isEmpty {
+                output.saveGState()
+                output.clip(to: strip)
+                background(output)
+                output.restoreGState()
+            }
         }
         if rect.intersects(viewport) { blit(source, at: rect, into: output) }
     }

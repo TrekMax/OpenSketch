@@ -234,3 +234,35 @@ extension CanvasPanCacheTests {
         #expect(try render() == initial)
     }
 }
+
+extension CanvasPanCacheTests {
+    @Test func fittedPageOnlyVisitsExposedBackgroundStrips() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 400, height: 260)
+        let output = try context(bounds.size)
+        let cache = CanvasArtwork()
+        let page = DesignPage(nodes: [])
+        let content = CGRect(x: 20, y: 20, width: 300, height: 200)
+        for offset in [CGPoint.zero, CGPoint(x: -4, y: 2), CGPoint(x: 21.5, y: -8),
+                       CGPoint(x: 1, y: 0), CGPoint(x: 600, y: 50)] {
+            let key = CanvasArtwork.Key(page: page, bounds: bounds, pan: offset,
+                                        zoom: 740.0 / 2423, grid: true, scale: 2, appearance: .aqua)
+            var regions = [CGRect]()
+            let success = cache.draw(key, into: output, contentBounds: content, background: { c in
+                regions.append(c.boundingBoxOfClipPath)
+                CanvasView.drawBackground(key, in: c)
+            }) { c in
+                #expect(offset == .zero)
+                CanvasView.drawBackground(key, in: c)
+            }
+            try #require(success)
+            // A single L-shaped clip has a full-size bounding box and visits every grid point.
+            let covered = max(0, bounds.width - abs(offset.x)) * max(0, bounds.height - abs(offset.y))
+            let visited = regions.reduce(CGFloat.zero) { $0 + $1.width * $1.height }
+            #expect(visited == bounds.width * bounds.height - covered)
+            let reference = try context(bounds.size)
+            CanvasView.drawBackground(key, in: reference)
+            let bytes = output.bytesPerRow * output.height
+            #expect(memcmp(output.data!, reference.data!, bytes) == 0, "Grid seam at \(offset)")
+        }
+    }
+}

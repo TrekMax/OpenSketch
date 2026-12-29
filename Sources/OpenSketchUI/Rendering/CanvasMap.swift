@@ -41,6 +41,7 @@ import OpenSketchCore
     private var extent = CGRect.null
     private var thumbnail: CGImage?
     private var pending: Task<Void, Never>?
+    private var resumeAfterPan: ContinuousClock.Instant?
     private(set) var renderCount = 0
     private enum Drag {
         case window(CGPoint)
@@ -70,12 +71,19 @@ import OpenSketchCore
     private func discard() {
         pending?.cancel()
         pending = nil
+        resumeAfterPan = nil
         drag = nil
         clicked = nil
         page = nil
         thumbnail = nil
         extent = .null
         isHidden = true
+    }
+
+    // Keep the viewport interactive while giving scroll events priority over
+    // the thumbnail. A new event moves one deadline, without restarting work.
+    func deferThumbnailForPan() {
+        if pending != nil { resumeAfterPan = .now + .milliseconds(100) }
     }
 
     @objc private func changed() { update() }
@@ -92,10 +100,16 @@ import OpenSketchCore
             pending?.cancel()
             if switching { extent = CanvasRenderer.bounds(page: current) }
             pending = Task { @MainActor [weak self] in
-                if !switching { try? await Task.sleep(for: .milliseconds(140)) }
+                // Leave the first display interval available for input on a new page.
+                // Edits keep the longer debounce so a drag builds just one thumbnail.
+                try? await Task.sleep(for: .milliseconds(switching ? 16 : 140))
                 guard !Task.isCancelled else { return }
                 let box = switching ? self?.extent ?? .null : CanvasRenderer.bounds(page: current)
-                guard let image = await CanvasMap.render(current, in: box), !Task.isCancelled else { return }
+                let rendered = await self?.render(current, in: box)
+                guard !Task.isCancelled else { return }
+                self?.pending = nil
+                self?.resumeAfterPan = nil
+                guard let image = rendered else { return }
                 self?.extent = box
                 self?.thumbnail = image
                 self?.renderCount += 1
@@ -114,7 +128,7 @@ import OpenSketchCore
 
     // Limit stored pixels independently of the zoom and document extent.
     // Yield between roots, never while an AppKit drawing context is installed.
-    private static func render(_ page: DesignPage, in box: CGRect) async -> CGImage? {
+    private func render(_ page: DesignPage, in box: CGRect) async -> CGImage? {
         guard !box.isEmpty, !box.isInfinite else { return nil }
         let scale = min(336 / box.width, 224 / box.height)
         guard scale.isFinite, scale > 0,
@@ -128,6 +142,11 @@ import OpenSketchCore
         let cache = FilterRenderer.Cache()
         var start = ContinuousClock.now
         for node in page.nodes where node.isVisible {
+            while let deadline = resumeAfterPan, deadline > .now {
+                do { try await Task.sleep(until: deadline, clock: .continuous) }
+                catch { return nil }
+                start = .now
+            }
             guard !Task.isCancelled else { return nil }
             autoreleasepool {
                 NSGraphicsContext.saveGraphicsState()
@@ -136,7 +155,9 @@ import OpenSketchCore
                 CanvasRenderer.draw(node, in: c, filters: cache)
             }
             if start.duration(to: .now) > .milliseconds(5) {
-                await Task.yield()
+                // A yield alone can immediately resume on the main actor before
+                // AppKit has a chance to dispatch the next scroll event.
+                try? await Task.sleep(for: .milliseconds(1))
                 start = .now
             }
         }
