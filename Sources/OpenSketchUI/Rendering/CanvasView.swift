@@ -891,6 +891,7 @@ struct CanvasHost: NSViewRepresentable {
         draftBranch.insert(id)
         inputStorage = storage
         view.commitEditing = { [weak self] in self?.finishText(commit: true) }
+        view.markedTextChanged = { [weak self] in self?.updateTextPreview() }
         view.delegate = self
         view.setAccessibilityIdentifier("editor.inlineText")
         view.setAccessibilityLabel(L10n.text("编辑文字，Command Return 完成，Escape 取消"))
@@ -908,7 +909,12 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     func textDidChange(_ notification: Notification) {
-        guard let editor, let id = textID, notification.object as? NSTextView === editor,
+        guard notification.object as? NSTextView === editor else { return }
+        updateTextPreview()
+    }
+
+    private func updateTextPreview() {
+        guard let editor, let id = textID,
               let node = session.node(id), let index = session.document.pages.firstIndex(where: { $0.id == session.pageID })
         else { return }
         // Keep the draft in its original stacking order. Masking, backdrop

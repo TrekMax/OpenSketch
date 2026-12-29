@@ -2,13 +2,21 @@ import AppKit
 import Observation
 
 enum AppearanceMode: String, CaseIterable {
-    case system, light, dark
+    case light, dark, system
 
     @MainActor var title: String {
         switch self {
-        case .system: L10n.text("跟随系统")
-        case .light: L10n.text("亮色")
-        case .dark: L10n.text("暗色")
+        case .light: L10n.text("浅色")
+        case .dark: L10n.text("深色")
+        case .system: L10n.text("自动")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .light: "sun.max"
+        case .dark: "moon"
+        case .system: "circle.lefthalf.filled"
         }
     }
 }

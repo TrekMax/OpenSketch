@@ -11,7 +11,7 @@ import OpenSketchCore
 
 extension DesignNode {
     // Use model data rather than matching user-editable or localized names.
-    var layerSymbol: String {
+    var specializedLayerSymbol: String? {
         if componentDefinitionID != nil { return "diamond" }
         if isExportSlice { return "scissors" }
         if mask != nil { return "square.dashed.inset.filled" }
@@ -26,6 +26,6 @@ extension DesignNode {
         }
         // Separators in Sketch kits are often filled rectangles.
         if kind == .rectangle, frame.height <= 4, frame.width >= max(8, frame.height * 8) { return "minus" }
-        return kind.layerSymbol
+        return nil
     }
 }

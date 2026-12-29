@@ -3,6 +3,52 @@ import Testing
 @testable import OpenSketchUI
 
 @MainActor struct TitlebarTests {
+    @Test func appearanceControlShowsAndChangesTheSharedMode() async throws {
+        let controller = makeControllerWithToolbar()
+        let window = try #require(controller.window)
+        let previous = NSApp.appearance
+        let saved = UserDefaults.standard.object(forKey: "appearanceMode")
+        defer {
+            window.close()
+            NSApp.appearance = previous
+            UserDefaults.standard.set(saved, forKey: "appearanceMode")
+        }
+        let toolbar = try #require(window.toolbar)
+        let ids = toolbar.items.map(\.itemIdentifier.rawValue)
+        let index = try #require(ids.firstIndex(of: "view.appearance"))
+        let plugin = try #require(ids.firstIndex(of: "plugin.manager"))
+        #expect(index < plugin && ids[..<index].contains(NSToolbarItem.Identifier.flexibleSpace.rawValue))
+        let control = try #require(toolbar.items[index].view as? NSPopUpButton)
+        let menu = try #require(control.menu)
+        #expect(control.imagePosition == .imageOnly)
+        #expect(control.selectedItem?.representedObject as? String == controller.appearance.mode.rawValue)
+        #expect(control.accessibilityLabel() == L10n.text("外观"))
+        #expect(menu.items.map(\.title) == ["浅色", "深色", "自动"].map { L10n.text($0) })
+        let document = controller.session.document
+        let choices: [(AppearanceMode, String)] = [(.light, "sun.max"), (.dark, "moon"), (.system, "circle.lefthalf.filled")]
+        for (mode, symbol) in choices {
+            let choice = try #require(menu.items.first { $0.representedObject as? String == mode.rawValue })
+            let expectedIcon = try #require(NSImage(systemSymbolName: symbol, accessibilityDescription: nil))
+            menu.performActionForItem(at: menu.index(of: choice))
+            await settleLayout(in: window)
+            #expect(controller.appearance.mode == mode)
+            #expect(control.selectedItem === choice)
+            let displayedIcon = try #require(control.image)
+            #expect(displayedIcon.tiffRepresentation == expectedIcon.tiffRepresentation)
+            #expect(control.toolTip?.contains(choice.title) == true)
+            #expect(controller.session.document == document)
+            #expect(!controller.session.isDirty)
+        }
+        #expect(NSApp.appearance == nil)
+        // Changing the same preference from Settings must also refresh the toolbar.
+        let settings = SettingsWindowController(appearance: controller.appearance)
+        defer { settings.close() }
+        settings.appearance.mode = .dark
+        await settleLayout(in: window)
+        #expect(control.selectedItem?.representedObject as? String == "dark")
+        #expect(control.toolTip?.contains(L10n.text("深色")) == true)
+    }
+
     @Test func toolbarFitsTheOpenDocumentsAndReturnsSpaceWhenClosing() async throws {
         let controller = makeControllerWithToolbar()
         let window = try #require(controller.window)

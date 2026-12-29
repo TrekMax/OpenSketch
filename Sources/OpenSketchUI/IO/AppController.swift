@@ -140,14 +140,7 @@ import OpenSketchCore
         add(view, L10n.text("重置地图位置"), #selector(resetMap(_:)))
         view.addItem(.separator())
         let appearanceItem = NSMenuItem(title: L10n.text("外观"), action: nil, keyEquivalent: "")
-        let appearanceMenu = NSMenu(title: L10n.text("外观"))
-        for mode in AppearanceMode.allCases {
-            let item = NSMenuItem(title: mode.title, action: #selector(changeAppearance(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = mode.rawValue
-            appearanceMenu.addItem(item)
-        }
-        appearanceItem.submenu = appearanceMenu
+        appearanceItem.submenu = makeAppearanceMenu()
         view.addItem(appearanceItem)
         NSApp.nextResponder = self
     }
@@ -187,8 +180,11 @@ import OpenSketchCore
         return switch menuItem.action { case #selector(undo(_:)): activeTextEditor.map { $0.undoManager?.canUndo ?? false } ?? session.canUndo; case #selector(redo(_:)): activeTextEditor.map { $0.undoManager?.canRedo ?? false } ?? session.history.canRedo; case #selector(copy(_:)), #selector(duplicate(_:)), #selector(delete(_:)): !session.roots.isEmpty; default: true }
     }
 
-    // Leave room for window controls, toolbar groups and a draggable gap.
-    var maximumDocumentTabsWidth: CGFloat { min(660, max(168, (window?.frame.width ?? 1280) - 630)) }
+    // Reserve the 36 pt appearance button and its 8 pt gap alongside the existing controls.
+    var maximumDocumentTabsWidth: CGFloat {
+        let reservedWidth: CGFloat = 630 + 36 + 8
+        return min(660, max(168, (window?.frame.width ?? 1280) - reservedWidth))
+    }
 
     func makeDocumentTabs() -> DocumentTabsView {
         DocumentTabsView(workspace: workspace, maximumWidth: maximumDocumentTabsWidth, select: { [weak self] id in
@@ -205,7 +201,8 @@ import OpenSketchCore
 
     public func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
         [.init("document.new"), .space, .init("document.tabs"), .flexibleSpace,
-         .init("plugin.manager"), .space, .init("view.zoomSlider"), .init("view.zoomIn"), .init("view.zoomOut")]
+         .init("view.appearance"), .space, .init("plugin.manager"), .space,
+         .init("view.zoomSlider"), .init("view.zoomIn"), .init("view.zoomOut")]
     }
 
     public func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -234,6 +231,15 @@ import OpenSketchCore
             host.safeAreaRegions = []
             host.setFrameSize(host.fittingSize)
             item.view = host
+        case "view.appearance":
+            let button = NSPopUpButton(frame: .zero, pullsDown: false)
+            button.bezelStyle = .texturedRounded
+            button.imagePosition = .imageOnly
+            (button.cell as? NSPopUpButtonCell)?.arrowPosition = .noArrow
+            button.setAccessibilityIdentifier(identifier.rawValue)
+            item.view = button
+            configureAppearanceMenu(for: item)
+            observeAppearance(for: item)
         case "plugin.manager":
             item.label = L10n.text("插件管理器")
             item.toolTip = L10n.text("打开插件管理器")

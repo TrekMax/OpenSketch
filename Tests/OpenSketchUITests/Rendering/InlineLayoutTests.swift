@@ -136,6 +136,101 @@ import OpenSketchCore
         #expect(session.selected?.text == label.text)
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func composingPinyinShowsGlyphsBeforeCandidateSelection(darkPaper: Bool, darkUI: Bool) throws {
+        let paper: RGBAColor = darkPaper ? .black : .white
+        let ink: RGBAColor = darkPaper ? .white : .black
+        let background = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 320, height: 120),
+                                    style: NodeStyle(fill: paper))
+        let label = DesignNode(kind: .text, frame: CGRect(x: 24, y: 24, width: 260, height: 48),
+                               style: NodeStyle(fill: ink), text: "输入文本", fontSize: 24)
+        let session = EditorSession(document: DesignDocument(pages: [DesignPage(nodes: [background, label])]))
+        session.pan = .zero
+        let (window, canvas) = host(session)
+        defer { window.close() }
+        window.appearance = NSAppearance(named: darkUI ? .darkAqua : .aqua)
+        canvas.beginText(label.id)
+        let editor = try #require(canvas.editor)
+        let insertion = NSRange(location: NSNotFound, length: 0)
+        let before = try image(canvas)
+        editor.setMarkedText("ce", selectedRange: NSRange(location: 2, length: 0), replacementRange: insertion)
+        let first = try image(canvas)
+        let text = NSAttributedString(string: "ce'shi", attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue,
+                                                                    .foregroundColor: paper.nsColor,
+                                                                    .backgroundColor: paper.nsColor])
+        editor.setMarkedText(text, selectedRange: NSRange(location: text.length, length: 0),
+                             replacementRange: insertion)
+        try #require(editor.hasMarkedText())
+        #expect(editor.string == label.text + text.string)
+        let updated = try image(canvas)
+        #expect(Bool(first != updated && first != before))
+        let manager = try #require(editor.layoutManager)
+        let container = try #require(editor.textContainer)
+        let range = manager.glyphRange(forCharacterRange: editor.markedRange(), actualCharacterRange: nil)
+        let rect = manager.boundingRect(forGlyphRange: range, in: container).insetBy(dx: 4, dy: 5)
+        let sample = canvas.convert(rect, from: editor)
+        let bitmap = try #require(canvas.bitmapImageRepForCachingDisplay(in: sample))
+        canvas.cacheDisplay(in: sample, to: bitmap)
+        var visible = 0
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide {
+                let color = try #require(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                if abs(color.greenComponent - paper.green) > 0.6 { visible += 1 }
+            }
+        }
+        let area = bitmap.pixelsWide * bitmap.pixelsHigh
+        #expect(visible > area / 20 && visible < area / 2)
+        #expect(session.node(label.id)?.text == label.text)
+        editor.setMarkedText("", selectedRange: .init(location: 0, length: 0), replacementRange: insertion)
+        let cancelled = try image(canvas)
+        #expect(Bool(cancelled == before))
+        canvas.finishText(commit: false)
+        #expect(!session.isDirty && !session.canUndo)
+    }
+
+    @Test func editingDoesNotDoublePaintTranslucentEmoji() throws {
+        let label = DesignNode(kind: .text, frame: CGRect(x: 24, y: 24, width: 260, height: 48),
+                               style: NodeStyle(fill: .black, opacity: 0.5), text: "👩🏽‍💻 你好")
+        let session = EditorSession(document: DesignDocument(pages: [DesignPage(nodes: [label])]))
+        let (window, canvas) = host(session)
+        defer { window.close() }
+        let plain = try image(canvas)
+        canvas.beginText(label.id)
+        let editing = try image(canvas)
+        #expect(Bool(plain == editing))
+        canvas.finishText(commit: false)
+    }
+
+    @Test func choosingAnIMECandidateReplacesThePreviewInOneEdit() throws {
+        let label = DesignNode(kind: .text, frame: CGRect(x: 24, y: 24, width: 260, height: 48), text: "输入文本")
+        let session = EditorSession(document: DesignDocument(pages: [DesignPage(nodes: [label])]))
+        let (window, canvas) = host(session)
+        defer { window.close() }
+        canvas.beginText(label.id, selectingPlaceholder: true)
+        let editor = try #require(canvas.editor)
+        let markedText = NSAttributedString(string: "ce'shi", attributes: [.underlineStyle: NSUnderlineStyle.single.rawValue])
+        let insertion = NSRange(location: NSNotFound, length: 0)
+        editor.setMarkedText(markedText, selectedRange: NSRange(location: markedText.length, length: 0), replacementRange: insertion)
+        try #require(editor.hasMarkedText())
+        let marked = try image(canvas)
+        editor.unmarkText()
+        let raw = try image(canvas)
+        #expect(Bool(marked != raw), "The input method's underline should distinguish the active composition")
+        editor.selectAll(nil)
+        editor.setMarkedText(markedText, selectedRange: NSRange(location: markedText.length, length: 0), replacementRange: insertion)
+        editor.insertText("测试", replacementRange: insertion)
+        #expect(!editor.hasMarkedText())
+        #expect(editor.string == "测试")
+        #expect(session.node(label.id)?.text == label.text && !session.canUndo)
+        let chosen = try image(canvas)
+        canvas.finishText(commit: true)
+        let committed = try image(canvas)
+        #expect(Bool(chosen == committed))
+        #expect(session.node(label.id)?.text == "测试")
+        session.undo()
+        #expect(session.node(label.id)?.text == label.text && !session.canUndo)
+    }
+
     @Test func rotatedTextInputAndMarkedTextStayOverTheGlyphs() throws {
         let label = DesignNode(kind:.text,frame:CGRect(x:60,y:55,width:160,height:56),
                                rotation:25, text:"预览", fontSize:18)

@@ -117,8 +117,9 @@ import OpenSketchCore
         controller.window.setContentSize(CGSize(width: 980, height: 700))
         for _ in 0..<5 { controller.workspace.newDocument() }
         let toolbar = NSToolbar(identifier: "workspace-budget-test")
-        var occupiedWidth: CGFloat = 2 * 16 // Allow for both system group spacers.
-        for identifier in controller.toolbarDefaultItemIdentifiers(toolbar) where identifier != .flexibleSpace && identifier != .space {
+        let identifiers = controller.toolbarDefaultItemIdentifiers(toolbar)
+        var occupiedWidth = CGFloat(identifiers.filter { $0 == .space }.count) * 16
+        for identifier in identifiers where identifier != .flexibleSpace && identifier != .space {
             let item = try #require(controller.toolbar(toolbar, itemForItemIdentifier: identifier, willBeInsertedIntoToolbar: true))
             let view = try #require(item.view)
             view.layoutSubtreeIfNeeded()

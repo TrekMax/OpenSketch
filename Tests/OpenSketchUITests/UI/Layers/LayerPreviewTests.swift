@@ -124,6 +124,41 @@ import OpenSketchCore
         }
     }
 
+    private func expectCapitalT(_ image: NSImage) throws {
+        // A capital T has a broad top bar and a single narrow, centered stem.
+        let bitmap = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+        let width = bitmap.pixelsWide, height = bitmap.pixelsHigh
+        func ink(at y: Int) -> [Int] {
+            (0..<width).filter { (bitmap.colorAt(x: $0, y: y)?.alphaComponent ?? 0) > 0.35 }
+        }
+        #expect((0..<(height / 3)).contains { ink(at: $0).count * 3 >= 2 * width })
+        let stem = ink(at: height * 2 / 3)
+        #expect(!stem.isEmpty && stem.allSatisfy { abs(2 * $0 + 1 - width) <= width / 4 })
+    }
+
+    @Test func textLayerShowsASingleCapitalTWithSelectionTint() throws {
+        let session = EditorSession()
+        let node = DesignNode(name: "标题", kind: .text)
+        let cell = LayerTreeCell(frame: CGRect(x: 0, y: 0, width: 220, height: 26))
+        let item = LayerTreeItem(node: node)
+        cell.configure(item: item, session: session)
+        let image = try #require(cell.imageView?.image)
+        #expect(image.isTemplate)
+        try expectCapitalT(image)
+        #expect(cell.imageView?.contentTintColor == .secondaryLabelColor)
+        session.selection = [node.id]
+        cell.configure(item: item, session: session)
+        #expect(cell.imageView?.contentTintColor == .white)
+        #expect(cell.textField?.stringValue == node.name)
+    }
+
+    @Test(arguments: ["zh-Hans", "en"])
+    func textToolKeepsCapitalTAcrossLanguages(language: String) throws {
+        let renderer = ImageRenderer(content: EditorTool.text.icon.environment(\.locale, Locale(identifier: language)))
+        renderer.scale = 2
+        try expectCapitalT(#require(renderer.nsImage))
+    }
+
     @Test func distinctIconsForSpecializedLayersAndReusedCells() throws {
         let session = EditorSession()
         let cell = LayerTreeCell(frame: CGRect(x: 0, y: 0, width: 220, height: 26))

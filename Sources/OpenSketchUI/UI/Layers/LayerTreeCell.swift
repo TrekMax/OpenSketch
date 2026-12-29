@@ -83,8 +83,8 @@ import OpenSketchCore
         name.font = .systemFont(ofSize: 13, weight: node.kind == .frame && node.stackLayout == nil ? .semibold : .regular)
         name.stringValue = node.name.isEmpty ? node.kind.layerTitle : node.name
         name.setAccessibilityIdentifier("layer.\(node.id)")
-        icon.image = NSImage(systemSymbolName: node.layerSymbol, accessibilityDescription: nil)
-            ?? NSImage(systemSymbolName: node.kind.layerSymbol, accessibilityDescription: nil)
+        icon.image = node.specializedLayerSymbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+            ?? node.kind.layerIcon
         name.toolTip = name.stringValue
         visibility.image = NSImage(systemSymbolName: node.isVisible ? "eye" : "eye.slash", accessibilityDescription: nil)
         visibility.setAccessibilityLabel(node.isVisible ? L10n.text("隐藏图层") : L10n.text("显示图层"))

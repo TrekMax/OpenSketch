@@ -2,14 +2,13 @@ import SwiftUI
 
 struct AppearanceChoiceView: View {
     @Bindable var appearance: AppAppearance
-    private let choices: [(AppearanceMode, String)] = [(.light, "浅色"), (.dark, "深色"), (.system, "自动")]
 
     var body: some View {
         HStack(alignment: .top, spacing: 20) {
             Text(L10n.text("外观")).font(.system(size: 14, weight: .medium)).padding(.top, 4)
             Spacer(minLength: 12)
             HStack(spacing: 12) {
-                ForEach(choices, id: \.0) { mode, title in
+                ForEach(AppearanceMode.allCases, id: \.self) { mode in
                     Button { appearance.mode = mode } label: {
                         VStack(spacing: 6) {
                             AppearanceThumbnail(mode: mode)
@@ -20,13 +19,13 @@ struct AppearanceChoiceView: View {
                                 .padding(4)
                                 .overlay(RoundedRectangle(cornerRadius: 12)
                                     .strokeBorder(appearance.mode == mode ? Color.blue : .clear, lineWidth: 3))
-                            Text(L10n.text(title))
+                            Text(mode.title)
                                 .font(.system(size: 13, weight: appearance.mode == mode ? .semibold : .regular))
                                 .foregroundStyle(appearance.mode == mode ? Color.primary : .secondary)
                         }.contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.text(title))
+                    .accessibilityLabel(mode.title)
                     .accessibilityAddTraits(appearance.mode == mode ? .isSelected : [])
                     .accessibilityIdentifier("settings.appearance.\(mode.rawValue)")
                 }

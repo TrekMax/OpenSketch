@@ -4,11 +4,34 @@ import OpenSketchCore
 /// The canvas paints the glyphs, including live changes, exactly once.
 /// TextKit provides selection, insertion point, IME and accessibility.
 private final class InputLayoutManager: NSLayoutManager {
-    override func drawGlyphs(forGlyphRange glyphsToShow: NSRange, at origin: NSPoint) {}
+    // Suppress only the duplicate ink, leaving AppKit's composition underlines intact.
+    override func showCGGlyphs(_ glyphs: UnsafePointer<CGGlyph>, positions: UnsafePointer<CGPoint>,
+                               count: Int, font: NSFont, textMatrix: CGAffineTransform,
+                               attributes: [NSAttributedString.Key: Any], in context: CGContext) {}
 }
 
 @MainActor final class InlineTextView: NSTextView {
     var commitEditing: (() -> Void)?
+    var markedTextChanged: (() -> Void)?
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        // An IME's opaque background would cover the ink painted by the canvas.
+        // Keep its clause boundaries and underline styles, using the layer's color.
+        var composition = string
+        if let input = string as? NSAttributedString {
+            let text = NSMutableAttributedString(attributedString: input)
+            let range = NSRange(location: 0, length: text.length)
+            text.removeAttribute(.backgroundColor, range: range)
+            text.removeAttribute(.foregroundColor, range: range)
+            text.addAttribute(.underlineColor, value: insertionPointColor ?? .textColor, range: range)
+            composition = text
+        }
+        super.setMarkedText(composition, selectedRange: selectedRange, replacementRange: replacementRange)
+        // AppKit can defer textDidChange until the input method commits a candidate.
+        // Paint the current composition through the same canvas draft as normal edits.
+        markedTextChanged?()
+    }
+
     private func commitsEditing(_ event: NSEvent) -> Bool {
         !hasMarkedText() && event.modifierFlags.contains(.command) && (event.keyCode == 36 || event.keyCode == 76)
     }
@@ -36,7 +59,9 @@ private final class InputLayoutManager: NSLayoutManager {
         view.isAutomaticDashSubstitutionEnabled = false
         view.usesAdaptiveColorMappingForDarkAppearance = false
         view.selectedTextAttributes = [.backgroundColor: EditorPalette.accent.withAlphaComponent(0.25)]
-        view.insertionPointColor = (node.style.fill ?? .black).nsColor
+        let ink = (node.style.fill ?? .black).nsColor
+        view.insertionPointColor = ink
+        view.markedTextAttributes = [.underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: ink]
         view.typingAttributes = TextLayout.attributes(node)
         container.widthTracksTextView = false
         container.heightTracksTextView = false

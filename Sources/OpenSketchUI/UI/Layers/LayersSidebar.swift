@@ -82,15 +82,17 @@ struct LayersSidebar: View {
 }
 
 extension NodeKind {
-    var layerSymbol: String {
+    @MainActor var layerIcon: NSImage? {
+        let symbol: String
         switch self {
-        case .group: "folder"
-        case .frame: "rectangle.dashed"
-        case .rectangle: "rectangle"
-        case .ellipse: "circle"
-        case .text: "textformat"
-        case .path: "point.topleft.down.curvedto.point.bottomright.up"
+        case .group: symbol = "folder"
+        case .frame: symbol = "rectangle.dashed"
+        case .rectangle: symbol = "rectangle"
+        case .ellipse: symbol = "circle"
+        case .text: return EditorTool.textIcon
+        case .path: symbol = "point.topleft.down.curvedto.point.bottomright.up"
         }
+        return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
     }
     @MainActor var layerTitle: String {
         switch self {
