@@ -328,6 +328,7 @@
 "线宽" = "Stroke Width";
 "编组" = "Group";
 "编组包含填充、描边或不透明度效果" = "The group has a fill, stroke, or opacity effect";
+"拖动画布选框调整编组尺寸" = "Drag the selection bounds on the canvas to resize this group";
 "编组尺寸只读" = "Group size is read-only";
 "编辑" = "Edit";
 "编辑文字，Command Return 完成，Escape 取消" = "Edit text. Command Return to finish, Escape to cancel";

@@ -322,11 +322,13 @@ struct PathInspectorState: Equatable {
         document.updateNode(id: id, onPageAt: index, change)
     }
     func beginGesture() { gestureStart = document; history.begin(document: document) }
-    func commitGesture() {
+    func commitGesture(transformedRoots: Set<UUID> = []) {
         if let before = gestureStart, before != document {
             reconcileSVGContainerResizes(from: before)
-            do { document = try StackLayoutEngine.reconciling(document, from: before, validation: &editValidation) }
-            catch { document = before }
+            do {
+                document = try StackLayoutEngine.reconciling(document, from: before, validation: &editValidation,
+                                                            transformedRoots: transformedRoots)
+            } catch { document = before }
         }
         history.commit(document: document); gestureStart = nil
     }
@@ -525,6 +527,15 @@ extension DesignNode {
 
     mutating func syncSVGScale() {
         guard isSVGContainer, let base = svgContainerBaseSize, base.width > 0, base.height > 0 else { return }
-        affineTransform = frame.size == base ? nil : [frame.width / base.width, 0, 0, frame.height / base.height, 0, 0]
+        let sx = frame.width / base.width, sy = frame.height / base.height
+        if let v = affineTransform, v.count == 6, v[1] != 0 || v[2] != 0 || v[0] < 0 || v[3] < 0 {
+            // A selection scaled across rotated axes can carry shear or a
+            // reflection. Resize each basis vector without losing its direction.
+            let x = hypot(v[0], v[1]), y = hypot(v[2], v[3])
+            guard x > 0, y > 0 else { return }
+            affineTransform = [v[0] / x * sx, v[1] / x * sx, v[2] / y * sy, v[3] / y * sy, v[4], v[5]]
+        } else {
+            affineTransform = frame.size == base ? nil : [sx, 0, 0, sy, 0, 0]
+        }
     }
 }

@@ -302,21 +302,26 @@ import OpenSketchCore
         #expect(!session.history.isEditing)
     }
 
-    @Test func frameChildrenRemainDirectlySelectableAndGroupsCannotResize() throws {
+    @Test func frameChildrenRemainDirectlySelectableAndGroupsResizeTheirContents() throws {
         let child = DesignNode(kind: .rectangle, frame: CGRect(x: 10, y: 10, width: 30, height: 30))
         let frame = DesignNode(kind: .frame, frame: CGRect(x: 20, y: 20, width: 100, height: 100), children: [child])
         let session = EditorSession(document: DesignDocument(pages: [DesignPage(nodes: [frame])]))
         #expect(session.canvasSelectionTarget(child.id, direct: false) == child.id)
         session.document.pages[0].nodes[0].kind = .group
         session.selection = [frame.id]
-        let original = session.document.node(id: frame.id)?.frame.size
+        let original = session.document
         let fixture = makeCanvas(session)
         defer { fixture.window.close() }
         fixture.canvas.mouseDown(with: try mouse(.leftMouseDown, at: CGPoint(x: 120, y: 120), canvas: fixture.canvas))
-        #expect(fixture.canvas.resizing == nil)
+        #expect(fixture.canvas.resizing != nil)
         fixture.canvas.mouseDragged(with: try mouse(.leftMouseDragged, at: CGPoint(x: 150, y: 150), canvas: fixture.canvas))
         fixture.canvas.mouseUp(with: try mouse(.leftMouseUp, at: CGPoint(x: 150, y: 150), canvas: fixture.canvas))
-        #expect(session.document.node(id: frame.id)?.frame.size == original)
+        #expect(session.selected?.frame == CGRect(x: 20, y: 20, width: 130, height: 130))
+        let transform = try #require(SceneGeometry.worldTransform(id: child.id, in: session.page))
+        let size = try #require(session.node(child.id)?.frame.size)
+        #expect(CGRect(origin: .zero, size: size).applying(transform) == CGRect(x: 33, y: 33, width: 39, height: 39))
+        session.undo()
+        #expect(session.document == original && !session.canUndo)
     }
 
     @Test func contextMenusUseTheClickedRowOrPreserveItsMultiSelection() {
@@ -330,7 +335,7 @@ import OpenSketchCore
         #expect(session.selection == [ids[0], ids[1]])
     }
 
-    @Test func selectedGroupDoesNotDrawAResizeHandle() throws {
+    @Test func emptyGroupDoesNotDrawAResizeHandle() throws {
         let group = DesignNode(kind: .group, frame: CGRect(x: 20, y: 20, width: 100, height: 100))
         let session = EditorSession(document: DesignDocument(pages: [DesignPage(nodes: [group])]))
         session.grid = false

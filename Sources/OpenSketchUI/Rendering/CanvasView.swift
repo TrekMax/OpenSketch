@@ -19,7 +19,7 @@ struct CanvasHost: NSViewRepresentable {
     var creation: UUID?
     private var creationTool: EditorTool?
     private var textCreationTool: EditorTool?
-    var transformBoxCache: (page: DesignPage, box: CanvasTransformBox)?
+    var transformBoxCache: (page: DesignPage, selection: Set<UUID>, box: CanvasTransformBox)?
     var resizing: CanvasTransformDrag? {
         didSet {
             if (resizing == nil) != (oldValue == nil) { window?.invalidateCursorRects(for: self) }
@@ -250,7 +250,7 @@ struct CanvasHost: NSViewRepresentable {
         defer { lastViewport = state }
         let damage = renderCache.update(session.page)
         if let cached = transformBoxCache,
-           cached.box.node.id != session.selected?.id || cached.page != session.page { transformBoxCache = nil }
+           cached.selection != session.selection || cached.page != session.page { transformBoxCache = nil }
         if penOutline != nil, lastViewport != state || damage?.isNull != true { showPathHover(nil) }
         if !canHover || lastViewport != state || damage?.isNull != true { clearHover() }
         guard lastViewport == state, let damage else { needsDisplay = true; return }
@@ -403,19 +403,30 @@ struct CanvasHost: NSViewRepresentable {
         textOverlay?.draw(in: c)
         if showsPixelGrid { drawPixelGrid(in: c) }
         if canHover { hover?.draw(in: c, zoom: session.zoom) }
-        for id in session.selection {
-            if offsetPreview != nil || pathEdit?.ids.contains(id) == true || (pen != nil && id == creation) { continue }
-            guard let geometry = CanvasRenderer.selectionGeometry(id: id, page: textPreview ?? key.page) else { continue }
+        let draft = textID.flatMap { CanvasRenderer.selectionGeometry(id: $0, page: textPreview ?? key.page) }
+        if let box = selectionBox(geometry: draft) {
             c.saveGState()
-            for clip in geometry.clips { c.addPath(clip); c.clip() }
+            for clip in box.clips { c.addPath(clip); c.clip() }
             c.setStrokeColor(EditorPalette.accent.cgColor)
-            let box = selectionBox(geometry: geometry)
-            c.setLineWidth((box == nil ? 1.5 : 1) / session.zoom)
-            var transform = geometry.transform
-            c.addPath(CGPath(rect: box?.rect ?? geometry.localBounds, transform: &transform))
+            c.setLineWidth(1 / session.zoom)
+            var transform = box.world
+            c.addPath(CGPath(rect: box.rect, transform: &transform))
             c.strokePath()
-            if let box { drawTransformCorners(box, in: c) }
+            drawTransformHandles(box, in: c)
             c.restoreGState()
+        } else {
+            for id in session.selection {
+                if offsetPreview != nil || pathEdit?.ids.contains(id) == true || (pen != nil && id == creation) { continue }
+                guard let geometry = CanvasRenderer.selectionGeometry(id: id, page: textPreview ?? key.page) else { continue }
+                c.saveGState()
+                for clip in geometry.clips { c.addPath(clip); c.clip() }
+                c.setStrokeColor(EditorPalette.accent.cgColor)
+                c.setLineWidth(1.5 / session.zoom)
+                var transform = geometry.transform
+                c.addPath(CGPath(rect: geometry.localBounds, transform: &transform))
+                c.strokePath()
+                c.restoreGState()
+            }
         }
         drawContainerDrag(in: c)
         drawPrecision(in: c)
@@ -427,7 +438,7 @@ struct CanvasHost: NSViewRepresentable {
         if canHover { measurement?.draw(in: self, context: c) }
         if session.page.nodes.isEmpty { (L10n.text("开始设计\n选择上方工具，然后在画布中拖动") as NSString).draw(in: CGRect(x: 40, y: 35, width: 340, height: 70), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor.secondaryLabelColor]) }
         drawZoomMarquee(in: c)
-        drawRotationBadge()
+        drawTransformBadge()
     }
     override func menu(for event: NSEvent) -> NSMenu? {
         cancelZoomTool()
@@ -486,7 +497,10 @@ struct CanvasHost: NSViewRepresentable {
         session.finishInput?(); window?.makeFirstResponder(self)
         let p = point; start = p; creation = nil; creationTool = nil; resizing = nil
         if session.tool == .select {
-            if event.clickCount < 2, let drag = transformHit(at: p, flags: event.modifierFlags) {
+            if event.clickCount < 2, var drag = transformHit(at: p, flags: event.modifierFlags) {
+                if drag.box.roots.count > 1 {
+                    drag.selection = CanvasSelectionTransform(roots: drag.box.roots, session: session)
+                }
                 resizing = drag
                 session.beginGesture()
                 needsDisplay = true
@@ -559,7 +573,9 @@ struct CanvasHost: NSViewRepresentable {
             pen = nil
             needsDisplay = true
         } else if start != nil {
-            session.commitGesture()
+            // Ordinary frames still use their layout constraints on resize.
+            let transformed = resizing?.box.node.kind == .group ? resizing?.box.roots : nil
+            session.commitGesture(transformedRoots: transformed ?? [])
         }
         guides = []
         clearContainerDrag()
@@ -623,7 +639,11 @@ struct CanvasHost: NSViewRepresentable {
             if pen != nil {
                 finishGesture(cancelPen: true)
             } else if start != nil {
-                session.cancelGesture(); start = nil; creation = nil; resizing = nil
+                session.cancelGesture()
+                if let drag = resizing, drag.selection != nil {
+                    transformBoxCache = (session.page, session.selection, drag.box)
+                }
+                start = nil; creation = nil; resizing = nil
                 finishCreation(tool: creationTool); creationTool = nil
             }
             clearContainerDrag()

@@ -44,9 +44,11 @@ struct PenSnapping {
     private var page: DesignPage?
     private var viewport = CGRect.null
     var indicator: CGPoint?
+    private var excluded = Set<UUID>()
 
-    mutating func prepare(page: DesignPage, viewport: CGRect) {
-        guard self.page != page || self.viewport != viewport else { return }
+    mutating func prepare(page: DesignPage, viewport: CGRect, excluding roots: Set<UUID> = []) {
+        guard self.page != page || self.viewport != viewport || excluded != roots else { return }
+        excluded = roots
         self.page = page
         self.viewport = viewport
         x.references.removeAll(keepingCapacity: true)
@@ -57,9 +59,17 @@ struct PenSnapping {
     }
 
     private mutating func visit(_ nodes: [DesignNode], parent: CGAffineTransform, clip: CGRect) {
-        for node in nodes where node.isVisible {
+        for node in nodes where node.isVisible && !excluded.contains(node.id) {
             let world = SceneGeometry.localTransform(for: node).concatenating(parent)
-            let box = CGRect(origin: .zero, size: node.localEditingSize).applying(world).intersection(clip)
+            var local = CGRect(origin: .zero, size: node.localEditingSize)
+            if !excluded.isEmpty, node.kind == .path {
+                local = SceneGeometry.cgPath(for: node.path).boundingBoxOfPath
+            }
+            var visible = clip
+            if !excluded.isEmpty, let mask = node.clip {
+                visible = visible.intersection(SceneGeometry.cgPath(for: mask.path).boundingBoxOfPath.applying(world))
+            }
+            let box = local.applying(world).intersection(visible)
             if box.intersects(viewport) {
                 for value in [box.minX, box.midX, box.maxX] {
                     x.references.append(.init(coordinate: value, low: box.minY, high: box.maxY))
@@ -68,7 +78,7 @@ struct PenSnapping {
                     y.references.append(.init(coordinate: value, low: box.minX, high: box.maxX))
                 }
             }
-            if node.kind == .path, box.intersects(viewport) {
+            if excluded.isEmpty, node.kind == .path, box.intersects(viewport) {
                 for command in node.path.commands {
                     let point: CGPoint
                     switch command {
@@ -81,9 +91,40 @@ struct PenSnapping {
                 }
             }
             guard !node.children.isEmpty else { continue }
-            let childClip = node.kind == .frame && node.clipsContent ? box : clip
+            let childClip = node.kind == .frame && node.clipsContent ? box : visible
             if childClip.intersects(viewport) { visit(node.children, parent: world, clip: childClip) }
         }
+    }
+
+    /// A side or a constrained diagonal has one degree of freedom. Measure
+    /// the correction along that axis, not just the distance to a guide.
+    func resizeMatch(at point: CGPoint, along direction: CGSize?, tolerance: CGFloat) -> (CGSize, [SnapGuide]) {
+        // Ignore round-off on the stationary axis of a 90° rotation.
+        let threshold = direction.map { hypot($0.width, $0.height) * 1e-10 } ?? 0
+        let useX = direction.map { abs($0.width) > threshold } ?? true
+        let useY = direction.map { abs($0.height) > threshold } ?? true
+        let h = useX ? x.nearest(point.x, tolerance: tolerance) : nil
+        let v = useY ? y.nearest(point.y, tolerance: tolerance) : nil
+        guard h != nil || v != nil else { return (.zero, []) }
+        let dx = (h?.coordinate ?? point.x) - point.x
+        let dy = (v?.coordinate ?? point.y) - point.y
+        var correction = CGSize(width: dx, height: dy)
+        if let d = direction {
+            let xStep = h != nil ? dx / d.width : CGFloat.infinity
+            let yStep = v != nil ? dy / d.height : CGFloat.infinity
+            let step = abs(xStep) <= abs(yStep) ? xStep : yStep
+            guard step.isFinite, abs(step) * hypot(d.width, d.height) <= tolerance else { return (.zero, []) }
+            correction = CGSize(width: step * d.width, height: step * d.height)
+        }
+        var guides = [SnapGuide]()
+        let px = point.x + correction.width, py = point.y + correction.height
+        if let h, abs(px - h.coordinate) < 1e-7 {
+            guides.append(.init(start: .init(x: px, y: min(py, h.low)), end: .init(x: px, y: max(py, h.high))))
+        }
+        if let v, abs(py - v.coordinate) < 1e-7 {
+            guides.append(.init(start: .init(x: min(px, v.low), y: py), end: .init(x: max(px, v.high), y: py)))
+        }
+        return (correction, guides)
     }
 
     func match(_ point: CGPoint, origin: CGPoint?, constrained: Bool, draft: [CanvasPen.Anchor],

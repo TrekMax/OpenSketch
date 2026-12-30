@@ -4,11 +4,27 @@ import OpenSketchCore
 /// The editable outline excludes shadows, stroke width and off-curve controls.
 /// Both the overlay and the pointer use this same local rectangle.
 struct CanvasTransformBox {
-    enum Corner: CaseIterable {
-        case topLeft, topRight, bottomLeft, bottomRight
+    enum Handle {
+        case topLeft, topRight, bottomLeft, bottomRight, top, bottom, left, right
 
-        var x: CGFloat { self == .topLeft || self == .bottomLeft ? -1 : 1 }
-        var y: CGFloat { self == .topLeft || self == .topRight ? -1 : 1 }
+        static let corners: [Self] = [.topLeft, .topRight, .bottomLeft, .bottomRight]
+        static let edges: [Self] = [.left, .right, .top, .bottom]
+
+        var x: CGFloat {
+            switch self {
+            case .topLeft, .bottomLeft, .left: -1
+            case .topRight, .bottomRight, .right: 1
+            default: 0
+            }
+        }
+        var y: CGFloat {
+            switch self {
+            case .topLeft, .topRight, .top: -1
+            case .bottomLeft, .bottomRight, .bottom: 1
+            default: 0
+            }
+        }
+        var isEdge: Bool { x == 0 || y == 0 }
 
         func point(in rect: CGRect, opposite: Bool = false) -> CGPoint {
             let factor: CGFloat = opposite ? -0.5 : 0.5
@@ -20,12 +36,24 @@ struct CanvasTransformBox {
     let rect: CGRect
     let world: CGAffineTransform
     let clips: [CGPath]
+    // Multiple roots share a transient frame in page coordinates. This
+    // proxy is never added to the document or the history.
+    let roots: Set<UUID>
+
+    init(frame: DesignNode, roots: Set<UUID>) {
+        node = frame
+        self.roots = roots
+        rect = CGRect(origin: .zero, size: frame.frame.size)
+        world = SceneGeometry.localTransform(for: frame)
+        clips = []
+    }
 
     init?(node: DesignNode, geometry: CanvasRenderer.SelectionGeometry) {
         world = geometry.transform
         let determinant = world.a * world.d - world.b * world.c
         guard determinant.isFinite, determinant != 0, node.frame.width > 0, node.frame.height > 0 else { return nil }
         self.node = node
+        roots = [node.id]
         clips = geometry.clips
         var bounds = CGRect(origin: .zero, size: node.localEditingSize)
         if node.kind == .path {
@@ -37,38 +65,66 @@ struct CanvasTransformBox {
     }
 
     func hit(at point: CGPoint, zoom: CGFloat, command: Bool) -> CanvasTransformDrag? {
-        var nearest: Corner?
+        var nearest: Handle?
         var distance: CGFloat = 19
-        for corner in Corner.allCases {
-            let p = corner.point(in: rect).applying(world)
+        for handle in Handle.corners {
+            let p = handle.point(in: rect).applying(world)
             let d = hypot(p.x - point.x, p.y - point.y) * zoom
             if d < distance, clips.allSatisfy({ $0.contains(p) }) {
-                nearest = corner
+                nearest = handle
                 distance = d
             }
         }
-        guard let corner = nearest else { return nil }
-        let local = point.applying(world.inverted())
-        if distance <= 6 {
-            // Preserve a draggable interior even when the handles overlap.
-            guard !rect.insetBy(dx: rect.width / 4, dy: rect.height / 4).contains(local) else { return nil }
-            return CanvasTransformDrag(box: self, corner: corner, rotating: false)
+        let inverse = world.inverted()
+        let local = point.applying(inverse)
+        // Reserve the middle of tiny objects for moving them.
+        guard !rect.insetBy(dx: rect.width / 4, dy: rect.height / 4).contains(local) else { return nil }
+        if let handle = nearest, distance <= 6 {
+            return CanvasTransformDrag(box: self, handle: handle, rotating: false)
         }
+        if !rect.isEmpty {
+            // Distance to the transformed line, measured normal to it in
+            // screen points. This also handles a sheared or reflected parent.
+            var closest: Handle?
+            var best: CGFloat = 4
+            for edge in Handle.edges {
+                var p = edge.point(in: rect)
+                let d: CGFloat
+                if edge.x == 0 {
+                    guard (rect.minX...rect.maxX).contains(local.x) else { continue }
+                    p.x = local.x
+                    d = abs(local.y - p.y) * zoom / hypot(inverse.b, inverse.d)
+                } else {
+                    guard (rect.minY...rect.maxY).contains(local.y) else { continue }
+                    p.y = local.y
+                    d = abs(local.x - p.x) * zoom / hypot(inverse.a, inverse.c)
+                }
+                if d <= best, clips.allSatisfy({ $0.contains(p.applying(world)) }) {
+                    closest = edge
+                    best = d
+                }
+            }
+            if let closest { return CanvasTransformDrag(box: self, handle: closest, rotating: false) }
+        }
+        guard let handle = nearest else { return nil }
         guard !command else { return nil }
-        let p = corner.point(in: rect)
-        guard rect.width == 0 || (local.x - p.x) * corner.x >= 0,
-              rect.height == 0 || (local.y - p.y) * corner.y >= 0 else { return nil }
-        return CanvasTransformDrag(box: self, corner: corner, rotating: true)
+        let p = handle.point(in: rect)
+        guard rect.width == 0 || (local.x - p.x) * handle.x >= 0,
+              rect.height == 0 || (local.y - p.y) * handle.y >= 0 else { return nil }
+        return CanvasTransformDrag(box: self, handle: handle, rotating: true)
     }
 }
 
 /// All samples use the mouse-down geometry. Reapplying a scale to the
-/// preceding preview would compound rounding and move the stationary corner.
+/// preceding preview would compound rounding and move the stationary handle.
 struct CanvasTransformDrag {
     let box: CanvasTransformBox
-    let corner: CanvasTransformBox.Corner
+    let handle: CanvasTransformBox.Handle
     let rotating: Bool
     var pointer: CGPoint?
+    var selection: CanvasSelectionTransform?
+    var references: PenSnapping?
+    var preview: DesignNode?
 
     func transformed(from down: CGPoint, to point: CGPoint, flags: NSEvent.ModifierFlags) -> DesignNode {
         let original = box.node
@@ -100,13 +156,16 @@ struct CanvasTransformDrag {
             let size = original.frame.size
             node.frame.size = resized(by: motion, proportional: flags.contains(.shift))
             guard node.frame.size != size else { return original }
-            anchor = centered ? center : corner.point(in: rect, opposite: true)
+            anchor = centered ? center : handle.point(in: rect, opposite: true)
             if node.isSVGContainer {
                 // The imported children keep their own coordinate system.
                 node.syncSVGScale()
             } else {
                 scale = CGAffineTransform(scaleX: node.frame.width / size.width, y: node.frame.height / size.height)
                 if node.kind == .path { node.path = original.path.mappedForJoin(by: scale) }
+                if node.kind == .group, !node.children.isEmpty {
+                    node.children = original.children.map { $0.transformedInParent(by: scale) }
+                }
             }
         }
         // localTransform rotates around the frame midpoint, which itself
@@ -121,14 +180,14 @@ struct CanvasTransformDrag {
         return node
     }
 
-    private func resized(by motion: CGSize, proportional: Bool) -> CGSize {
+    func resized(by motion: CGSize, proportional: Bool) -> CGSize {
         let rect = box.rect, size = box.node.frame.size
         // Imported layers can be smaller than one point. Do not force them
         // up to one on the first drag, especially at extreme zoom.
         let minimum = CGSize(width: min(1, size.width), height: min(1, size.height))
         if proportional, rect.width > 0, rect.height > 0 {
             // Project onto the visible diagonal, including any SVG or parent scale.
-            let diagonal = CGSize(width: rect.width * corner.x, height: rect.height * corner.y).applying(box.world)
+            let diagonal = CGSize(width: rect.width * handle.x, height: rect.height * handle.y).applying(box.world)
             let lengthSquared = diagonal.width * diagonal.width + diagonal.height * diagonal.height
             let ratio = 1 + (motion.width * diagonal.width + motion.height * diagonal.height) / lengthSquared
             let lower = max(minimum.width / size.width, minimum.height / size.height)
@@ -138,9 +197,36 @@ struct CanvasTransformDrag {
         // A straight path can have zero extent on one axis. Its editable
         // frame still has a minimum size but only the other axis can stretch.
         let delta = motion.applying(box.world.inverted())
-        let dx = rect.width == 0 ? 0 : delta.width * corner.x * size.width / rect.width
-        let dy = rect.height == 0 ? 0 : delta.height * corner.y * size.height / rect.height
+        let dx = rect.width == 0 ? 0 : delta.width * handle.x * size.width / rect.width
+        let dy = rect.height == 0 ? 0 : delta.height * handle.y * size.height / rect.height
         return CGSize(width: min(1e7, max(minimum.width, size.width + dx)),
                       height: min(1e7, max(minimum.height, size.height + dy)))
+    }
+}
+
+extension CanvasTransformDrag {
+    /// Match the actual moving handle, including an off-center grab and the
+    /// Shift projection. Option doubles size changes but not handle travel.
+    func snapped(from down: CGPoint, to point: CGPoint, flags: NSEvent.ModifierFlags,
+                 references: PenSnapping, tolerance: CGFloat) -> (CGPoint, [SnapGuide]) {
+        let factor: CGFloat = flags.contains(.option) ? 2 : 1
+        let proportional = flags.contains(.shift)
+        let initial = handle.point(in: box.rect)
+        let diagonal = CGSize(width: box.rect.width * handle.x, height: box.rect.height * handle.y)
+        func position(at pointer: CGPoint) -> CGPoint {
+            let motion = CGSize(width: (pointer.x - down.x) * factor, height: (pointer.y - down.y) * factor)
+            let size = resized(by: motion, proportional: proportional)
+            let x = initial.x + diagonal.width * (size.width / box.node.frame.width - 1) / factor
+            let y = initial.y + diagonal.height * (size.height / box.node.frame.height - 1) / factor
+            return CGPoint(x: x, y: y).applying(box.world)
+        }
+        let direction = handle.isEdge || proportional || box.rect.isEmpty ? diagonal.applying(box.world) : nil
+        let (delta, guides) = references.resizeMatch(at: position(at: point), along: direction, tolerance: tolerance)
+        guard !guides.isEmpty else { return (point, []) }
+        let target = CGPoint(x: point.x + delta.width, y: point.y + delta.height)
+        let final = position(at: target)
+        return (target, guides.filter {
+            $0.start.x == $0.end.x ? abs(final.x - $0.start.x) < 1e-7 : abs(final.y - $0.start.y) < 1e-7
+        })
     }
 }

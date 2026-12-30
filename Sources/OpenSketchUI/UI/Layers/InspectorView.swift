@@ -7,7 +7,7 @@ struct InspectorView: View {
 
     var sizeNotice: String? {
         guard let node = session.selected, !InspectorNumberProperty.width.canEdit(node) else { return nil }
-        return L10n.text("编组尺寸只读")
+        return node.children.isEmpty ? L10n.text("编组尺寸只读") : L10n.text("拖动画布选框调整编组尺寸")
     }
 
     private func number(_ property: InspectorNumberProperty, node: DesignNode) -> some View {

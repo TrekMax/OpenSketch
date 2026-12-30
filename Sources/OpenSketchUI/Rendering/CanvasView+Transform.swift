@@ -5,23 +5,30 @@ extension CanvasView {
     /// Hover may sample the same complex curve many times between redraws.
     /// Reuse its bounds until the page or the selected node changes.
     func selectionBox(geometry: CanvasRenderer.SelectionGeometry? = nil) -> CanvasTransformBox? {
-        guard pathEdit == nil, zoomTool == nil, offsetPreview == nil,
-              let node = session.selected, node.kind != .group || node.isSVGContainer,
-              session.editable(node.id) else { return nil }
+        guard pathEdit == nil, zoomTool == nil, offsetPreview == nil else { return nil }
         if let textID {
             // Draw the same outline during inline editing, including auto-width
             // drafts. Never cache draft geometry or intercept text input.
-            guard textID == node.id, let geometry, let editor else { return nil }
-            var draft = node
+            guard var draft = session.selected, textID == draft.id, let geometry, let editor else { return nil }
             draft.frame.size = editor.bounds.size
             return CanvasTransformBox(node: draft, geometry: geometry)
         }
-        guard session.tool == .select else { return nil }
+        guard session.tool == .select, !session.selection.isEmpty else { return nil }
         let page = session.page
-        if let cached = transformBoxCache, cached.box.node.id == node.id, cached.page == page { return cached.box }
-        guard let geometry = geometry ?? CanvasRenderer.selectionGeometry(id: node.id, page: page),
-              let box = CanvasTransformBox(node: node, geometry: geometry) else { return nil }
-        transformBoxCache = (page, box)
+        if let cached = transformBoxCache, cached.selection == session.selection, cached.page == page { return cached.box }
+        let roots = Set(session.roots)
+        let box: CanvasTransformBox
+        if roots.count > 1 {
+            guard let selection = CanvasSelectionTransform(roots: roots, session: session) else { return nil }
+            box = CanvasTransformBox(frame: DesignNode(kind: .group, frame: selection.bounds), roots: roots)
+        } else {
+            guard let id = roots.first, let node = session.node(id),
+                  node.kind != .group || node.isSVGContainer || !node.children.isEmpty,
+                  let geometry = geometry ?? CanvasRenderer.selectionGeometry(id: id, page: page),
+                  let single = CanvasTransformBox(node: node, geometry: geometry) else { return nil }
+            box = single
+        }
+        transformBoxCache = (page, session.selection, box)
         return box
     }
 
@@ -30,16 +37,39 @@ extension CanvasView {
     }
 
     func updateTransform(to point: CGPoint, flags: NSEvent.ModifierFlags) {
-        guard let drag = resizing, let start, session.gestureStart != nil else { return }
+        guard let drag = resizing, let start, let before = session.gestureStart else { return }
         if drag.rotating {
             if drag.pointer == nil, hypot(point.x - start.x, point.y - start.y) * session.zoom < 2 { return }
             let rect = drag.box.rect
             let pivot = CGPoint(x: rect.midX, y: rect.midY).applying(drag.box.world)
             guard hypot(point.x - pivot.x, point.y - pivot.y) * session.zoom >= 1 else { return }
         }
+        guard let index = before.pages.firstIndex(where: { $0.id == session.pageID }) else { return }
         resizing?.pointer = point
-        let changed = drag.transformed(from: start, to: point, flags: flags)
-        session.updateOnPage(changed.id) { $0 = changed }
+        var target = point
+        guides = []
+        if !drag.rotating, session.snapping, !flags.contains(.control), point != start {
+            if resizing?.references == nil {
+                var references = PenSnapping()
+                let viewport = bounds.insetBy(dx: -6, dy: -6).applying(screenTransform.inverted())
+                references.prepare(page: before.pages[index], viewport: viewport, excluding: drag.box.roots)
+                resizing?.references = references
+            }
+            if let references = resizing?.references {
+                (target, guides) = drag.snapped(from: start, to: point, flags: flags,
+                                                 references: references, tolerance: 6 / session.zoom)
+            }
+        }
+        let changed = drag.transformed(from: start, to: target, flags: flags)
+        resizing?.preview = changed
+        if let selection = drag.selection {
+            session.document.pages[index] = selection.applying(changed, from: drag.box, to: before.pages[index])
+            // Retain the oriented outline through mouse-up and the next drag.
+            let box = CanvasTransformBox(frame: changed, roots: drag.box.roots)
+            transformBoxCache = (session.page, session.selection, box)
+        } else {
+            session.updateOnPage(changed.id) { $0 = changed }
+        }
         needsDisplay = true
     }
 
@@ -55,23 +85,50 @@ extension CanvasView {
         }
     }
 
-    func drawTransformCorners(_ box: CanvasTransformBox, in c: CGContext) {
+    func drawTransformHandles(_ box: CanvasTransformBox, in c: CGContext) {
         let unit = 1 / session.zoom
         c.setLineWidth(unit)
         c.setStrokeColor(NSColor.white.cgColor)
         c.setFillColor(EditorPalette.accent.cgColor)
-        for corner in CanvasTransformBox.Corner.allCases {
+        for corner in CanvasTransformBox.Handle.corners {
             let p = corner.point(in: box.rect).applying(box.world)
             let frame = CGRect(x: p.x - 3.5 * unit, y: p.y - 3.5 * unit, width: 7 * unit, height: 7 * unit)
             c.addPath(CGPath(roundedRect: frame, cornerWidth: 1.5 * unit, cornerHeight: 1.5 * unit, transform: nil))
             c.drawPath(using: .fillStroke)
         }
+        guard !box.rect.isEmpty else { return }
+        for edge in CanvasTransformBox.Handle.edges {
+            let tangent = CGSize(width: edge.x == 0 ? box.rect.width : 0,
+                                 height: edge.y == 0 ? box.rect.height : 0).applying(box.world)
+            guard hypot(tangent.width, tangent.height) >= 36 * unit else { continue }
+            let p = edge.point(in: box.rect).applying(box.world)
+            c.saveGState()
+            c.translateBy(x: p.x, y: p.y)
+            c.rotate(by: atan2(tangent.height, tangent.width))
+            let frame = CGRect(x: -5 * unit, y: -2 * unit, width: 10 * unit, height: 4 * unit)
+            c.addPath(CGPath(roundedRect: frame, cornerWidth: 2 * unit, cornerHeight: 2 * unit, transform: nil))
+            c.drawPath(using: .fillStroke)
+            c.restoreGState()
+        }
     }
 
-    func drawRotationBadge() {
-        guard let drag = resizing, drag.rotating, let start, let angle = session.selected?.rotation else { return }
+    var transformLabel: String? {
+        guard let drag = resizing else { return nil }
+        let node = drag.preview ?? drag.box.node
+        if drag.rotating { return node.rotation.formatted(.number.locale(L10n.locale).precision(.fractionLength(0...1))) + "°" }
+        let format = FloatingPointFormatStyle<Double>.number.locale(L10n.locale).precision(.fractionLength(0...2))
+        var size = node.frame.size
+        if node.kind == .path {
+            size.width *= drag.box.rect.width / drag.box.node.frame.width
+            size.height *= drag.box.rect.height / drag.box.node.frame.height
+        }
+        return size.width.formatted(format) + " × " + size.height.formatted(format)
+    }
+
+    func drawTransformBadge() {
+        guard let drag = resizing, let start, let text = transformLabel else { return }
         let p = (drag.pointer ?? start).applying(screenTransform)
-        let label = (angle.formatted(.number.locale(L10n.locale).precision(.fractionLength(0...1))) + "°") as NSString
+        let label = text as NSString
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
             .foregroundColor: NSColor.white
@@ -93,8 +150,8 @@ extension CanvasTransformDrag {
 
     @MainActor var cursor: NSCursor {
         let t = box.world
-        let dx = corner.x * t.a + corner.y * t.c
-        let dy = corner.x * t.b + corner.y * t.d
+        let dx = handle.x * t.a + handle.y * t.c
+        let dy = handle.x * t.b + handle.y * t.d
         let direction = (Int((atan2(dy, dx) * 4 / CGFloat.pi).rounded()) + 8) % 8
         if !rotating {
             let positions: [NSCursor.FrameResizePosition] = [.right, .bottomRight, .bottom, .bottomLeft]

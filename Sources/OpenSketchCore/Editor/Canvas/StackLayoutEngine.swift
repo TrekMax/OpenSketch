@@ -10,24 +10,27 @@ public enum StackLayoutEngine {
     }
 
     package static func reconciling(_ document: DesignDocument, from previous: DesignDocument,
-                                    validation: inout DocumentCodec.EditValidation?) throws -> DesignDocument {
+                                    validation: inout DocumentCodec.EditValidation?,
+                                    transformedRoots: Set<UUID> = []) throws -> DesignDocument {
         var result = document
         for i in result.pages.indices {
             let old = previous.pages.first { $0.id == result.pages[i].id }
             guard old?.nodes != result.pages[i].nodes else { continue }
-            reconcile(&result.pages[i].nodes, previous: old?.nodes ?? [])
+            reconcile(&result.pages[i].nodes, previous: old?.nodes ?? [], transformedRoots: transformedRoots)
         }
         validation = try validation?.checking(result) ?? DocumentCodec.EditValidation(validating: result)
         return result
     }
 
-    private static func reconcile(_ nodes: inout [DesignNode], previous: [DesignNode]) {
+    private static func reconcile(_ nodes: inout [DesignNode], previous: [DesignNode], transformedRoots: Set<UUID>) {
         let reordered = nodes.count != previous.count || !zip(nodes, previous).allSatisfy { $0.id == $1.id }
         var indices: [UUID: Int] = [:]
         if reordered { for i in previous.indices { indices[previous[i].id] = i } }
         for i in nodes.indices {
             let old = reordered ? indices[nodes[i].id].map { previous[$0] } : previous[i]
-            guard old != nodes[i] else { continue }
+            // Canvas scaling has already mapped these subtrees. Reapplying
+            // pinning or stack layout here would move the children twice.
+            guard !transformedRoots.contains(nodes[i].id), old != nodes[i] else { continue }
             if nodes[i].stackLayout == nil, let size = old?.frame.size, size != nodes[i].frame.size {
                 let dx = nodes[i].frame.width - size.width, dy = nodes[i].frame.height - size.height
                 for j in nodes[i].children.indices {
@@ -39,7 +42,7 @@ public enum StackLayoutEngine {
                 }
             }
             let children = old?.children ?? []
-            if children != nodes[i].children { reconcile(&nodes[i].children, previous: children) }
+            if children != nodes[i].children { reconcile(&nodes[i].children, previous: children, transformedRoots: transformedRoots) }
             guard nodes[i].stackLayout != nil else { continue }
             if old?.stackLayout != nodes[i].stackLayout || old?.frame.size != nodes[i].frame.size ||
                 children.count != nodes[i].children.count || !zip(children, nodes[i].children).allSatisfy({
