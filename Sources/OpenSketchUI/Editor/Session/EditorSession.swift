@@ -2,6 +2,14 @@ import AppKit
 import Observation
 import OpenSketchCore
 
+struct PathInspectorState: Equatable {
+    let pathCount: Int
+    let pointCount: Int
+    let type: PathPointType?
+    let canContinue: Bool
+    var selectionOnly: Bool = false
+}
+
 @MainActor @Observable final class EditorSession {
     var document: DesignDocument
     @ObservationIgnored var editValidation: DocumentCodec.EditValidation?
@@ -33,23 +41,32 @@ import OpenSketchCore
     var snapping = true
     private enum PathHint: String {
         case drawing = "单击加点 · 拖出曲线 · Shift 每 45° 吸附 · 点击起点闭合 · Delete 撤回上个点 · Return 完成 · Esc 取消"
-        case editing = "单击线段加点 · Shift 取中点 · 双击节点切换平滑 · ⌘ 拖动单侧手柄 · Tab 切换节点 · Return 完成"
+        case editing = "单击线段加点 · X 只选点 · Shift 框选增减 · 1–4 节点类型 · ⌘ 拖动线段或手柄 · Return 完成"
+        case selection = "只选点 · 拖动框选 · Shift 框选增减 · 1–4 节点类型 · X 退出只选点"
+        case continuation = "单击空白处从端点续画 · 拖出曲线 · X 只选点 · Return 完成"
     }
     private var pathHint: PathHint?
+    private var activePathHint: PathHint? {
+        guard pathHint == .editing, let state = pathInspector else { return pathHint }
+        if state.selectionOnly { return .selection }
+        return state.canContinue ? .continuation : .editing
+    }
     func showPathEditingHint() { pathHint = .editing }
     func hidePathEditingHint() {
         if pathHint == .editing { pathHint = tool == .pen ? .drawing : nil }
     }
     var compactPathHint: String? {
-        switch pathHint {
+        switch activePathHint {
         case .drawing: L10n.text("单击加点 · 拖出曲线 · 点击起点闭合 · Return 完成")
-        case .editing: L10n.text("单击线段加点 · 双击节点切换平滑 · Return 完成")
+        case .editing: L10n.text("单击线段加点 · X 只选点 · 1–4 节点类型 · Return 完成")
+        case .selection: L10n.text("Shift 框选增减 · X 退出只选点")
+        case .continuation: L10n.text("单击空白处续画 · X 只选点")
         case nil: nil
         }
     }
     private var status = LocalizedMessage.key("拖动画布创建图形 · V 选择 / F 画板 / R 矩形 / O 椭圆 / P 钢笔 / T 文字")
     var message: String {
-        get { pathHint.map { L10n.text($0.rawValue) } ?? status.text() }
+        get { activePathHint.map { L10n.text($0.rawValue) } ?? status.text() }
         set { setMessage(.key(newValue)) }
     }
     func setMessage(_ message: LocalizedMessage) {
@@ -98,6 +115,21 @@ import OpenSketchCore
     @ObservationIgnored var endCanvasZoom: (() -> Void)?
     @ObservationIgnored var activateZoomTool: (() -> Void)?
     var pathEditingRequest: UUID?
+    var pathInspector: PathInspectorState?
+    @ObservationIgnored var setPathPointType: ((PathPointType) -> Void)?
+    @ObservationIgnored var continuePath: (() -> Void)?
+    @ObservationIgnored var togglePathSelection: (() -> Void)?
+    var canEditSelectedPaths: Bool {
+        !selection.isEmpty && selection.allSatisfy { node($0)?.kind == .path && editable($0) }
+    }
+
+    func editSelectedPaths() {
+        guard canEditSelectedPaths else { return }
+        finishInput?()
+        guard canEditSelectedPaths else { return }
+        // The canvas uses this ID as its entry point and retains the whole selection.
+        pathEditingRequest = selection.first
+    }
     var clipEditingTarget: UUID?
     var clipEditingPath: UUID?
     var maskEditingTarget: UUID?

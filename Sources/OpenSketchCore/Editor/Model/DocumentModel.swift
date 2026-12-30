@@ -257,9 +257,38 @@ public enum PathCommand: Codable, Equatable, Sendable {
     case close
 }
 
+public enum PathPointType: String, Codable, Sendable, CaseIterable, Hashable {
+    case straight, mirrored, independent, aligned
+}
+
 public struct VectorPath: Codable, Equatable, Sendable {
     public var commands: [PathCommand]
-    public init(commands: [PathCommand] = []) { self.commands = commands }
+    /// Explicit handle coupling, keyed by the command ending at each anchor.
+    /// Older paths and unedited shapes infer the type from their coordinates.
+    public var pointTypes: [Int: PathPointType]
+
+    public init(commands: [PathCommand] = [], pointTypes: [Int: PathPointType] = [:]) {
+        self.commands = commands
+        self.pointTypes = pointTypes
+    }
+
+    private enum CodingKeys: String, CodingKey { case commands, pointTypes }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        commands = try container.decode([PathCommand].self, forKey: .commands)
+        pointTypes = try container.decodeIfPresent([Int: PathPointType].self, forKey: .pointTypes) ?? [:]
+        guard pointTypes.keys.allSatisfy({ commands.indices.contains($0) && commands[$0] != .close }) else {
+            throw DecodingError.dataCorruptedError(forKey: .pointTypes, in: container,
+                                                   debugDescription: "Point type refers to a missing anchor")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(commands, forKey: .commands)
+        if !pointTypes.isEmpty { try container.encode(pointTypes, forKey: .pointTypes) }
+    }
 }
 
 public struct BooleanSource: Codable, Equatable, Sendable {

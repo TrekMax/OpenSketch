@@ -36,9 +36,12 @@ struct CanvasHost: NSViewRepresentable {
     var guides: [SnapGuide] = []
     var containerDrag: ContainerDrag?
     private var penCursorActive = false
+    var usesPenCursor: Bool {
+        session.tool == .pen || (session.pathInspector?.canContinue == true && session.pathInspector?.selectionOnly == false)
+    }
     func updatePenCursor() {
-        guard penCursorActive != (session.tool == .pen) else { return }
-        penCursorActive = session.tool == .pen
+        guard penCursorActive != usesPenCursor else { return }
+        penCursorActive = usesPenCursor
         window?.invalidateCursorRects(for: self)
     }
     var pen: CanvasPen?
@@ -109,8 +112,7 @@ struct CanvasHost: NSViewRepresentable {
             self.finishText(commit: true)
             self.zoom(to: self.session.zoom * factor, anchor: CGPoint(x: self.bounds.midX, y: self.bounds.midY))
         }
-        session.togglePathClosed = { [weak self] id in self?.togglePathClosed(id: id) }
-        session.reversePath = { [weak self] id in self?.reversePath(id: id) }
+        bindPathEditing()
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unavailable") }
     func refreshLanguage() {
@@ -374,7 +376,7 @@ struct CanvasHost: NSViewRepresentable {
         if showsPixelGrid { drawPixelGrid(in: c) }
         if canHover { hover?.draw(in: c, zoom: session.zoom) }
         for id in session.selection {
-            if id == pathEdit?.id || (pen != nil && id == creation) { continue }
+            if pathEdit?.ids.contains(id) == true || (pen != nil && id == creation) { continue }
             guard let n = session.node(id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: textPreview ?? key.page) else { continue }
             c.saveGState()
             for clip in geometry.clips { c.addPath(clip); c.clip() }
@@ -442,6 +444,7 @@ struct CanvasHost: NSViewRepresentable {
         if pen != nil || pathEdit != nil { endLiveZoom() }
         let point = world(event)
         if session.tool == .pen {
+            if resumePenOnEndpoint(at: point) { return }
             placePenPoint(at: point, event: event)
             return
         }
@@ -486,6 +489,10 @@ struct CanvasHost: NSViewRepresentable {
         if pen != nil {
             pen?.drag(to: p, zoom: session.zoom, shift: event.modifierFlags.contains(.shift))
             updatePenNode()
+            return
+        }
+        if pathEdit?.marquee != nil {
+            updatePathMarquee(to: p, shift: event.modifierFlags.contains(.shift))
             return
         }
         if pathEdit?.drag != nil {
@@ -540,7 +547,10 @@ struct CanvasHost: NSViewRepresentable {
     override func mouseUp(with event: NSEvent) {
         if zoomTool != nil { finishZoomTool(event); return }
         if pathEdit != nil {
-            finishPathDrag(commit: true)
+            if pathEdit?.marquee != nil {
+                updatePathMarquee(to: world(event), shift: event.modifierFlags.contains(.shift))
+                finishPathMarquee(cancel: false)
+            } else { finishPathDrag(commit: true) }
             return
         }
         if pen != nil { pen?.release(); return }
@@ -560,6 +570,10 @@ struct CanvasHost: NSViewRepresentable {
         if event.keyCode == 53 {
             finishText(commit: false)
             finishPrecision(cancel: true)
+            if pathEdit?.marquee != nil {
+                finishPathMarquee(cancel: true)
+                return
+            }
             if pathEdit != nil {
                 finishPathEditing(commit: false)
                 return
@@ -592,10 +606,7 @@ struct CanvasHost: NSViewRepresentable {
             return
         }
         if (event.keyCode == 36 || event.keyCode == 76), pathEdit == nil,
-           let selected = session.selected, selected.kind == .path {
-            beginPathEditing(selected.id)
-            return
-        }
+           editSelectedPaths(includingGroups: event.modifierFlags.contains(.command)) { return }
         if nudge(with: event) { return }
         if precision != nil { session.finishInput?() }
         if event.keyCode == 51 || event.keyCode == 117 { session.deleteSelection(); return }

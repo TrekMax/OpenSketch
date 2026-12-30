@@ -23,7 +23,7 @@ extension PathEditing {
             return .cubic(control1: outgoing, control2: incoming, to: end)
         }
 
-        var result: [PathCommand] = []
+        var result = VectorPath()
         var start = 0
         while start < commands.count {
             let end = commands[start...].firstIndex(of: .close) ?? commands.count
@@ -31,7 +31,10 @@ extension PathEditing {
             let next = closed ? end + 1 : end
             defer { start = next }
             guard (start..<end).contains(where: indices.contains) else {
-                result.append(contentsOf: commands[start..<next])
+                for index in start..<next {
+                    if let type = path.pointTypes[index] { result.pointTypes[result.commands.count] = type }
+                    result.commands.append(commands[index])
+                }
                 continue
             }
             // An explicit edge back to the move has no extra editable vertex.
@@ -44,58 +47,26 @@ extension PathEditing {
             }
             let origin = try position(first)
             if kept.count == 2, try position(last) == origin { throw PathEditingError.invalidSequence }
-            result.append(.move(to: origin))
-            for (a, b) in zip(kept, kept.dropFirst()) { result.append(try edge(from: a, to: b)) }
+            for (offset, index) in kept.enumerated() {
+                if let type = path.pointTypes[index] { result.pointTypes[result.commands.count] = type }
+                let command = offset == 0 ? .move(to: origin) : try edge(from: kept[offset - 1], to: index)
+                result.commands.append(command)
+            }
             if closed {
                 let target = first == start && seam ? limit : first
                 let closing = try edge(from: last, to: target)
-                if case .cubic = closing { result.append(closing) }
-                result.append(.close)
+                if case .cubic = closing { result.commands.append(closing) }
+                result.commands.append(.close)
             }
         }
-        return VectorPath(commands: result)
+        return result
     }
 
     /// Toggle one corner, retaining the handles belonging to its neighbours.
     public static func togglingSmoothPoint(at index: Int, in path: VectorPath) throws -> VectorPath {
         guard path.commands.indices.contains(index) else { throw PathEditingError.invalidCommandIndex }
-        try validate(path)
-        guard let vertex = point(for: .init(commandIndex: index), in: path) else {
-            throw PathEditingError.invalidPointRole
-        }
-        guard let first = subpathStart(through: index, in: path),
-              case let .move(origin) = path.commands[first] else { throw PathEditingError.invalidSequence }
-        let close = path.commands[index...].firstIndex(of: .close)
-        var last = (close ?? path.commands.count) - 1
-        guard last > first else { return path }
-
-        // Represent the closing edge explicitly only when this corner needs it.
-        var result = path
-        if let close, index == first || index == last,
-           point(for: .init(commandIndex: last), in: path) != origin {
-            result.commands.insert(.line(to: origin), at: close)
-            last = close
-        }
-        let seam = close != nil && (index == first || index == last)
-        let incoming = seam ? last : index
-        let outgoing = seam ? first + 1 : index + 1
-        let before = incoming > first ? point(for: .init(commandIndex: incoming - 1), in: result) : nil
-        let after = outgoing <= last ? point(for: .init(commandIndex: outgoing), in: result) : nil
-        let left = PathPointReference(commandIndex: incoming, role: .control2)
-        let right = PathPointReference(commandIndex: outgoing, role: .control1)
-        let curved = [left, right].contains { (point(for: $0, in: result) ?? vertex) != vertex }
-        let tangent = curved ? CGPoint.zero : cornerTangent(at: vertex, before: before, after: after)
-        if before != nil {
-            setControl(left, to: CGPoint(x: vertex.x - tangent.x, y: vertex.y - tangent.y), in: &result)
-        }
-        if after != nil {
-            setControl(right, to: CGPoint(x: vertex.x + tangent.x, y: vertex.y + tangent.y), in: &result)
-        }
-        if close != nil, incoming == last || outgoing == last, result.commands[last] == .line(to: origin) {
-            result.commands.remove(at: last)
-        }
-        try validate(result)
-        return result
+        guard let type = pointType(at: index, in: path) else { throw PathEditingError.invalidPointRole }
+        return try settingPointType(type == .straight ? .mirrored : .straight, at: [index], in: path)
     }
 
     public static func removingHandle(_ reference: PathPointReference, in path: VectorPath) throws -> VectorPath {
@@ -106,10 +77,12 @@ extension PathEditing {
             throw PathEditingError.invalidPointRole
         }
         var result = path
+        if let key = anchorIndex(for: reference, in: path) { result.pointTypes[key] = nil }
         setControl(reference, to: vertex, in: &result)
         if case let .line(end) = result.commands[index], result.commands.dropFirst(index + 1).first == .close,
            let first = subpathStart(through: index, in: path), path.commands[first] == .move(to: end) {
             result.commands.remove(at: index)
+            result.shiftTypes(startingAt: index + 1, by: -1)
         }
         return result
     }
@@ -121,7 +94,7 @@ extension PathEditing {
         }
     }
 
-    private static func setControl(_ reference: PathPointReference, to value: CGPoint, in path: inout VectorPath) {
+    static func setControl(_ reference: PathPointReference, to value: CGPoint, in path: inout VectorPath) {
         let index = reference.commandIndex
         guard let start = point(for: .init(commandIndex: index - 1), in: path),
               let end = point(for: .init(commandIndex: index), in: path) else { return }
@@ -133,7 +106,7 @@ extension PathEditing {
 
     // Use one third of the shorter edge so unequal lengths do not pull a short
     // segment past its neighbour. A reversing path needs a perpendicular tangent.
-    private static func cornerTangent(at p: CGPoint, before: CGPoint?, after: CGPoint?) -> CGPoint {
+    static func cornerTangent(at p: CGPoint, before: CGPoint?, after: CGPoint?) -> CGPoint {
         let a = before ?? p, b = after ?? p
         let dx = b.x - a.x, dy = b.y - a.y
         let distance = hypot(dx, dy)

@@ -1,90 +1,88 @@
 import AppKit
 import OpenSketchCore
 
-struct CanvasPathEdit {
-    struct Drag {
-        let node: DesignNode
-        let transform: CGAffineTransform
-        let origin: CGPoint
-        let reference: PathPointReference
-        var deselectOnClick = false
-        var segment: PathEditing.SegmentHit?
-    }
-
-    let id: UUID
-    var selected: Set<PathPointReference> = []
-    var drag: Drag?
-    var insertion: CGPoint?
-    var showAllHandles = false
-
-    /// A cubic returning to the starting position followed by close has
-    /// two command destinations but just one editable anchor at the seam.
-    static func anchors(_ path: VectorPath) -> [PathPointReference] {
-        var start: CGPoint?
-        var result: [PathPointReference] = []
-        for (index, command) in path.commands.enumerated() {
-            switch command {
-            case .move(let p): start = p
-            case .line(let p), .cubic(_, _, let p):
-                if p == start, path.commands.indices.contains(index + 1), path.commands[index + 1] == .close { continue }
-            case .close: continue
-            }
-            result.append(.init(commandIndex: index))
-        }
-        return result
-    }
-
-    func handles(_ path: VectorPath) -> [PathPointReference] {
-        let all = selected.isEmpty || showAllHandles
-        let active = Set(selected.compactMap { ref in
-            PathEditing.anchor(for: ref, in: path) ?? PathEditing.point(for: ref, in: path)
-        })
-        var result: [PathPointReference] = []
-        for (index, command) in path.commands.enumerated() {
-            guard case let .cubic(a, b, end) = command else { continue }
-            let first = PathPointReference(commandIndex: index, role: .control1)
-            if let origin = PathEditing.anchor(for: first, in: path), a != origin,
-               all || active.contains(origin) { result.append(first) }
-            if b != end, all || active.contains(end) { result.append(.init(commandIndex: index, role: .control2)) }
-        }
-        return result
-    }
-
-    // The document stores control positions, including imported paths, rather
-    // than a point type. Infer coupling from the original pair for this drag.
-    static func mode(_ ref: PathPointReference, in path: VectorPath, flags: NSEvent.ModifierFlags) -> PathHandleMode {
-        if flags.contains(.command) { return .free }
-        if flags.contains(.option) { return .mirrored }
-        guard let center = PathEditing.anchor(for: ref, in: path),
-              let other = PathEditing.oppositeHandle(of: ref, in: path),
-              let p = PathEditing.point(for: ref, in: path),
-              let q = PathEditing.point(for: other, in: path) else { return .free }
-        let ax = p.x - center.x, ay = p.y - center.y, bx = q.x - center.x, by = q.y - center.y
-        let a = hypot(ax, ay), b = hypot(bx, by)
-        guard ax * bx + ay * by < 0, abs(ax * by - ay * bx) <= a * b * 1e-6 else { return .free }
-        return abs(a - b) <= max(a, b) * 1e-6 ? .mirrored : .aligned
-    }
-}
-
 extension CanvasView {
-    func beginPathEditing(_ id: UUID, at point: CGPoint? = nil, insert: Bool = false) {
+    func bindPathEditing() {
+        session.togglePathClosed = { [weak self] id in self?.togglePathClosed(id: id) }
+        session.reversePath = { [weak self] id in self?.reversePath(id: id) }
+        session.setPathPointType = { [weak self] type in self?.setPointType(type) }
+        session.togglePathSelection = { [weak self] in self?.togglePathSelection() }
+        session.continuePath = { [weak self] in
+            guard let self, self.selectedEndpoint != nil else { return }
+            self.pathEdit?.selectionOnly = false
+            self.pathEdit?.preview = nil
+            self.window?.makeFirstResponder(self)
+            self.syncPathInspector()
+        }
+    }
+
+    func syncPathInspector() {
+        needsDisplay = true
+        defer { updatePenCursor() }
+        guard let edit = pathEdit else {
+            session.pathInspector = nil
+            return
+        }
+        var count = 0
+        var types = Set<PathPointType>()
+        for layer in pathLayers {
+            let indices = edit.anchorIndices(in: layer)
+            count += indices.count
+            for index in indices where types.count < 2 {
+                if let type = PathEditing.pointType(at: index, in: layer.path) { types.insert(type) }
+            }
+        }
+        let state = PathInspectorState(pathCount: edit.ids.count, pointCount: count,
+                                       type: types.count == 1 ? types.first : nil,
+                                       canContinue: selectedEndpoint != nil, selectionOnly: edit.selectionOnly)
+        if session.pathInspector != state { session.pathInspector = state }
+    }
+
+    @discardableResult
+    func editSelectedPaths(includingGroups: Bool) -> Bool {
+        let selected = session.selection
+        guard !selected.isEmpty else { return false }
+        if !includingGroups, !selected.allSatisfy({ pathLayer($0) != nil }) { return false }
+        let ids = SceneGeometry.traversal(in: session.page).compactMap { node -> UUID? in
+            guard node.kind == .path,
+                  selected.contains(node.id) || (includingGroups && session.ancestors(of: node.id).contains {
+                      ($0.kind == .group || $0.kind == .frame) && selected.contains($0.id)
+                  }), pathLayer(node.id) != nil else { return nil }
+            return node.id
+        }
+        guard let first = ids.first else { return false }
+        beginPathEditing(first, ids: ids)
+        return pathEdit != nil
+    }
+
+    func beginPathEditing(_ id: UUID, at point: CGPoint? = nil, insert: Bool = false, ids: [UUID]? = nil) {
         session.finishInput?()
-        guard let node = session.node(id), node.kind == .path, session.editable(id) else { return }
+        guard let layer = pathLayer(id) else { return }
+        let selected = session.selection
+        var targets = ids ?? [id]
+        if ids == nil, selected.count > 1, selected.contains(id), selected.allSatisfy({ pathLayer($0) != nil }) {
+            targets = SceneGeometry.traversal(in: session.page).map(\.id).filter(selected.contains)
+        }
+        if targets.count > 1 {
+            // Never mix an unpublished clip or mask draft with document paths.
+            let root = session.effectDraftRoot(of: id)
+            guard targets.allSatisfy({ session.effectDraftRoot(of: $0) == root }) else { return }
+        }
         clearHover()
         window?.makeFirstResponder(self)
         session.tool = .select
-        session.selection = [id]
-        pathEdit = CanvasPathEdit(id: id)
+        session.selection = Set(targets)
+        pathEdit = CanvasPathEdit(ids: targets)
         session.showPathEditingHint()
-        if let point, let transform = SceneGeometry.worldTransform(id: id, in: session.page) {
+        if let point {
             if insert {
-                _ = insertPathPoint(at: point, node: node, transform: transform, midpoint: false)
-            } else if let ref = nearestPathPoint(at: point, path: node.path, transform: transform) {
-                pathEdit?.selected = [ref]
-                startPathDrag(ref, at: point, node: node, transform: transform)
+                _ = insertPathPoint(at: point, in: layer, midpoint: false)
+            } else if let hit = nearestPathPoint(at: point, layers: [layer]) {
+                pathEdit?.selected = [hit]
+                startPathDrag(.points([layer], hit), at: point)
             }
         }
-        needsDisplay = true
+        syncPathInspector()
     }
 
     func finishPathEditing(commit: Bool) {
@@ -92,229 +90,67 @@ extension CanvasView {
         finishPathDrag(commit: commit)
         pathEdit = nil
         session.hidePathEditingHint()
-        needsDisplay = true
+        syncPathInspector()
     }
 
-    private func startPathDrag(_ ref: PathPointReference, at point: CGPoint, node: DesignNode,
-                               transform: CGAffineTransform) {
-        session.beginGesture()
-        pathEdit?.drag = .init(node: node, transform: transform, origin: point, reference: ref)
+    private func togglePathSelection() {
+        guard let edit = pathEdit, edit.drag == nil, edit.marquee == nil else { return }
+        pathEdit?.selectionOnly.toggle()
+        pathEdit?.preview = nil
+        window?.makeFirstResponder(self)
+        syncPathInspector()
     }
 
-    func finishPathDrag(commit: Bool) {
-        guard let drag = pathEdit?.drag else { return }
-        if commit, drag.deselectOnClick { pathEdit?.selected.remove(drag.reference) }
-        pathEdit?.drag = nil
-        if commit { session.commitGesture() } else { session.cancelGesture() }
-        needsDisplay = true
+    private func allPathAnchors() -> [CanvasPathEdit.Point] {
+        pathLayers.flatMap { layer in layer.anchors().map { CanvasPathEdit.Point(layer.id, $0) } }
     }
 
-    private func nearestPathPoint(at point: CGPoint, path: VectorPath, transform: CGAffineTransform) -> PathPointReference? {
-        guard let edit = pathEdit else { return nil }
-        var best: PathPointReference?
-        var distance = 7 / session.zoom
-        for ref in CanvasPathEdit.anchors(path) + edit.handles(path) {
-            guard let p = PathEditing.point(for: ref, in: path)?.applying(transform) else { continue }
-            let d = hypot(p.x - point.x, p.y - point.y)
-            if d < distance { best = ref; distance = d }
-        }
-        return best
-    }
-
-    func updatePathPreview(_ event: NSEvent?) {
-        guard let edit = pathEdit, edit.drag == nil else { return }
-        let all = event?.modifierFlags.contains(.option) == true
-        if all != edit.showAllHandles {
-            pathEdit?.showAllHandles = all
-            needsDisplay = true
-        }
-        var next: CGPoint?
-        if let event, let node = session.node(edit.id), let transform = SceneGeometry.worldTransform(id: edit.id, in: session.page) {
-            let p = world(event)
-            if nearestPathPoint(at: p, path: node.path, transform: transform) == nil,
-               !event.modifierFlags.contains(.command),
-               let hit = PathEditing.segment(near: p, tolerance: 6 / session.zoom, midpoint: event.modifierFlags.contains(.shift),
-                                             in: node.path, transform: transform) {
-                next = hit.position.applying(transform)
-            }
-        }
-        guard edit.insertion != next else { return }
-        pathEdit?.insertion = next
-        for p in [edit.insertion, next].compactMap({ $0 }) {
-            let screen = p.applying(screenTransform)
-            setNeedsDisplay(CGRect(x: screen.x - 8, y: screen.y - 8, width: 16, height: 16))
-        }
-    }
-
-    private func insertPathPoint(at point: CGPoint, node: DesignNode, transform: CGAffineTransform, midpoint: Bool) -> Bool {
-        guard let hit = PathEditing.insertingPoint(near: point, tolerance: 6 / session.zoom, midpoint: midpoint,
-                                                   in: node.path, transform: transform) else { return false }
-        let ref = PathPointReference(commandIndex: hit.index)
-        var baseline = node
-        baseline.path = hit.path
-        // Begin before the split. A click followed by a drag is one edit,
-        // measured from the newly split path, without an initial pointer jump.
-        startPathDrag(ref, at: point, node: baseline, transform: transform)
-        pathEdit?.selected = [ref]
-        applyEditedPath(hit.path, to: node)
-        return true
-    }
-
-    func clickPath(at point: CGPoint, event: NSEvent) -> Bool {
-        guard let edit = pathEdit, let node = session.node(edit.id), session.editable(edit.id),
-              let transform = SceneGeometry.worldTransform(id: edit.id, in: session.page) else { return false }
+    override func selectAll(_ sender: Any?) {
+        guard pathEdit != nil else { super.selectAll(sender); return }
         finishPathDrag(commit: true)
-        pathEdit?.insertion = nil
-        let shift = event.modifierFlags.contains(.shift)
-        guard let ref = nearestPathPoint(at: point, path: node.path, transform: transform) else {
-            if event.modifierFlags.contains(.command),
-               let hit = PathEditing.segment(near: point, tolerance: 6 / session.zoom, in: node.path, transform: transform) {
-                startPathDrag(.init(commandIndex: hit.index), at: point, node: node, transform: transform)
-                pathEdit?.drag?.segment = hit
-                pathEdit?.selected = []
-                needsDisplay = true
-                return true
-            }
-            return insertPathPoint(at: point, node: node, transform: transform, midpoint: shift)
-        }
-        if event.clickCount == 2, !event.modifierFlags.contains(.option), ref.role == .destination {
-            if let path = try? PathEditing.togglingSmoothPoint(at: ref.commandIndex, in: node.path) {
-                changePath(path, of: node)
-                pathEdit?.selected = [ref]
-            }
-            return true
-        }
-        if shift, ref.role == .destination, edit.selected.allSatisfy({ $0.role == .destination }) {
-            pathEdit?.selected.insert(ref)
-        } else if !edit.selected.contains(ref) {
-            pathEdit?.selected = [ref]
-        }
-        if pathEdit?.selected.contains(ref) == true {
-            startPathDrag(ref, at: point, node: node, transform: transform)
-            pathEdit?.drag?.deselectOnClick = shift && edit.selected.contains(ref)
-        }
-        needsDisplay = true
-        return true
+        let anchors = Set(allPathAnchors())
+        pathEdit?.selected = anchors
+        pathEdit?.preview = nil
+        syncPathInspector()
     }
 
-    func dragPath(to point: CGPoint, flags: NSEvent.ModifierFlags) {
-        guard let edit = pathEdit, let drag = edit.drag else { return }
-        pathEdit?.drag?.deselectOnClick = false
-        var dx = point.x - drag.origin.x, dy = point.y - drag.origin.y
-        if flags.contains(.shift), drag.reference.role == .destination {
-            if abs(dx) >= abs(dy) { dy = 0 } else { dx = 0 }
-        }
-        if let segment = drag.segment {
-            let delta = CGSize(width: dx, height: dy).applying(drag.transform.inverted())
-            if let path = segment.bent(by: CGVector(dx: delta.width, dy: delta.height), in: drag.node.path) {
-                applyEditedPath(path, to: drag.node)
-            }
-            return
-        }
-        guard let path = movedPath(node: drag.node, transform: drag.transform, selected: edit.selected,
-                                   delta: CGVector(dx: dx, dy: dy), flags: flags) else { return }
-        applyEditedPath(path, to: drag.node)
-    }
-
-    private func movedPath(node: DesignNode, transform: CGAffineTransform, selected: Set<PathPointReference>,
-                           delta: CGVector, flags: NSEvent.ModifierFlags) -> VectorPath? {
-        let inverse = transform.inverted()
-        let dx = delta.dx * inverse.a + delta.dy * inverse.c
-        let dy = delta.dx * inverse.b + delta.dy * inverse.d
-        var path = node.path
-        for ref in selected {
-            guard let p = PathEditing.point(for: ref, in: node.path) else { return nil }
-            var target = CGPoint(x: p.x + dx, y: p.y + dy)
-            if flags.contains(.shift), let anchor = PathEditing.anchor(for: ref, in: node.path) {
-                let vx = p.x - anchor.x, vy = p.y - anchor.y
-                let length = vx * vx + vy * vy
-                guard length > 0 else { return nil }
-                let scale = max(0, 1 + (dx * vx + dy * vy) / length)
-                target = CGPoint(x: anchor.x + vx * scale, y: anchor.y + vy * scale)
-            }
-            let mode = CanvasPathEdit.mode(ref, in: node.path, flags: flags)
-            guard let moved = try? PathEditing.moveHandle(ref, to: target, mode: mode, in: path) else { return nil }
-            path = moved
-        }
-        return path
-    }
-
-    private func applyEditedPath(_ path: VectorPath, to baseline: DesignNode) {
-        guard let geometry = try? PathEditing.normalized(path) else { return }
-        let transform = SceneGeometry.localTransform(for: baseline)
-            .translatedBy(x: geometry.frame.minX, y: geometry.frame.minY)
-        session.updateOnPage(baseline.id) { node in
-            node.frame.size = geometry.frame.size
-            node.path = geometry.path
-            node = SceneGeometry.settingLocalTransform(transform, on: node)
-        }
-        needsDisplay = true
-    }
-
-    private func changePath(_ path: VectorPath, of node: DesignNode) {
-        guard path != node.path else { return }
-        if pathEdit?.drag == nil { session.beginGesture() }
-        pathEdit?.drag = nil
-        pathEdit?.insertion = nil
-        applyEditedPath(path, to: node)
-        session.commitGesture()
-    }
-
-    func togglePathClosed(id: UUID? = nil) {
-        guard let id = id ?? pathEdit?.id, let node = session.node(id), session.editable(id) else { return }
-        do {
-            changePath(try PathEditing.togglingClosed(node.path), of: node)
-            pathEdit?.selected = []
-        } catch { session.message = "无法切换路径闭合状态" }
-    }
-
-    func reversePath(id: UUID? = nil) {
-        guard let id = id ?? pathEdit?.id, let node = session.node(id), session.editable(id) else { return }
-        do {
-            changePath(try PathEditing.reversed(node.path), of: node)
-            pathEdit?.selected = []
-        } catch { session.message = "无法反向路径" }
-    }
-
-    private func deletePathPoints(_ selection: Set<PathPointReference>, in node: DesignNode) {
-        guard let ref = selection.first else { return }
-        do {
-            let path = ref.role == .destination
-                ? try PathEditing.removingAnchors(at: Set(selection.map(\.commandIndex)), in: node.path)
-                : try PathEditing.removingHandle(ref, in: node.path)
-            changePath(path, of: node)
-            pathEdit?.selected = []
-        } catch { session.message = "路径至少需要两个节点" }
+    private func stepPathSelection(backwards: Bool) {
+        finishPathDrag(commit: true)
+        guard let edit = pathEdit else { return }
+        let anchors = allPathAnchors()
+        guard !anchors.isEmpty else { return }
+        let current = anchors.firstIndex(where: edit.selected.contains) ?? (backwards ? 0 : -1)
+        let next = anchors[(current + (backwards ? -1 : 1) + anchors.count) % anchors.count]
+        pathEdit?.selected = [next]
+        pathEdit?.preview = nil
+        syncPathInspector()
     }
 
     func handlePathKey(_ event: NSEvent) -> Bool {
-        guard let edit = pathEdit, let node = session.node(edit.id), session.editable(edit.id) else { return false }
+        guard pathEdit != nil else { return false }
+        let key = event.charactersIgnoringModifiers?.lowercased()
         if event.keyCode == 51 || event.keyCode == 117 {
-            deletePathPoints(edit.selected, in: node)
+            deletePathPoints()
             return true
         }
+        if key == "a", event.modifierFlags.contains(.command) { selectAll(nil); return true }
         guard event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return false }
         let shift = event.modifierFlags.contains(.shift)
         switch event.keyCode {
         case 36, 76: finishPathEditing(commit: true)
-        case 48:
-            finishPathDrag(commit: true)
-            let anchors = CanvasPathEdit.anchors(node.path)
-            guard !anchors.isEmpty else { return true }
-            let current = anchors.firstIndex(where: edit.selected.contains) ?? (shift ? 0 : -1)
-            let next = (current + (shift ? -1 : 1) + anchors.count) % anchors.count
-            pathEdit?.selected = [anchors[next]]
-            needsDisplay = true
+        case 48: stepPathSelection(backwards: shift)
         case 123...126:
-            guard !edit.selected.isEmpty, let transform = SceneGeometry.worldTransform(id: edit.id, in: session.page) else { return true }
             let step: CGFloat = shift ? 10 : 1
             let delta = CGVector(dx: event.keyCode == 123 ? -step : event.keyCode == 124 ? step : 0,
                                  dy: event.keyCode == 126 ? -step : event.keyCode == 125 ? step : 0)
-            if let path = movedPath(node: node, transform: transform, selected: edit.selected, delta: delta, flags: []) {
-                changePath(path, of: node)
-            }
+            nudgePathPoints(by: delta)
         default:
-            switch event.charactersIgnoringModifiers?.lowercased() {
+            switch key {
+            case "x": if !event.isARepeat { togglePathSelection() }
+            case "1": setPointType(.straight)
+            case "2": setPointType(.mirrored)
+            case "3": setPointType(.independent)
+            case "4": setPointType(.aligned)
             case "c": togglePathClosed()
             case "r": reversePath()
             default: return false
@@ -322,23 +158,39 @@ extension CanvasView {
         }
         return true
     }
+}
 
+extension CanvasView {
     func drawPathEditingOverlay(in context: CGContext) {
-        guard let edit = pathEdit, let node = session.node(edit.id),
-              var transform = SceneGeometry.worldTransform(id: edit.id, in: session.page) else { return }
+        guard let edit = pathEdit else { return }
         context.saveGState()
         defer { context.restoreGState() }
         let overlay = PathOverlay(context: context, zoom: session.zoom)
-        if let path = SceneGeometry.cgPath(for: node.path).copy(using: &transform) { overlay.curve(path) }
-        for ref in edit.handles(node.path) {
-            guard let point = PathEditing.point(for: ref, in: node.path),
-                  let anchor = PathEditing.anchor(for: ref, in: node.path) else { continue }
-            overlay.handle(from: anchor.applying(transform), to: point.applying(transform), selected: edit.selected.contains(ref))
+        let layers = pathLayers
+        for layer in layers {
+            var transform = layer.transform
+            if let path = SceneGeometry.cgPath(for: layer.path).copy(using: &transform) { overlay.curve(path) }
         }
-        for ref in CanvasPathEdit.anchors(node.path) {
-            guard let p = PathEditing.point(for: ref, in: node.path) else { continue }
-            overlay.dot(at: p.applying(transform), selected: edit.selected.contains(ref))
+        if let preview = edit.preview, let path = preview.segment { overlay.curve(path) }
+        for layer in layers {
+            for ref in layer.handles(for: edit) {
+                guard let p = layer.world(ref), let anchor = PathEditing.anchor(for: ref, in: layer.path) else { continue }
+                overlay.handle(from: anchor.applying(layer.transform), to: p, selected: edit.selected.contains(.init(layer.id, ref)))
+            }
+            for ref in layer.anchors() {
+                guard let p = layer.world(ref) else { continue }
+                overlay.dot(at: p, selected: edit.selected.contains(.init(layer.id, ref)))
+            }
         }
-        if let p = edit.insertion { overlay.dot(at: p, radius: 3) }
+        if let preview = edit.preview {
+            overlay.dot(at: preview.position, radius: preview.closing ? 4 : 3,
+                        selected: preview.closing, closing: preview.closing)
+        }
+        if let rect = edit.marquee?.rect {
+            context.setFillColor(EditorPalette.accent.withAlphaComponent(0.12).cgColor)
+            context.setStrokeColor(EditorPalette.accent.cgColor)
+            context.fill(rect)
+            context.stroke(rect, width: 1 / session.zoom)
+        }
     }
 }

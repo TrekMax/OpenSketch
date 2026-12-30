@@ -65,7 +65,7 @@ public enum PathEditing {
         let origin = CGPoint(x: minX, y: minY)
         let commands = path.commands.map { map($0) { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) } }
         return PathGeometry(frame: CGRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY)),
-                            path: VectorPath(commands: commands))
+                            path: VectorPath(commands: commands, pointTypes: path.pointTypes))
     }
 
     public static func geometry(points: [CGPoint], closed: Bool = false) throws -> PathGeometry {
@@ -110,7 +110,7 @@ public enum PathEditing {
             throw PathEditingError.invalidPointRole
         }
         var result = path
-        result.commands.insert(.line(to: point), at: commandIndex + 1)
+        result.insertCommand(.line(to: point), at: commandIndex + 1)
         try validate(result)
         return result
     }
@@ -145,7 +145,7 @@ public enum PathEditing {
             }
             let curve = PathCommand.cubic(control1: moved(a), control2: moved(b), to: end)
             var result = path
-            if command == .close { result.commands.insert(curve, at: index) }
+            if command == .close { result.insertCommand(curve, at: index) }
             else { result.commands[index] = curve }
             guard (try? validate(result)) != nil else { return nil }
             return result
@@ -205,9 +205,10 @@ public enum PathEditing {
         var result = path
         if case let .cubic(a, b, end) = hit.command {
             let (left, right) = Cubic(hit.start, a, b, end).split(at: hit.parameter)
-            result.commands.replaceSubrange(hit.index...hit.index, with: [left.command, right.command])
+            result.commands[hit.index] = right.command
+            result.insertCommand(left.command, at: hit.index)
         } else {
-            result.commands.insert(.line(to: hit.position), at: hit.index)
+            result.insertCommand(.line(to: hit.position), at: hit.index)
         }
         return (result, hit.index)
     }
@@ -285,6 +286,10 @@ public enum PathEditing {
         guard !path.commands.isEmpty, hasOpenSubpath(path) else { throw PathEditingError.invalidSequence }
         var result = path
         result.commands.append(.close)
+        if let seam = explicitClosure(at: result.commands.count - 2, in: result),
+           let type = result.pointTypes.removeValue(forKey: seam.last), result.pointTypes[seam.first] == nil {
+            result.pointTypes[seam.first] = type
+        }
         return result
     }
 
@@ -347,6 +352,12 @@ public enum PathEditing {
             return try movePoint(reference, to: draggedPoint, in: path)
         }
         var result = try movePoint(reference, to: draggedPoint, in: path)
+        guard let key = anchorIndex(for: reference, in: path) else { throw PathEditingError.invalidPointRole }
+        if mode == .mirrored || pointType(at: key, in: result) == .straight {
+            result.pointTypes[key] = nil
+        } else {
+            result.pointTypes[key] = mode == .free ? .independent : .aligned
+        }
         guard let opposite = oppositeHandle(of: reference, in: result),
               let anchor = anchor(for: reference, in: result),
               let oldOpposite = point(for: opposite, in: path) else { return result }
@@ -370,64 +381,51 @@ public enum PathEditing {
 
     public static func togglingClosed(_ path: VectorPath) throws -> VectorPath {
         guard !path.commands.isEmpty else { throw PathEditingError.emptyPath }
+        guard path.commands.last == .close else { return try close(path) }
         var result = path
-        if case .close = result.commands.last {
+        result.commands.removeLast()
+        if let seam = explicitClosure(at: result.commands.count - 1, in: path), seam.last > seam.first + 1 {
             result.commands.removeLast()
-            if let seam = explicitClosure(at: result.commands.count - 1, in: path), seam.last > seam.first + 1 {
-                result.commands.removeLast()
+            for i in [seam.first, seam.last - 1] where pointType(at: i, in: result) == .straight {
+                result.pointTypes[i] = nil
             }
-        } else {
-            guard hasOpenSubpath(result) else { throw PathEditingError.invalidSequence }
-            result.commands.append(.close)
         }
         try validate(result)
         return result
     }
 
-    /// Reverses a single-subpath path while preserving line and cubic geometry.
+    /// Reverse each contour independently. The duplicate endpoint of a
+    /// curved closing edge still shares its type with the opening move.
     public static func reversed(_ path: VectorPath) throws -> VectorPath {
-        guard !path.commands.isEmpty else { throw PathEditingError.emptyPath }
-        let closed = path.commands.last.map { if case .close = $0 { true } else { false } } ?? false
-        let body = closed ? Array(path.commands.dropLast()) : path.commands
-        guard let first = body.first, case .move = first else { throw PathEditingError.invalidSequence }
-        var points: [PathCommand] = []
-        var segments: [(start: CGPoint, command: PathCommand, end: CGPoint)] = []
-        var current: CGPoint?
-        for command in body {
-            switch command {
-            case .move(let point): current = point
-            case .line(let point):
-                guard let start = current else { throw PathEditingError.invalidSequence }
-                segments.append((start, command, point)); current = point
-            case .cubic(_, _, let point):
-                guard let start = current else { throw PathEditingError.invalidSequence }
-                segments.append((start, command, point)); current = point
-            case .close: break
+        try validate(path)
+        var result = VectorPath()
+        var start = 0
+        while start < path.commands.count {
+            let close = path.commands[start...].firstIndex(of: .close)
+            let last = (close ?? path.commands.count) - 1
+            let seam = explicitClosure(at: start, in: path) != nil
+            for index in (start...last).reversed() {
+                guard let p = point(for: .init(commandIndex: index), in: path) else {
+                    throw PathEditingError.invalidSequence
+                }
+                let key = index == start && seam ? start : result.commands.count
+                if let type = path.pointTypes[index] { result.pointTypes[key] = type }
+                if index == last {
+                    result.commands.append(.move(to: p))
+                } else if case let .cubic(a, b, _) = path.commands[index + 1] {
+                    result.commands.append(.cubic(control1: b, control2: a, to: p))
+                } else {
+                    result.commands.append(.line(to: p))
+                }
             }
+            if close != nil { result.commands.append(.close) }
+            start = result.commands.count
         }
-        guard let lastEnd = segments.last?.end ?? (firstPoint(in: body)) else { throw PathEditingError.emptyPath }
-        points.append(.move(to: lastEnd))
-        for segment in segments.reversed() {
-            switch segment.command {
-            case .line: points.append(.line(to: segment.start))
-            case .cubic(let control1, let control2, _):
-                points.append(.cubic(control1: control2, control2: control1, to: segment.start))
-            default: break
-            }
-        }
-        if closed { points.append(.close) }
-        let result = VectorPath(commands: points)
-        try validate(result)
         return result
     }
 
     public static func removeCommand(at index: Int, from path: VectorPath) throws -> VectorPath {
-        guard path.commands.indices.contains(index) else { throw PathEditingError.invalidCommandIndex }
-        guard index != 0 else { throw PathEditingError.cannotRemoveMove }
-        var result = path
-        result.commands.remove(at: index)
-        try validate(result)
-        return result
+        try removeCommands(at: [index], from: path)
     }
 
     public static func removeCommands(at indices: Set<Int>, from path: VectorPath) throws -> VectorPath {
@@ -435,9 +433,10 @@ public enum PathEditing {
             throw PathEditingError.invalidCommandIndex
         }
         guard !indices.contains(0) else { throw PathEditingError.cannotRemoveMove }
-        var result = path
-        for index in indices.sorted(by: >) {
-            result.commands.remove(at: index)
+        var result = VectorPath()
+        for (index, command) in path.commands.enumerated() where !indices.contains(index) {
+            if let type = path.pointTypes[index] { result.pointTypes[result.commands.count] = type }
+            result.commands.append(command)
         }
         try validate(result)
         return result
@@ -474,13 +473,6 @@ public enum PathEditing {
             }
         }
         return open
-    }
-
-    private static func firstPoint(in commands: [PathCommand]) -> CGPoint? {
-        for command in commands {
-            if case .move(let point) = command { return point }
-        }
-        return nil
     }
 
     public static func point(for reference: PathPointReference, in path: VectorPath) -> CGPoint? {
@@ -525,7 +517,7 @@ public enum PathEditing {
 
     /// An explicit return segment followed by .close shares its endpoint with
     /// this subpath's .move. Coincident ends of an open path stay independent.
-    private static func explicitClosure(at index: Int, in path: VectorPath) -> (first: Int, last: Int)? {
+    static func explicitClosure(at index: Int, in path: VectorPath) -> (first: Int, last: Int)? {
         let commands = path.commands
         guard commands.indices.contains(index) else { return nil }
         let first, last: Int

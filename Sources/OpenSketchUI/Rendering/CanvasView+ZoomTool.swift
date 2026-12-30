@@ -34,7 +34,7 @@ extension CanvasView {
         super.resetCursorRects()
         if zoomTool != nil {
             addCursorRect(visibleRect, cursor: NSEvent.modifierFlags.contains(.option) ? .zoomOut : .zoomIn)
-        } else if session.tool == .pen {
+        } else if usesPenCursor {
             addCursorRect(visibleRect, cursor: .crosshair)
         }
     }

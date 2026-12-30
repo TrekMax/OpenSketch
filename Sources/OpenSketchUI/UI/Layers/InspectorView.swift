@@ -51,6 +51,13 @@ struct InspectorView: View {
 
     private var properties: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if session.pathInspector != nil {
+                PathPointInspector(session: session)
+                EditorDivider()
+            } else if session.canEditSelectedPaths {
+                Button(L10n.text("编辑节点")) { session.editSelectedPaths() }
+                    .accessibilityIdentifier("inspector.pathEdit")
+            }
             if let node = session.selected {
                 TextField(L10n.text("图层名称"), text: textBinding(node, \.name))
                     .textFieldStyle(.plain).font(.system(size: 12, weight: .semibold))
@@ -80,8 +87,6 @@ struct InspectorView: View {
                 if node.kind == .path {
                     sectionTitle(L10n.text("路径"))
                     HStack(spacing: 6) {
-                        Button(L10n.text("编辑节点")) { session.finishInput?(); session.pathEditingRequest = node.id }
-                            .accessibilityIdentifier("inspector.pathEdit")
                         Button(L10n.text("闭合/开放")) { session.togglePathClosed?(node.id) }
                             .accessibilityIdentifier("inspector.pathToggleClosed")
                         Button(L10n.text("反向")) { session.reversePath?(node.id) }
