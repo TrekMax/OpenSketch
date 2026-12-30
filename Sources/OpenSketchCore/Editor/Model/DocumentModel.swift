@@ -271,20 +271,42 @@ public struct VectorPath: Codable, Equatable, Sendable {
     /// clamped to available edge lengths, leaving the original anchors intact.
     public var cornerRadii: [Int: CGFloat]
 
+    /// Linear map from a corner's own radius space into path coordinates.
+    /// Translation is implicit in the anchor position. Missing maps are identity.
+    public var cornerTransforms: [Int: CGAffineTransform]
+
     public init(commands: [PathCommand] = [], pointTypes: [Int: PathPointType] = [:],
-                cornerRadii: [Int: CGFloat] = [:]) {
+                cornerRadii: [Int: CGFloat] = [:], cornerTransforms: [Int: CGAffineTransform] = [:]) {
         self.commands = commands
         self.pointTypes = pointTypes
         self.cornerRadii = cornerRadii
+        self.cornerTransforms = cornerTransforms
     }
 
-    private enum CodingKeys: String, CodingKey { case commands, pointTypes, cornerRadii }
+    package mutating func clearCorner(at index: Int) {
+        cornerRadii[index] = nil
+        cornerTransforms[index] = nil
+    }
+
+    private enum CodingKeys: String, CodingKey { case commands, pointTypes, cornerRadii, cornerTransforms }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         commands = try container.decode([PathCommand].self, forKey: .commands)
         pointTypes = try container.decodeIfPresent([Int: PathPointType].self, forKey: .pointTypes) ?? [:]
         cornerRadii = try container.decodeIfPresent([Int: CGFloat].self, forKey: .cornerRadii) ?? [:]
+        let maps = try container.decodeIfPresent([Int: [CGFloat]].self, forKey: .cornerTransforms) ?? [:]
+        cornerTransforms = try maps.mapValues { m in
+            guard m.count == 4 else {
+                throw DecodingError.dataCorruptedError(forKey: .cornerTransforms, in: container,
+                                                       debugDescription: "A corner requires four linear coefficients")
+            }
+            return CGAffineTransform(a: m[0], b: m[1], c: m[2], d: m[3], tx: 0, ty: 0)
+        }
+        guard hasValidCornerTransforms else {
+            throw DecodingError.dataCorruptedError(forKey: .cornerTransforms, in: container,
+                                                   debugDescription: "Invalid corner transform or missing radius")
+        }
         guard hasValidCornerRadii else {
             throw DecodingError.dataCorruptedError(forKey: .cornerRadii, in: container,
                                                    debugDescription: "Invalid path corner radius or anchor")
@@ -300,6 +322,22 @@ public struct VectorPath: Codable, Equatable, Sendable {
         try container.encode(commands, forKey: .commands)
         if !pointTypes.isEmpty { try container.encode(pointTypes, forKey: .pointTypes) }
         if !cornerRadii.isEmpty { try container.encode(cornerRadii, forKey: .cornerRadii) }
+        if !cornerTransforms.isEmpty {
+            guard hasValidCornerTransforms else {
+                throw EncodingError.invalidValue(cornerTransforms, .init(codingPath: encoder.codingPath,
+                                                                          debugDescription: "Invalid corner transform"))
+            }
+            try container.encode(cornerTransforms.mapValues { [$0.a, $0.b, $0.c, $0.d] }, forKey: .cornerTransforms)
+        }
+    }
+
+    var hasValidCornerTransforms: Bool {
+        cornerTransforms.allSatisfy { index, map in
+            let determinant = map.a * map.d - map.b * map.c
+            return (cornerRadii[index] ?? 0) > 0 && map.tx == 0 && map.ty == 0 &&
+                determinant.isFinite && determinant != 0 &&
+                [map.a, map.b, map.c, map.d].allSatisfy { ($0 / determinant).isFinite }
+        }
     }
 
     var hasValidCornerRadii: Bool {

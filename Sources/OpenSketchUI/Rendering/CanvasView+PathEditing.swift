@@ -94,7 +94,10 @@ extension CanvasView {
         session.showPathEditingHint()
         if let point {
             if insert {
-                _ = insertPathPoint(at: point, in: layer, midpoint: false)
+                if let hit = PathEditing.segment(near: point, tolerance: 6 / session.zoom, in: layer.path,
+                                                 transform: layer.transform) {
+                    _ = insertPathPoint(at: point, in: layer, on: hit)
+                }
             } else if let hit = nearestPathPoint(at: point, layers: [layer]) {
                 pathEdit?.selected = [hit]
                 startPathDrag(.points([layer], hit), at: point)

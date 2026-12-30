@@ -7,25 +7,6 @@ private extension VectorPath {
               let first = PathEditing.oppositeEndpoint(of: last, in: self) else { return [] }
         return [first, last]
     }
-
-    /// Map every control point into the surviving layer's coordinate system.
-    func mappedForJoin(by transform: CGAffineTransform) -> VectorPath {
-        var copy = self
-        copy.commands = commands.map { command in
-            switch command {
-            case .move(let p): .move(to: p.applying(transform))
-            case .line(let p): .line(to: p.applying(transform))
-            case .cubic(let a, let b, let p):
-                .cubic(control1: a.applying(transform), control2: b.applying(transform), to: p.applying(transform))
-            case .close: .close
-            }
-        }
-        // A scalar radius scales exactly for rigid/uniform transforms. For
-        // anisotropic transforms keep it editable using the area-equivalent scale.
-        let scale = sqrt(abs(transform.a * transform.d - transform.b * transform.c))
-        copy.cornerRadii = cornerRadii.mapValues { $0 * scale }
-        return copy
-    }
 }
 
 extension CanvasView {
@@ -40,7 +21,7 @@ extension CanvasView {
         case .join: joinPathEndpoints(edit.selected)
         case .split:
             guard let point = edit.selected.first, let layer = pathLayer(point.id) else { return }
-            cutPath(layer, at: point.ref.commandIndex, removingSegment: false)
+            cutPath(layer, at: point.ref.commandIndex)
         case .scissors:
             pathEdit?.scissors.toggle()
             pathEdit?.preview = nil
@@ -124,25 +105,16 @@ extension CanvasView {
         return pair
     }
 
-    func scissorsPreview(_ layer: CanvasPathEdit.Layer, at index: Int, pointer: CGPoint) -> CanvasPathEdit.Preview? {
-        guard index > 0, let start = PathEditing.point(for: .init(commandIndex: index - 1), in: layer.path) else { return nil }
-        var edge = layer.path.commands[index]
-        if edge == .close {
-            guard let first = layer.path.commands[...index].lastIndex(where: { if case .move = $0 { true } else { false } }),
-                  let end = PathEditing.point(for: .init(commandIndex: first), in: layer.path) else { return nil }
-            edge = .line(to: end)
-        }
+    func scissorsPreview(_ layer: CanvasPathEdit.Layer, hit: PathEditing.SegmentHit, pointer: CGPoint) -> CanvasPathEdit.Preview {
         var transform = layer.transform
-        let visible = PathEditing.trimmedEdge(at: index, in: layer.path) ?? .init(commands: [.move(to: start), edge])
-        let segment = SceneGeometry.cgPath(for: visible).copy(using: &transform)
+        let segment = SceneGeometry.cgPath(for: hit.visibleSegment).copy(using: &transform)
         return .init(position: pointer, segment: segment, cutting: true)
     }
 
-    func cutPath(_ layer: CanvasPathEdit.Layer, at index: Int, removingSegment: Bool) {
+    func cutPath(_ layer: CanvasPathEdit.Layer, at index: Int, removing segment: PathEditing.SegmentHit? = nil) {
         guard session.effectDraftRoot(of: layer.id) == nil else { return }
         do {
-            let paths = try removingSegment ? PathEditing.cutting(layer.path, at: index)
-                : PathEditing.breaking(layer.path, at: index)
+            let paths = try segment?.cutting(in: layer.path) ?? PathEditing.breaking(layer.path, at: index)
             let parent = session.ancestors(of: layer.id).first
             let siblings = parent?.children ?? session.page.nodes
             guard let position = siblings.firstIndex(where: { $0.id == layer.id }) else { return }
@@ -162,7 +134,7 @@ extension CanvasView {
                     try document.insertNode(node, into: session.pageID, parentID: parent?.id, at: position + offset)
                     added.insert(node.id)
                 }
-                if !removingSegment, offset == openedIndex, let first = path.endpoints.first {
+                if segment == nil, offset == openedIndex, let first = path.endpoints.first {
                     selected = PathPoint(node.id, .init(commandIndex: first))
                 }
             }

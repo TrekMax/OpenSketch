@@ -17,7 +17,8 @@ extension PathEditing {
         for index in indices {
             guard let key = anchorIndex(for: .init(commandIndex: index), in: path),
                   radius == 0 || corner(at: key, in: path) != nil else { throw PathEditingError.invalidPointRole }
-            result.cornerRadii[key] = radius == 0 ? nil : radius
+            if radius == 0 { result.clearCorner(at: key) }
+            else { result.cornerRadii[key] = radius }
         }
         return result
     }
@@ -25,30 +26,34 @@ extension PathEditing {
     /// Materialize only for drawing and export. The editable path retains
     /// the original anchors, handles, and unbounded radius requests.
     public static func rounded(_ path: VectorPath) -> VectorPath {
-        outline(path, collect: nil)
+        var geometry: CornerGeometry?
+        return outline(path, geometry: &geometry)
     }
 
-    /// Preserve source command indices while excluding the parts hidden
-    /// by fillets from insertion previews, midpoint snapping and bending.
-    static func visibleParameters(in path: VectorPath) -> [Int: ClosedRange<CGFloat>] {
-        guard !path.cornerRadii.isEmpty else { return [:] }
-        var ranges: [Int: ClosedRange<CGFloat>] = [:]
-        _ = outline(path) { ranges[$0.from + 1] = $0.range }
-        return ranges
+    struct TrimmedEdge {
+        let range: ClosedRange<CGFloat>
+        let start: CGPoint
+        let command: PathCommand
     }
 
-    /// Share the exact edge trimmed for drawing with the scissors overlay.
-    package static func trimmedEdge(at index: Int, in path: VectorPath) -> VectorPath? {
-        guard !path.cornerRadii.isEmpty else { return nil }
-        var result: VectorPath?
-        _ = outline(path) { edge in
-            guard edge.from + 1 == index else { return }
-            result = VectorPath(commands: [.move(to: edge.start), edge.curve?.command ?? .line(to: edge.end)])
-        }
-        return result
+    /// Collect the same tangent points and controls as drawing, indexed by
+    /// the original commands. A generated arc belongs to its corner, while
+    /// each retained edge belongs to the command at its destination.
+    struct CornerGeometry {
+        var arcs: [Int: Cubic] = [:]
+        var edges: [Int: TrimmedEdge] = [:]
+        var competing: [Int: [Int]] = [:]
+        var effectiveRadii: [Int: CGFloat] = [:]
     }
 
-    private static func outline(_ path: VectorPath, collect: ((CornerEdge) -> Void)?) -> VectorPath {
+    static func cornerGeometry(in path: VectorPath, resolvingConflicts: Bool = false) -> CornerGeometry {
+        var geometry: CornerGeometry? = CornerGeometry()
+        _ = outline(path, geometry: &geometry, resolvingConflicts: resolvingConflicts)
+        return geometry ?? CornerGeometry()
+    }
+
+    private static func outline(_ path: VectorPath, geometry: inout CornerGeometry?,
+                                resolvingConflicts: Bool = false) -> VectorPath {
         guard !path.cornerRadii.isEmpty, (try? validate(path)) != nil else { return path }
         var requested: [Int: CGFloat] = [:]
         for (key, radius) in path.cornerRadii where radius > 0 {
@@ -64,7 +69,7 @@ extension PathEditing {
             let next = close.map { $0 + 1 } ?? end
             defer { start = next }
             guard end > start + 1, (start..<end).contains(where: { requested[$0] != nil }) else {
-                output.append(contentsOf: path.commands[start..<next])
+                if geometry == nil { output.append(contentsOf: path.commands[start..<next]) }
                 continue
             }
             let seam = explicitClosure(at: start, in: path) != nil
@@ -77,39 +82,56 @@ extension PathEditing {
                       let toPoint = point(for: .init(commandIndex: to), in: path) else { return path }
                 edges.append(CornerEdge(from: key, to: to, start: fromPoint, end: toPoint, command: path.commands[key + 1]))
             }
-            // A corner uses the same distance on both sides. Compute all
-            // constraints from the original requests to avoid order bias.
+            // The tangent distance is equal on both sides only in a
+            // corner's own space. On a shared edge compare fractions of
+            // the chord so corners with different metrics can meet.
             var distances: [Int: CGFloat] = [:]
             for edge in edges {
                 let a = requested[edge.from] ?? 0, b = requested[edge.to] ?? 0
-                let length = edge.length
-                if a + b > length {
-                    let scale = length / (a + b)
+                guard a > 0 || b > 0 else { continue }
+                let used = edge.fraction(a, space: path.cornerTransforms[edge.from])
+                    + edge.fraction(b, space: path.cornerTransforms[edge.to])
+                if used > 1 {
+                    if resolvingConflicts, a > 0, b > 0 {
+                        geometry?.competing[edge.from, default: []].append(edge.to)
+                        geometry?.competing[edge.to, default: []].append(edge.from)
+                    }
+                    let scale = 1 / used
                     distances[edge.from] = min(distances[edge.from] ?? a, a * scale)
                     distances[edge.to] = min(distances[edge.to] ?? b, b * scale)
                 }
             }
             func distance(_ key: Int) -> CGFloat { distances[key] ?? requested[key] ?? 0 }
-            let trimmed = edges.map { $0.trim(start: distance($0.from), end: distance($0.to)) }
-            if let collect {
-                for edge in trimmed where edge.range != 0...1 { collect(edge) }
-                continue
+            let trimmed = edges.map { edge in
+                edge.trim(start: distance(edge.from), end: distance(edge.to),
+                          fromSpace: path.cornerTransforms[edge.from], toSpace: path.cornerTransforms[edge.to])
             }
             guard let first = trimmed.first else { return path }
-            output.append(.move(to: first.start))
+            if geometry == nil { output.append(.move(to: first.start)) }
             for (i, edge) in trimmed.enumerated() {
                 let last = i == trimmed.count - 1
-                if let curve = edge.curve {
+                if geometry != nil {
+                    if edge.range != 0...1 {
+                        geometry?.edges[edge.from + 1] = TrimmedEdge(
+                            range: edge.range, start: edge.start, command: edge.curve?.command ?? .line(to: edge.end))
+                    }
+                } else if let curve = edge.curve {
                     output.append(curve.command)
                 } else if edge.start != edge.end && (!last || close == nil || distance(start) > 0) {
                     output.append(.line(to: edge.end))
                 }
                 if distance(edge.to) > 0 {
                     let outgoing = last ? first : trimmed[i + 1]
-                    output.append(edge.fillet(to: outgoing))
+                    let curve = edge.fillet(to: outgoing, space: path.cornerTransforms[edge.to])
+                    if geometry != nil {
+                        geometry?.arcs[edge.to] = curve
+                        if resolvingConflicts, let trim = distances[edge.to], let turn = corner(at: edge.to, in: path) {
+                            geometry?.effectiveRadii[edge.to] = trim / tan(turn.angle / 2)
+                        }
+                    } else { output.append(curve.command) }
                 }
             }
-            if close != nil { output.append(.close) }
+            if close != nil && geometry == nil { output.append(.close) }
         }
         return VectorPath(commands: output)
     }
@@ -121,7 +143,8 @@ extension PathEditing {
         let dx = c.v.dx / b - c.u.dx / a, dy = c.v.dy / b - c.u.dy / a
         let scale = hypot(dx, dy) * cos(c.angle / 2)
         guard scale > 0 else { return nil }
-        return (CGVector(dx: dx / scale, dy: dy / scale), c.limit / tan(c.angle / 2))
+        let step = CGVector(dx: dx / scale, dy: dy / scale).mapped(by: path.cornerTransforms[index])
+        return (step, c.limit / tan(c.angle / 2))
     }
 
     private static func corner(at key: Int, in path: VectorPath)
@@ -147,11 +170,12 @@ extension PathEditing {
         let right = point(for: .init(commandIndex: outgoing, role: .control2), in: path) ?? b
         let previous = left == vertex ? a : left
         let next = right == vertex ? b : right
-        let u = CGVector(dx: vertex.x - previous.x, dy: vertex.y - previous.y)
-        let v = CGVector(dx: next.x - vertex.x, dy: next.y - vertex.y)
+        let inverse = path.cornerTransforms[key]?.inverted()
+        let u = CGVector(dx: vertex.x - previous.x, dy: vertex.y - previous.y).mapped(by: inverse)
+        let v = CGVector(dx: next.x - vertex.x, dy: next.y - vertex.y).mapped(by: inverse)
         let turn = atan2(abs(u.dx * v.dy - u.dy * v.dx), u.dx * v.dx + u.dy * v.dy)
-        let limit = min(hypot(u.dx, u.dy), hypot(v.dx, v.dy), hypot(a.x - vertex.x, a.y - vertex.y),
-                        hypot(b.x - vertex.x, b.y - vertex.y))
+        let limit = min(u.magnitude, v.magnitude, CGVector(between: vertex, and: a).mapped(by: inverse).magnitude,
+                        CGVector(between: vertex, and: b).mapped(by: inverse).magnitude)
         guard limit > 0, turn > 1e-8, turn < .pi - 1e-8 else { return nil }
         return (turn, limit, u, v)
     }
@@ -161,38 +185,47 @@ extension PathEditing {
         var start, end: CGPoint
         var curve: Cubic?
         var range: ClosedRange<CGFloat> = 0...1
-        let direction: CGVector
-        var length: CGFloat { hypot(end.x - start.x, end.y - start.y) }
+        var direction: CGVector
 
         init(from: Int, to: Int, start: CGPoint, end: CGPoint, command: PathCommand) {
             self.from = from
             self.to = to
             self.start = start
             self.end = end
-            direction = Self.unit(start, end)
+            direction = CGVector(between: start, and: end)
             if case let .cubic(a, b, _) = command { curve = Cubic(start, a, b, end) }
         }
 
-        private static func unit(_ a: CGPoint, _ b: CGPoint) -> CGVector {
-            let x = b.x - a.x, y = b.y - a.y
-            let len = hypot(x, y)
-            return len > 0 ? .init(dx: x / len, dy: y / len) : .zero
+        func fraction(_ distance: CGFloat, space: CGAffineTransform?) -> CGFloat {
+            guard distance > 0 else { return 0 }
+            let chord = CGVector(between: start, and: end).mapped(by: space?.inverted()).magnitude
+            return chord > 0 ? min(1, distance / chord) : 0
         }
 
-        func trim(start a: CGFloat, end b: CGFloat) -> Self {
+        func trim(start a: CGFloat, end b: CGFloat, fromSpace: CGAffineTransform?, toSpace: CGAffineTransform?) -> Self {
             guard a > 0 || b > 0 else { return self }
             var edge = self
             if let curve, curve.a != start || curve.b != end {
                 // Only a straight endpoint is adjustable here. Subdivide a
                 // neighboring Bézier exactly, retaining its untouched side.
                 let anchor = a > 0 ? start : end
+                let inverse = (a > 0 ? fromSpace : toSpace)?.inverted()
                 var lo: CGFloat = 0, hi: CGFloat = 1
                 for _ in 0..<32 {
                     let p = curve.split(at: (lo + hi) / 2).0.end
-                    let near = hypot(p.x - anchor.x, p.y - anchor.y) < max(a, b)
+                    let near = CGVector(between: anchor, and: p).mapped(by: inverse).magnitude < max(a, b)
                     if near == (a > 0) { lo = (lo + hi) / 2 } else { hi = (lo + hi) / 2 }
                 }
                 let t = (lo + hi) / 2
+                // Use the source derivative. When a radius consumes the
+                // entire curve, the retained handles are too close to their
+                // endpoints to recover a stable tangent by subtraction.
+                let u = 1 - t
+                let ab = CGVector(between: curve.start, and: curve.a)
+                let bc = CGVector(between: curve.a, and: curve.b)
+                let cd = CGVector(between: curve.b, and: curve.end)
+                edge.direction = CGVector(dx: u * u * ab.dx + 2 * u * t * bc.dx + t * t * cd.dx,
+                                          dy: u * u * ab.dy + 2 * u * t * bc.dy + t * t * cd.dy)
                 edge.range = a > 0 ? t...1 : 0...t
                 let parts = curve.split(at: t)
                 let retained = a > 0 ? parts.1 : parts.0
@@ -202,28 +235,50 @@ extension PathEditing {
             } else {
                 // A cubic with both handles collapsed traces a straight
                 // segment, but uses smoothstep rather than linear time.
-                func parameter(_ distance: CGFloat) -> CGFloat {
-                    let x = min(1, max(0, distance / length))
-                    return curve == nil ? x : 0.5 - sin(asin(1 - 2 * x) / 3)
+                func parameter(_ x: CGFloat) -> CGFloat {
+                    curve == nil ? x : 0.5 - sin(asin(1 - 2 * x) / 3)
                 }
-                let lo = parameter(a)
-                edge.range = lo...max(lo, 1 - parameter(b))
+                let first = fraction(a, space: fromSpace), last = fraction(b, space: toSpace)
+                let lo = parameter(first)
+                edge.range = lo...max(lo, 1 - parameter(last))
                 edge.curve = nil
-                edge.start = CGPoint(x: start.x + a * direction.dx, y: start.y + a * direction.dy)
-                edge.end = CGPoint(x: end.x - b * direction.dx, y: end.y - b * direction.dy)
+                edge.start = CGPoint(x: start.x + first * (end.x - start.x), y: start.y + first * (end.y - start.y))
+                edge.end = CGPoint(x: end.x + last * (start.x - end.x), y: end.y + last * (start.y - end.y))
+                if first + last >= 1 - 1e-14 { edge.end = edge.start }
             }
             return edge
         }
 
-        func fillet(to next: Self) -> PathCommand {
-            let u = curve.map { Self.unit($0.b, end) } ?? direction
-            let v = next.curve.map { Self.unit(next.start, $0.a) } ?? next.direction
+        func fillet(to next: Self, space: CGAffineTransform?) -> Cubic {
+            // Evaluate circular control lengths in the original metric,
+            // then carry both handle vectors back into the current layer.
+            let inverse = space?.inverted()
+            let u = direction.mapped(by: inverse).unit
+            let v = next.direction.mapped(by: inverse).unit
             let dot = min(1, max(-1, u.dx * v.dx + u.dy * v.dy))
-            // Equivalent to 4r/3 * tan(turn/4) for circular fillets.
-            let h = hypot(next.start.x - end.x, next.start.y - end.y) * (2 / 3.0) / (1 + sqrt((1 + dot) / 2))
-            return .cubic(control1: CGPoint(x: end.x + u.dx * h, y: end.y + u.dy * h),
-                          control2: CGPoint(x: next.start.x - v.dx * h, y: next.start.y - v.dy * h), to: next.start)
+            let chord = CGVector(between: end, and: next.start).mapped(by: inverse).magnitude
+            let h = chord * (2 / 3.0) / (1 + sqrt((1 + dot) / 2))
+            let left = u.mapped(by: space), right = v.mapped(by: space)
+            return Cubic(end, CGPoint(x: end.x + left.dx * h, y: end.y + left.dy * h),
+                         CGPoint(x: next.start.x - right.dx * h, y: next.start.y - right.dy * h), next.start)
         }
+    }
+}
+
+private extension CGVector {
+    init(between a: CGPoint, and b: CGPoint) {
+        self.init(dx: b.x - a.x, dy: b.y - a.y)
+    }
+
+    var magnitude: CGFloat { hypot(dx, dy) }
+    var unit: CGVector {
+        let length = magnitude
+        return length > 0 ? .init(dx: dx / length, dy: dy / length) : .zero
+    }
+
+    func mapped(by transform: CGAffineTransform?) -> CGVector {
+        guard let t = transform else { return self }
+        return .init(dx: dx * t.a + dy * t.c, dy: dx * t.b + dy * t.d)
     }
 }
 
@@ -233,7 +288,7 @@ extension VectorPath {
         for endpoint in [index - 1, index] {
             if let key = PathEditing.anchorIndex(for: .init(commandIndex: endpoint), in: self),
                cornerRadii[key] != nil, PathEditing.pointType(at: key, in: self) != .straight {
-                cornerRadii[key] = nil
+                clearCorner(at: key)
             }
         }
     }
@@ -241,7 +296,7 @@ extension VectorPath {
     mutating func pruneOpenEndpoints() {
         guard !cornerRadii.isEmpty, commands.last != .close,
               let first = commands.lastIndex(where: { if case .move = $0 { true } else { false } }) else { return }
-        cornerRadii[first] = nil
-        cornerRadii[commands.count - 1] = nil
+        clearCorner(at: first)
+        clearCorner(at: commands.count - 1)
     }
 }

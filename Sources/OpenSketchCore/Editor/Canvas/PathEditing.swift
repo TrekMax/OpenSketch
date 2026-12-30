@@ -66,7 +66,7 @@ public enum PathEditing {
         let commands = path.commands.map { map($0) { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) } }
         return PathGeometry(frame: CGRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY)),
                             path: VectorPath(commands: commands, pointTypes: path.pointTypes,
-                                             cornerRadii: path.cornerRadii))
+                                             cornerRadii: path.cornerRadii, cornerTransforms: path.cornerTransforms))
     }
 
     public static func geometry(points: [CGPoint], closed: Bool = false) throws -> PathGeometry {
@@ -116,21 +116,60 @@ public enum PathEditing {
         return result
     }
 
-    /// A position on the original path. Preview, insertion and bending use the
-    /// same projection, measured after the caller's affine transform.
+    /// A hit on the visible outline. For a generated arc, index identifies
+    /// its source anchor, which may also be the move of a closed contour.
     public struct SegmentHit {
         public let index: Int
         public let position: CGPoint
+        public let isCorner: Bool
+        fileprivate let trimmed: TrimmedEdge?
         fileprivate let parameter: CGFloat
         fileprivate let start: CGPoint
         fileprivate let end: CGPoint
         fileprivate let command: PathCommand
 
+        /// Shift insertion uses the middle of the visible parameter interval.
+        /// Reuse the winning segment even on overlapping contours.
+        package var atMidpoint: SegmentHit {
+            let range = trimmed?.range ?? 0...1
+            let t = (range.lowerBound + range.upperBound) / 2
+            let p: CGPoint
+            if case let .cubic(a, b, _) = command {
+                p = Cubic(start, a, b, end).split(at: t).0.end
+            } else {
+                p = interpolate(start, end, t)
+            }
+            return SegmentHit(index: index, position: p, isCorner: isCorner, trimmed: trimmed,
+                              parameter: t, start: start, end: end, command: command)
+        }
+
+        public var visibleSegment: VectorPath {
+            if let trimmed { return VectorPath(commands: [.move(to: trimmed.start), trimmed.command]) }
+            let edge = command == .close ? .line(to: end) : command
+            return VectorPath(commands: [.move(to: start), edge])
+        }
+
+        /// The same cut site powers the hover overlay and the scissors action.
+        public func cutting(in path: VectorPath) throws -> [VectorPath] {
+            if isCorner {
+                let edge = try PathEditing.expandingCorner(at: index, in: path)
+                return try PathEditing.cutting(edge.path, at: edge.index)
+            }
+            return try PathEditing.cutting(path, at: index)
+        }
+
         /// Move both controls by the same amount. Their Bernstein weights
         /// sum to 3t(1-t), so the grabbed location follows the pointer.
         public func bent(by delta: CGVector, in path: VectorPath) -> VectorPath? {
-            guard path.commands.indices.contains(index), path.commands[index] == command else { return nil }
             if delta == .zero { return path }
+            var result = path
+            var destination = index
+            if isCorner {
+                guard let edge = try? PathEditing.expandingCorner(at: index, in: path) else { return nil }
+                result = edge.path
+                destination = edge.index
+            }
+            guard result.commands.indices.contains(destination), result.commands[destination] == command else { return nil }
             // Avoid unbounded handles from a grab very close to an endpoint.
             let weight = max(0.1, 3 * parameter * (1 - parameter))
             func moved(_ p: CGPoint) -> CGPoint {
@@ -145,10 +184,9 @@ public enum PathEditing {
                 b = interpolate(start, end, 2.0 / 3)
             }
             let curve = PathCommand.cubic(control1: moved(a), control2: moved(b), to: end)
-            var result = path
-            if command == .close { result.insertCommand(curve, at: index) }
-            else { result.commands[index] = curve }
-            result.pruneCorners(onEdge: index)
+            if command == .close { result.insertCommand(curve, at: destination) }
+            else { result.commands[destination] = curve }
+            result.pruneCorners(onEdge: destination)
             guard (try? validate(result)) != nil else { return nil }
             return result
         }
@@ -157,7 +195,7 @@ public enum PathEditing {
     public static func segment(near point: CGPoint, tolerance: CGFloat, midpoint: Bool = false,
                                in path: VectorPath, transform: CGAffineTransform = .identity) -> SegmentHit? {
         guard finite(point), tolerance.isFinite, tolerance >= 0, (try? validate(path)) != nil else { return nil }
-        let visible = visibleParameters(in: path)
+        let geometry = cornerGeometry(in: path)
         var first = CGPoint.zero, start = CGPoint.zero
         var best: SegmentHit?
         var limit = tolerance
@@ -165,8 +203,7 @@ public enum PathEditing {
             let end, position: CGPoint
             let t: CGFloat
             let origin = start
-            let range = visible[index] ?? 0...1
-            let middle = (range.lowerBound + range.upperBound) / 2
+            let range = geometry.edges[index]?.range ?? 0...1
             switch command {
             case .move(let p):
                 first = p
@@ -185,7 +222,7 @@ public enum PathEditing {
                 let distance = hypot(point.x - projected.x, point.y - projected.y)
                 guard distance <= limit else { continue }
                 limit = distance
-                t = midpoint ? middle : nearest
+                t = nearest
                 position = interpolate(origin, end, t)
             case .cubic(let a, let b, let p):
                 end = p
@@ -194,13 +231,33 @@ public enum PathEditing {
                                       b.applying(transform), end.applying(transform))
                 guard let hit = projected.nearest(to: point, tolerance: limit),
                       hit.t > range.lowerBound, hit.t < range.upperBound else { continue }
-                t = midpoint ? middle : hit.t
+                t = hit.t
                 limit = hit.distance
                 position = Cubic(origin, a, b, end).split(at: t).0.end
             }
-            best = SegmentHit(index: index, position: position, parameter: t, start: origin, end: end, command: command)
+            best = SegmentHit(index: index, position: position, isCorner: false, trimmed: geometry.edges[index],
+                              parameter: t, start: origin, end: end, command: command)
         }
-        return best
+        for (key, arc) in geometry.arcs {
+            let projected = Cubic(arc.start.applying(transform), arc.a.applying(transform),
+                                  arc.b.applying(transform), arc.end.applying(transform))
+            // Virtual tangencies have no selectable anchor yet. Include
+            // those exact endpoints even when a line ties within roundoff.
+            let hit: (t: CGFloat, distance: CGFloat)
+            let d0 = hypot(point.x - projected.start.x, point.y - projected.start.y)
+            let d1 = hypot(point.x - projected.end.x, point.y - projected.end.y)
+            if min(d0, d1) <= min(tolerance, 1e-9) {
+                hit = (d0 <= d1 ? 0 : 1, 0)
+            } else if let nearest = projected.nearest(to: point, tolerance: limit) {
+                hit = nearest
+            } else { continue }
+            if hit.distance == limit, let best, best.isCorner, key < best.index { continue }
+            limit = hit.distance
+            let t = hit.t
+            best = SegmentHit(index: key, position: arc.split(at: t).0.end, isCorner: true, trimmed: nil,
+                              parameter: t, start: arc.start, end: arc.end, command: arc.command)
+        }
+        return midpoint ? best?.atMidpoint : best
     }
 
     public static func insertingPoint(near point: CGPoint, tolerance: CGFloat, midpoint: Bool = false,
@@ -208,15 +265,30 @@ public enum PathEditing {
         -> (path: VectorPath, index: Int)? {
         guard let hit = segment(near: point, tolerance: tolerance, midpoint: midpoint, in: path,
                                 transform: transform) else { return nil }
+        return insertingPoint(at: hit, in: path)
+    }
+
+    public static func insertingPoint(at hit: SegmentHit, in path: VectorPath) -> (path: VectorPath, index: Int)? {
         var result = path
+        var index = hit.index
+        if hit.isCorner {
+            guard let edge = try? expandingCorner(at: hit.index, in: path) else { return nil }
+            result = edge.path
+            index = edge.index
+        }
+        guard result.commands.indices.contains(index), result.commands[index] == hit.command else { return nil }
+        if hit.isCorner && (hit.parameter == 0 || hit.parameter == 1) {
+            let tangent = hit.parameter == 0 ? index - 1 : index
+            return (result, anchorIndex(for: .init(commandIndex: tangent), in: result) ?? tangent)
+        }
         if case let .cubic(a, b, end) = hit.command {
             let (left, right) = Cubic(hit.start, a, b, end).split(at: hit.parameter)
-            result.commands[hit.index] = right.command
-            result.insertCommand(left.command, at: hit.index)
+            result.commands[index] = right.command
+            result.insertCommand(left.command, at: index)
         } else {
-            result.insertCommand(.line(to: hit.position), at: hit.index)
+            result.insertCommand(.line(to: hit.position), at: index)
         }
-        return (result, hit.index)
+        return (result, index)
     }
 
     private static func interpolate(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
@@ -296,9 +368,7 @@ public enum PathEditing {
             if let type = result.pointTypes.removeValue(forKey: seam.last), result.pointTypes[seam.first] == nil {
                 result.pointTypes[seam.first] = type
             }
-            if let radius = result.cornerRadii.removeValue(forKey: seam.last), result.cornerRadii[seam.first] == nil {
-                result.cornerRadii[seam.first] = radius
-            }
+            result.mergeCorner(at: seam.last, into: seam.first)
         }
         return result
     }
@@ -456,7 +526,7 @@ public enum PathEditing {
 
     public static func validate(_ path: VectorPath) throws {
         guard !path.commands.isEmpty else { throw PathEditingError.emptyPath }
-        guard path.hasValidCornerRadii else { throw PathEditingError.invalidGeometry }
+        guard path.hasValidCornerRadii, path.hasValidCornerTransforms else { throw PathEditingError.invalidGeometry }
         var open = false
         for command in path.commands {
             switch command {

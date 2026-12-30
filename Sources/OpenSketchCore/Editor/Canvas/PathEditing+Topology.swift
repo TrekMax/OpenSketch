@@ -29,7 +29,10 @@ extension PathEditing {
             let seam = joined.commands.count - 1
             let type = right.path.pointTypes[0]
             if type == .independent || joined.pointTypes[seam] == nil { joined.pointTypes[seam] = type }
-            if joined.cornerRadii[seam] == nil { joined.cornerRadii[seam] = right.path.cornerRadii[0] }
+            if joined.cornerRadii[seam] == nil, let radius = right.path.cornerRadii[0] {
+                joined.cornerRadii[seam] = radius
+                joined.cornerTransforms[seam] = right.path.cornerTransforms[0]
+            }
         } else {
             joined.appendMapped(.line(to: q), from: right.path, at: 0)
         }
@@ -102,8 +105,8 @@ extension PathEditing {
                     try appendMove(at: origin, to: &result)
                     try appendEdges((index + 1)..<(lastEdge + 1), to: &result)
                     try appendEdges((start + 1)..<(leftEnd + 1), to: &result)
-                    result.cornerRadii[first] = nil
-                    result.cornerRadii[result.commands.count - 1] = nil
+                    result.clearCorner(at: first)
+                    result.clearCorner(at: result.commands.count - 1)
                     parts.append(result)
                     result = VectorPath()
                 }
@@ -113,13 +116,13 @@ extension PathEditing {
                 // isolated move. Attach any closed prefix to the surviving part.
                 if leftEnd > start {
                     result.appendRange(start..<(leftEnd + 1), from: path)
-                    result.cornerRadii[result.commands.count - 1] = nil
+                    result.clearCorner(at: result.commands.count - 1)
                     parts.append(result)
                     result = VectorPath()
                 }
                 if index < lastEdge {
                     try appendMove(at: index, to: &result)
-                    result.cornerRadii[result.commands.count - 1] = nil
+                    result.clearCorner(at: result.commands.count - 1)
                     result.appendRange((index + 1)..<(lastEdge + 1), from: path)
                 }
             }

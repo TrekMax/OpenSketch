@@ -16,6 +16,15 @@ extension CanvasView {
                 }
             }
         }
+        // At small radii the visible arc enters the virtual vertex's hit
+        // area. Resolve the overlap in screen space, keeping the vertex
+        // selectable at its own center or anywhere in selection-only mode.
+        if !edit.selectionOnly, let best, best.ref.role == .destination,
+           let layer = layers.first(where: { $0.id == best.id }),
+           layer.path.cornerRadii[best.ref.commandIndex] != nil,
+           let arc = PathEditing.segment(near: point, tolerance: min(distance, 3 / session.zoom),
+                                         in: layer.path, transform: layer.transform),
+           arc.isCorner, arc.index == best.ref.commandIndex { return nil }
         return best
     }
 
@@ -36,9 +45,8 @@ extension CanvasView {
         return best
     }
 
-    func insertPathPoint(at point: CGPoint, in layer: CanvasPathEdit.Layer, midpoint: Bool) -> Bool {
-        guard let hit = PathEditing.insertingPoint(near: point, tolerance: 6 / session.zoom, midpoint: midpoint,
-                                                   in: layer.path, transform: layer.transform) else { return false }
+    func insertPathPoint(at point: CGPoint, in layer: CanvasPathEdit.Layer, on segment: PathEditing.SegmentHit) -> Bool {
+        guard let hit = PathEditing.insertingPoint(at: segment, in: layer.path) else { return false }
         let selected = CanvasPathEdit.Point(layer.id, .init(commandIndex: hit.index))
         var baseline = layer.node
         baseline.path = hit.path
@@ -122,7 +130,7 @@ extension CanvasView {
         let command = event.modifierFlags.contains(.command)
         if edit.scissors {
             if let segment = nearestSegment(at: point, layers: layers) {
-                cutPath(segment.layer, at: segment.hit.index, removingSegment: true)
+                cutPath(segment.layer, at: segment.hit.index, removing: segment.hit)
             } else { performPathAction(.scissors) }
             return true
         }
@@ -165,7 +173,7 @@ extension CanvasView {
                 pathEdit?.selected = []
                 return true
             }
-            return insertPathPoint(at: point, in: segment.layer, midpoint: shift)
+            return insertPathPoint(at: point, in: segment.layer, on: shift ? segment.hit.atMidpoint : segment.hit)
         }
         if let target {
             extendPath(target, at: point)
@@ -260,7 +268,7 @@ extension CanvasView {
         let layers = pathLayers
         if pathEdit?.scissors == true {
             guard let segment = nearestSegment(at: p, layers: layers) else { return nil }
-            return scissorsPreview(segment.layer, at: segment.hit.index, pointer: p)
+            return scissorsPreview(segment.layer, hit: segment.hit, pointer: p)
         }
         guard pathEdit?.selectionOnly == false else { return nil }
         let shift = event.modifierFlags.contains(.shift)
@@ -278,10 +286,8 @@ extension CanvasView {
         if hit == nil, target?.closing != true, let segment = nearestSegment(at: p, layers: layers) {
             clearPenSnapping()
             guard !event.modifierFlags.contains(.command) else { return nil }
-            let layer = segment.layer
-            let position = shift ? PathEditing.segment(near: p, tolerance: 6 / session.zoom, midpoint: true,
-                                                        in: layer.path, transform: layer.transform)?.position : segment.hit.position
-            return position.map { .init(position: $0.applying(layer.transform)) }
+            let hit = shift ? segment.hit.atMidpoint : segment.hit
+            return .init(position: hit.position.applying(segment.layer.transform))
         }
         guard let target, let start = PathEditing.point(for: .init(commandIndex: target.from), in: target.layer.path),
               let command = try? PathEditing.continuationSegment(in: target.layer.path, from: target.from,

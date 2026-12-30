@@ -34,9 +34,7 @@ extension PathEditing {
                 let first = min(index, edge.opposite), last = max(index, edge.opposite)
                 let type = result.pointTypes.removeValue(forKey: last)
                 if type == .independent || result.pointTypes[first] == nil { result.pointTypes[first] = type }
-                if let radius = result.cornerRadii.removeValue(forKey: last), result.cornerRadii[first] == nil {
-                    result.cornerRadii[first] = radius
-                }
+                result.mergeCorner(at: last, into: first)
                 return (result, first)
             }
             return (result, edge.opposite)

@@ -115,7 +115,7 @@ extension PathEditing {
         }
         if before != nil { setControl(left, to: a, in: &path) }
         if after != nil { setControl(right, to: b, in: &path) }
-        if type != .straight { path.cornerRadii[key] = nil }
+        if type != .straight { path.clearCorner(at: key) }
         path.pointTypes[key] = (a != p || b != p) && (type == .independent || type == .aligned) ? type : nil
     }
 }
@@ -128,7 +128,18 @@ extension VectorPath {
 
     mutating func copyAnchorProperties(from path: VectorPath, at index: Int, to target: Int) {
         if let type = path.pointTypes[index] { pointTypes[target] = type }
-        if let radius = path.cornerRadii[index] { cornerRadii[target] = radius }
+        if let radius = path.cornerRadii[index] {
+            cornerRadii[target] = radius
+            cornerTransforms[target] = path.cornerTransforms[index]
+        }
+    }
+
+    mutating func mergeCorner(at duplicate: Int, into anchor: Int) {
+        if cornerRadii[anchor] == nil, let radius = cornerRadii[duplicate] {
+            cornerRadii[anchor] = radius
+            cornerTransforms[anchor] = cornerTransforms[duplicate]
+        }
+        clearCorner(at: duplicate)
     }
 
     mutating func shiftProperties(startingAt index: Int, by delta: Int) {
@@ -140,5 +151,6 @@ extension VectorPath {
         }
         pointTypes = shifted(pointTypes)
         cornerRadii = shifted(cornerRadii)
+        cornerTransforms = shifted(cornerTransforms)
     }
 }
