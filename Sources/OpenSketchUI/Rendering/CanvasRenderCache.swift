@@ -103,12 +103,14 @@ import OpenSketchCore
         return box
     }
 
-    func hitTest(_ point: CGPoint, in page: DesignPage) -> UUID? {
+    func hitTest(_ point: CGPoint, in page: DesignPage, radius: CGFloat = 0,
+                 pathProximity: ((DesignNode) -> Bool)? = nil) -> UUID? {
         // A mouse event may arrive before SwiftUI delivers the pending update.
         // Never consume its damage rect or cull against an older snapshot.
-        guard previous == page else { return SceneGeometry.hitTest(point, in: page) }
-        let probe = CGRect(origin: point, size: .zero).insetBy(dx: -0.01, dy: -0.01)
-        return SceneGeometry.hitTest(point, in: page, including: { id in
+        guard previous == page else { return SceneGeometry.hitTest(point, in: page, pathProximity: pathProximity) }
+        let extent = radius + 0.01
+        let probe = CGRect(origin: point, size: .zero).insetBy(dx: -extent, dy: -extent)
+        return SceneGeometry.hitTest(point, in: page, pathProximity: pathProximity, including: { id in
             self.includes(id, in: probe)
         })
     }

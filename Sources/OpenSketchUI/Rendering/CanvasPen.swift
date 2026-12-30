@@ -170,9 +170,9 @@ extension CanvasView {
         guard pen?.press == nil else { return }
         guard let pen else {
             guard session.tool == .pen else { clearPenSnapping(); return }
-            if let event, let endpoint = penEndpoint(at: world(event)) {
+            if let event, let target = penEditTarget(at: world(event), flags: event.modifierFlags) {
                 clearPenSnapping()
-                showPathHover(.init(cursor: .resume, position: endpoint.position))
+                showPathHover(target.hover)
             } else {
                 showPathHover(nil)
                 if let event { _ = snappedPenPoint(world(event), from: nil, flags: event.modifierFlags) }
@@ -217,7 +217,9 @@ extension CanvasView {
         defer { context.restoreGState() }
         let overlay = PathOverlay(context: context, zoom: session.zoom)
         guard let pen, !pen.anchors.isEmpty else {
+            penOutline?.draw(in: context, zoom: session.zoom)
             drawPathHover(in: context)
+            if let p = pathHover?.position { overlay.dot(at: p, radius: 3) }
             if let indicator = penSnapping.indicator { overlay.dot(at: indicator, radius: 3) }
             return
         }

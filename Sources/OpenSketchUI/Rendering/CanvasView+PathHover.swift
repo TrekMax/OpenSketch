@@ -6,6 +6,7 @@ import OpenSketchCore
 struct CanvasPathHover: Equatable {
     let cursor: CanvasPathCursor
     var position: CGPoint?
+    var outlineID: UUID?
 }
 
 extension CanvasView {
@@ -13,7 +14,7 @@ extension CanvasView {
         guard session.pathOffset == nil, zoomTool == nil else { return nil }
         if session.tool == .pen {
             if pen?.preview?.closes == true { return .close }
-            return pen == nil && pathHover?.cursor == .resume ? .resume : .draw
+            return pen == nil ? pathHover?.cursor ?? .draw : .draw
         }
         guard session.tool == .select, let edit = pathEdit else { return nil }
         if edit.scissors { return .scissors }

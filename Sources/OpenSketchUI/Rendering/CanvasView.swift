@@ -36,7 +36,15 @@ struct CanvasHost: NSViewRepresentable {
     var guides: [SnapGuide] = []
     var penSnapping = PenSnapping()
     var containerDrag: ContainerDrag?
-    var pathHover: CanvasPathHover?
+    var pathHover: CanvasPathHover? {
+        didSet {
+            guard pathHover?.outlineID != oldValue?.outlineID else { return }
+            invalidateHover(penOutline)
+            penOutline = pathHover?.outlineID.flatMap { session.node($0) }.map { CanvasHover($0, session: session) }
+            invalidateHover(penOutline)
+        }
+    }
+    private(set) var penOutline: CanvasHover?
     private var activePathCursor: CanvasPathCursor?
     var usesPenCursor: Bool {
         session.tool == .pen || session.pathInspector?.scissors == true || (session.pathInspector?.canContinue == true && session.pathInspector?.selectionOnly == false)
@@ -83,6 +91,7 @@ struct CanvasHost: NSViewRepresentable {
         session.finishInput = { [weak self] in
             self?.endLiveZoom()
             self?.cancelZoomTool()
+            if self?.penOutline != nil { self?.showPathHover(nil) }
             self?.finishText(commit: true)
             self?.finishPrecision()
             self?.finishPathOffset(apply: false)
@@ -231,6 +240,7 @@ struct CanvasHost: NSViewRepresentable {
                              selection: session.selection, language: L10n.locale.identifier)
         defer { lastViewport = state }
         let damage = renderCache.update(session.page)
+        if penOutline != nil, lastViewport != state || damage?.isNull != true { showPathHover(nil) }
         if !canHover || lastViewport != state || damage?.isNull != true { clearHover() }
         guard lastViewport == state, let damage else { needsDisplay = true; return }
         guard !damage.isNull else { return }
@@ -450,10 +460,10 @@ struct CanvasHost: NSViewRepresentable {
             needsDisplay = true
             return
         }
-        if pen != nil || pathEdit != nil { endLiveZoom() }
+        if session.tool == .pen || pen != nil || pathEdit != nil { endLiveZoom() }
         let point = world(event)
         if session.tool == .pen {
-            if resumePenOnEndpoint(at: point) { return }
+            if beginPenEdit(at: point, flags: event.modifierFlags) { return }
             placePenPoint(at: point, event: event)
             return
         }
@@ -584,6 +594,7 @@ struct CanvasHost: NSViewRepresentable {
             if event.keyCode == 53 { return }
         }
         if event.keyCode == 53 {
+            if penOutline != nil { showPathHover(nil) }
             clearPenSnapping(reset: true)
             finishText(commit: false)
             finishPrecision(cancel: true)

@@ -45,7 +45,15 @@ struct CanvasHover {
 
 extension CanvasView {
     func canvasHit(at point: CGPoint, modifiers: NSEvent.ModifierFlags) -> (UUID, UUID)? {
-        guard let id = renderCache.hitTest(point, in: session.page) else { return nil }
+        var hit = renderCache.hitTest(point, in: session.page)
+        // A precise hit on artwork always wins. Only widen a miss or a
+        // container background, including after the pen returns to Select.
+        let kind = hit.flatMap { session.node($0)?.kind }
+        if kind == nil || kind == .frame || kind == .group,
+           let path = nearbyPath(at: point, selecting: true) {
+            hit = path.layer.id
+        }
+        guard let id = hit else { return nil }
         return (id, session.canvasSelectionTarget(id, direct: modifiers.contains(.option)))
     }
 
@@ -60,7 +68,7 @@ extension CanvasView {
         return hypot(corner.x - point.x, corner.y - point.y) < 10 / session.zoom ? node.id : nil
     }
 
-    private func invalidateHover() {
+    func invalidateHover(_ hover: CanvasHover?) {
         guard let hover else { return }
         setNeedsDisplay(hover.path.boundingBoxOfPath.applying(screenTransform).insetBy(dx: -3, dy: -3))
     }
@@ -79,7 +87,7 @@ extension CanvasView {
             return
         }
         hover = CanvasHover(node, session: session)
-        invalidateHover()
+        invalidateHover(hover)
     }
 
     private func showMeasurement(to target: UUID? = nil) {
@@ -95,7 +103,7 @@ extension CanvasView {
         }
         highlightTitle(nil)
         hoveringFromSidebar = false
-        invalidateHover()
+        invalidateHover(hover)
         hover = nil
     }
 
@@ -136,7 +144,7 @@ extension CanvasView {
         clearHover()
         if compare { measurementHit = hit; showMeasurement(to: hit) }
         hover = CanvasHover(node, session: session)
-        invalidateHover()
+        invalidateHover(hover)
     }
 
     override func flagsChanged(with event: NSEvent) {

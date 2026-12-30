@@ -44,6 +44,14 @@ public enum SceneGeometry {
     /// Topmost subtree wins; its deepest eligible child wins over its parent.
     /// Hidden or locked ancestors block their entire subtrees. Only frames clip.
     public static func hitTest(_ point: CGPoint, in page: DesignPage, including: ((UUID) -> Bool)? = nil) -> UUID? {
+        hitTest(point, in: page, pathProximity: nil, including: including)
+    }
+
+    /// A canvas can extend the pick area of a path in screen units. Keep
+    /// z-order, ancestor visibility and clipping identical to exact picking.
+    package static func hitTest(_ point: CGPoint, in page: DesignPage,
+                                pathProximity: ((DesignNode) -> Bool)?,
+                                including: ((UUID) -> Bool)? = nil) -> UUID? {
         guard point.x.isFinite, point.y.isFinite else { return nil }
         func hit(in nodes: [DesignNode], parentPoint: CGPoint) -> UUID? {
             for node in nodes.reversed() where node.isVisible && !node.isLocked {
@@ -70,6 +78,7 @@ public enum SceneGeometry {
                 case .rectangle:
                     contains = rectanglePath(bounds, style: node.style).contains(local)
                 case .path:
+                    if pathProximity?(node) == true { return node.id }
                     let path = cgPath(for: node.path)
                     let fillHit = (node.style.fill != nil || node.style.fillPattern != nil || node.style.linearGradient != nil || node.style.lowerFills?.isEmpty == false) && path.contains(local, using: node.style.evenOddFill == true ? .evenOdd : .winding)
                     let strokeHit = (node.style.stroke != nil || node.style.strokeGradient != nil) && node.style.strokeWidth > 0 &&

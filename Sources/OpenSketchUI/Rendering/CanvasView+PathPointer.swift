@@ -58,32 +58,6 @@ extension CanvasView {
         return true
     }
 
-    func penEndpoint(at point: CGPoint) -> (point: CanvasPathEdit.Point, position: CGPoint)? {
-        guard pen == nil, session.canEditSelectedPaths else { return nil }
-        var best: (CanvasPathEdit.Point, CGPoint)?
-        var distance = 8 / session.zoom
-        for id in session.selection {
-            guard let layer = pathLayer(id), let last = layer.path.commands.indices.last,
-                  let first = PathEditing.oppositeEndpoint(of: last, in: layer.path) else { continue }
-            for index in [first, last] {
-                let ref = PathPointReference(commandIndex: index)
-                guard let p = layer.world(ref) else { continue }
-                let d = hypot(p.x - point.x, p.y - point.y)
-                if d < distance { best = (.init(id, ref), p); distance = d }
-            }
-        }
-        return best
-    }
-
-    func resumePenOnEndpoint(at point: CGPoint) -> Bool {
-        guard let best = penEndpoint(at: point)?.point else { return false }
-        beginPathEditing(best.id)
-        guard pathEdit != nil else { return false }
-        pathEdit?.selected = [best]
-        syncPathInspector()
-        return true
-    }
-
     private struct ExtensionTarget {
         let layer: CanvasPathEdit.Layer
         let from: Int
