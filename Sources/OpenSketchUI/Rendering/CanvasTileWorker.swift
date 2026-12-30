@@ -172,6 +172,10 @@ public enum CanvasTileService {
 /// One immutable snapshot per connection. Keep exact viewport and speculative
 /// tile sessions separate so a tile can never delay a settled zoom or seed its masks.
 final class CanvasTileWorker: Sendable {
+    // Only look-ahead tiles can wait. A pan also depends on this service
+    // for its currently visible tiles.
+    enum Purpose: Sendable { case pan, refinement, viewport }
+
     private struct Job: Sendable {
         let packet: Data
         let width, height: Int
@@ -224,7 +228,7 @@ final class CanvasTileWorker: Sendable {
             let writer = input.fileHandleForWriting, reader = output.fileHandleForReading
             process.executableURL = executable
             process.arguments = [CanvasTileService.argument] + (viewport ? [CanvasTileService.viewportMode] : [])
-            process.qualityOfService = .userInitiated
+            process.qualityOfService = Thread.current.qualityOfService
             process.standardInput = input
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice
@@ -297,15 +301,16 @@ final class CanvasTileWorker: Sendable {
     private let viewport: Bool
     var isClosed: Bool { channel.state.withLock { $0.closed } }
 
-    init(page: DesignPage, executable: URL, viewport: Bool = false,
+    init(page: DesignPage, executable: URL, purpose: Purpose = .pan,
          encode: @escaping @Sendable (DesignDocument) throws -> Data = DocumentCodec.encode) {
         channel = Channel(encode: encode)
+        let viewport = purpose == .viewport
         self.viewport = viewport
         // DocumentCodec can recurse past the stack of a GCD worker. Keep
         // encoding and blocking pipe I/O on a single dedicated serial thread.
         let worker = Thread { [channel] in channel.serve(page, executable: executable, viewport: viewport) }
         worker.stackSize = 8 * 1024 * 1024
-        worker.qualityOfService = .userInitiated
+        worker.qualityOfService = purpose == .refinement ? .utility : .userInitiated
         worker.start()
     }
 

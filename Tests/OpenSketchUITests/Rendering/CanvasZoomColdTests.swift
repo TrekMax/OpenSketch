@@ -186,3 +186,73 @@ extension CanvasZoomColdTests {
         #expect(full.image(for: glow, scale: 20) != nil)
     }
 }
+
+extension CanvasZoomColdTests {
+    @Test func onlyOneVisibleIndependentBlurStartsAheadOfSiblingPaints() throws {
+        var glow = DesignNode(kind: .ellipse, frame: CGRect(x: 0, y: 0, width: 58, height: 32),
+            style: NodeStyle(fill: RGBAColor(red: 1, green: 0.45, blue: 0, alpha: 0.7)))
+        glow.filter = NodeFilter(region: CGRect(x: -10, y: -10, width: 78, height: 52),
+            primitives: [.init(kind: .blur, x: 3, y: 3)], linearRGB: false)
+        var second = glow
+        second.id = UUID()
+        var group = DesignNode(kind: .group, frame: CGRect(x: 11, y: 9, width: 58, height: 32))
+        group.children = [glow, second]
+        let view = CGRect(x: 15, y: 44, width: 32, height: 5)
+        let filters = FilterRenderer.Cache()
+        func prepare(_ nodes: [DesignNode], excluding id: UUID? = nil) -> UUID? {
+            FilterRenderer.prepareBlur(nodes, scale: 20, viewport: view, visible: { $0 != id }, cache: filters)
+        }
+        #expect(prepare([group], excluding: group.id) == nil)
+        #expect(prepare([group], excluding: glow.id) == second.id)
+        #expect(prepare([glow]) == nil)
+        filters.finishViewport()
+        #expect(prepare([group]) == glow.id)
+        // A precomputed viewport must never enter the ordinary tile LRU.
+        #expect(filters.image(for: glow, scale: 20) == nil)
+        filters.finishViewport()
+        group.rotation = 30
+        #expect(prepare([group]) == nil)
+        #expect(prepare([glow]) == nil) // Entirely outside the filter region.
+    }
+}
+
+extension CanvasZoomColdTests {
+    @Test func transparentFilteredPathKeepsVisiblePixelsAndSkipsTheUnusedGuard() throws {
+        let rect = CGRect(x: 160, y: 96, width: 64, height: 64)
+        var shape = DesignNode(kind: .path, frame: CGRect(x: 0, y: 0, width: 44, height: 32),
+                               style: NodeStyle(fill: .black))
+        shape.path.commands = [.move(to: .zero), .line(to: CGPoint(x: 44, y: 0)),
+            .line(to: CGPoint(x: 44, y: 32)), .line(to: CGPoint(x: 0, y: 32)), .close]
+        shape.style.opacity = 0.57
+        shape.filter = NodeFilter(region: CGRect(x: 0, y: 0, width: 44, height: 32),
+            primitives: [.init(kind: .blur, x: 0, y: 0)], linearRGB: false)
+        let page = DesignPage(nodes: [shape])
+        func draw(_ nodes: DesignPage, _ visible: CGRect?) throws -> Data {
+            try render(nodes, pan: CGPoint(x: -11.5, y: -2), zoom: 9.5, visible: visible, filters: .init())
+        }
+        let original = try draw(page, nil)
+        let output = try draw(page, rect)
+        let blank = try draw(DesignPage(nodes: []), nil)
+        #expect(Bool(viewport(output, rect: rect) == viewport(original, rect: rect)))
+        #expect(Bool(viewport(output, rect: rect) != viewport(blank, rect: rect)))
+        #expect(Bool(output.prefix(256) == blank.prefix(256)))
+    }
+}
+
+extension CanvasZoomColdTests {
+    @Test func overBudgetZeroBlurPreservesVisiblePathOutsideItsFilterOnFallback() throws {
+        var shape = DesignNode(kind: .path, frame: CGRect(x: 0, y: 0, width: 42, height: 30),
+                               style: NodeStyle(fill: .black))
+        shape.path.commands = [.move(to: .zero), .line(to: CGPoint(x: 40, y: 0)),
+            .line(to: CGPoint(x: 40, y: 29)), .line(to: CGPoint(x: 0, y: 29)), .close]
+        // 3600² pixels exceed the six-buffer fallback budget. Hosts with
+        // Core Image still apply the filter. Both must match an uncropped draw.
+        shape.filter = NodeFilter(region: CGRect(x: 20, y: 0, width: 180, height: 180),
+            primitives: [.init(kind: .blur, x: 0, y: 0)], linearRGB: false)
+        let page = DesignPage(nodes: [shape])
+        let rect = CGRect(x: 32, y: 32, width: 320, height: 192)
+        let original = try render(page, pan: .zero, zoom: 10, visible: nil, filters: .init())
+        let output = try render(page, pan: .zero, zoom: 10, visible: rect, filters: .init())
+        #expect(Bool(viewport(output, rect: rect) == viewport(original, rect: rect)))
+    }
+}

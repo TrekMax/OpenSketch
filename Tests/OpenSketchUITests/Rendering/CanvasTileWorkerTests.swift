@@ -74,3 +74,34 @@ struct CanvasTileWorkerTests {
         #expect(await truncated.render(request(0)) == nil)
     }
 }
+
+extension CanvasTileWorkerTests {
+    @Test(arguments: [false, true])
+    func speculativeTilesYieldToExactRecovery(viewport: Bool) async throws {
+        let worker = CanvasTileWorker(page: DesignPage(nodes: []), executable: CanvasWorkerTests.executable,
+                                      purpose: viewport ? .viewport : .refinement) { document in
+            let priority = Thread.current.qualityOfService
+            #expect(priority == (viewport ? .userInitiated : .utility))
+            return try DocumentCodec.encode(document)
+        }
+        defer { worker.cancel() }
+        if viewport {
+            let request = CanvasPreviewRequest(bounds: CGRect(x: 0, y: 0, width: 32, height: 32),
+                zoom: 9, scale: 2, grid: false, dark: false, viewportPan: .zero, guardPixels: 16)
+            #expect(await worker.render(request)?.width == 64)
+        } else {
+            #expect(await worker.render(request(0))?.width == 64)
+        }
+    }
+}
+
+extension CanvasTileWorkerTests {
+    @Test func visiblePanTilesKeepUserInitiatedPriority() async throws {
+        let worker = CanvasTileWorker(page: DesignPage(nodes: []), executable: CanvasWorkerTests.executable) { document in
+            #expect(Thread.current.qualityOfService == .userInitiated)
+            return try DocumentCodec.encode(document)
+        }
+        defer { worker.cancel() }
+        #expect(await worker.render(request(0))?.width == 64)
+    }
+}

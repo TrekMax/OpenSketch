@@ -119,14 +119,23 @@ public enum CanvasPreviewWorker {
                                                         y: -(layout.origin.y + CGFloat(top)) / scale)
                 let key = CanvasArtwork.Key(page: page, bounds: c.boundingBoxOfClipPath, pan: pan,
                     zoom: request.zoom, grid: request.grid, scale: scale, appearance: appearance.name)
-                appearance.performAsCurrentDrawingAppearance {
-                    NSGraphicsContext.saveGraphicsState()
-                    NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
-                    CanvasView.drawArtwork(key, in: c, renderCache: cache, filters: filters,
-                                           visibleBounds: pad > 0 ? request.bounds : nil)
-                    NSGraphicsContext.restoreGraphicsState()
+                do {
+                    // Keep only the requested frame active, never the worker's idle
+                    // read loop or speculative page renders. System sleep stays enabled.
+                    let activity = request.viewportPan.map { _ in
+                        ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
+                                                               reason: "Render the visible zoom viewport")
+                    }
+                    defer { if let activity { ProcessInfo.processInfo.endActivity(activity) } }
+                    appearance.performAsCurrentDrawingAppearance {
+                        NSGraphicsContext.saveGraphicsState()
+                        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: true)
+                        CanvasView.drawArtwork(key, in: c, renderCache: cache, filters: filters,
+                                               visibleBounds: pad > 0 ? request.bounds : nil)
+                        NSGraphicsContext.restoreGraphicsState()
+                    }
+                    c.flush()
                 }
-                c.flush()
                 let start = pixels.advanced(by: (y - top + pad) * c.bytesPerRow + pad * 4)
                 // This bitmap is never used again. Compact the guarded
                 // rows in place, moving toward lower addresses. The first

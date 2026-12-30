@@ -239,7 +239,7 @@ extension CanvasZoomWorkerTests {
         let tool = try makeTool()
         defer { try? FileManager.default.removeItem(at: tool.deletingLastPathComponent()) }
         let log = tool.appendingPathExtension("log")
-        let renderer = CanvasTileWorker(page: DesignPage(nodes: []), executable: tool, viewport: true) { page in
+        let renderer = CanvasTileWorker(page: DesignPage(nodes: []), executable: tool, purpose: .viewport) { page in
             // Model a slow encoder. The child must be able to reach its
             // entry point before encoding has completed.
             for _ in 0..<100 where !FileManager.default.fileExists(atPath: log.path) {
@@ -259,7 +259,7 @@ extension CanvasZoomWorkerTests {
         let tool = try makeTool()
         defer { try? FileManager.default.removeItem(at: tool.deletingLastPathComponent()) }
         let log = tool.appendingPathExtension("log")
-        let renderer = CanvasTileWorker(page: DesignPage(nodes: []), executable: tool, viewport: true) { _ in
+        let renderer = CanvasTileWorker(page: DesignPage(nodes: []), executable: tool, purpose: .viewport) { _ in
             for _ in 0..<100 where !FileManager.default.fileExists(atPath: log.path) {
                 Thread.sleep(forTimeInterval: 0.01)
             }

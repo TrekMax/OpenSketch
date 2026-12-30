@@ -2,6 +2,15 @@ import Accelerate
 import CoreGraphics
 import OpenSketchCore
 
+extension NodeFilter {
+    var singleSRGBSourceBlur: FilterPrimitive? {
+        guard !linearRGB, primitives.count == 1, let blur = primitives.first,
+              blur.kind == .blur, blur.region == nil,
+              blur.input == nil || blur.input == "SourceGraphic" else { return nil }
+        return blur
+    }
+}
+
 /// Bounded fallback for hosts where Core Image cannot produce a CGImage.
 /// All intermediates are premultiplied RGBA8 in the filter's working space.
 @MainActor enum BitmapFilter {
@@ -15,11 +24,12 @@ import OpenSketchCore
         // A single sRGB blur already has a premultiplied sRGB source.
         // Keep the original extent for compositing but avoid two extra
         // color-space copies. Named outputs still count against the limit.
-        if let columns, !filter.linearRGB, steps.count == 1, let blur = steps.first,
-           blur.kind == .blur, blur.region == nil, blur.input == nil || blur.input == "SourceGraphic",
-           let output = FilterRenderer.anisotropic(source, sigmaX: blur.x * scale, sigmaY: blur.y * scale,
-                                                   columns: columns) {
-            return output
+        if let columns, let blur = filter.singleSRGBSourceBlur {
+            // An imported zero-radius effect still owns a clip and opacity.
+            // Keep both at composition time, but skip the identity convolution.
+            if blur.x == 0, blur.y == 0 { return source }
+            if let output = FilterRenderer.anisotropic(source, sigmaX: blur.x * scale, sigmaY: blur.y * scale,
+                                                       columns: columns) { return output }
         }
         func bitmap(_ image: CGImage? = nil) -> CGContext? {
             guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w*4,

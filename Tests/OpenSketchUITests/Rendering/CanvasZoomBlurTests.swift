@@ -103,3 +103,58 @@ extension CanvasZoomBlurTests {
         #expect(cropped == ordinary)
     }
 }
+
+extension CanvasZoomBlurTests {
+    @Test func croppedBlurWritesOnlyRequestedRowsWithoutRestartingTheRollingSum() throws {
+        let width = 77, height = 123
+        let c = try #require(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        var input = [UInt8](repeating: 0, count: width * height * 4)
+        for y in [15, 23, 79, 90] {
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                input[i] = UInt8((23 * x + y) % 200)
+                input[i + 3] = 217
+            }
+        }
+        input.withUnsafeBytes { c.data!.copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        let image = try #require(c.makeImage())
+        let full = reference(input, width: width, height: height, x: [1, 2, 2], y: [3, 4, 4])
+        for rows in [0..<19, 82..<86, 91..<123] {
+            let columns = 5..<71
+            let output = try #require(FilterRenderer.anisotropic(image, sigmaX: 2.3, sigmaY: 4.1,
+                columns: columns, rows: rows))
+            let bytes = try #require(output.dataProvider?.data) as Data
+            var expected = input
+            for y in rows {
+                let i = (y * width + columns.lowerBound) * 4
+                let range = i..<(i + columns.count * 4)
+                expected[range] = full[range]
+            }
+            #expect(Bool(bytes == Data(expected)), "Unexpected pixels for rows \(rows)")
+        }
+    }
+}
+
+extension CanvasZoomBlurTests {
+    @Test func zeroRadiusSourceGraphicReusesTheOriginalPremultipliedSRGBPixels() throws {
+        let c = try #require(CGContext(data: nil, width: 64, height: 48, bitsPerComponent: 8,
+            bytesPerRow: 256, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        c.setFillColor(CGColor(red: 0.86, green: 0.4, blue: 0.2, alpha: 0.51))
+        c.fillEllipse(in: CGRect(x: 3.7, y: 4.1, width: 56, height: 41))
+        let input = try #require(c.makeImage())
+        let region = CGRect(x: 0, y: 0, width: 64, height: 48)
+        var filter = NodeFilter(region: region,
+            primitives: [.init(kind: .blur, input: "SourceGraphic", x: 0, y: 0)], linearRGB: false)
+        let same = try #require(BitmapFilter.render(input, filter: filter, scale: 1, columns: 0..<32))
+        #expect(same === input)
+        filter.primitives[0].input = "SourceAlpha"
+        let alpha = try #require(BitmapFilter.render(input, filter: filter, scale: 1, columns: 0..<32))
+        #expect(alpha !== input)
+        let pixels = try #require(alpha.dataProvider?.data) as Data
+        let offset = (24 * 64 + 32) * 4
+        #expect(pixels[offset] == 0 && pixels[offset + 3] > 0)
+    }
+}

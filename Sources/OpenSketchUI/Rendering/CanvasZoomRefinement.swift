@@ -73,7 +73,7 @@ import OpenSketchCore
                 let ids = snapshot.nodes.map(\.id)
                 if self.roots != ids {
                     self.worker?.cancel()
-                    self.worker = CanvasTileWorker(page: snapshot, executable: executable)
+                    self.worker = CanvasTileWorker(page: snapshot, executable: executable, purpose: .refinement)
                     self.roots = ids
                 }
                 let image = await self.worker?.render(request)

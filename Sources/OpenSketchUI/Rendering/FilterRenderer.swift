@@ -1,9 +1,10 @@
 import AppKit
 import CoreImage
+import Synchronization
 import OpenSketchCore
 
 @MainActor enum FilterRenderer {
-    private static let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
+    nonisolated private static let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let linear = CGColorSpace(name: CGColorSpace.linearSRGB)!
     private static let contexts = [false: CIContext(options: [.workingColorSpace: srgb, .outputColorSpace: srgb]),
                                    true: CIContext(options: [.workingColorSpace: linear, .outputColorSpace: srgb])]
@@ -31,6 +32,13 @@ import OpenSketchCore
         private var recency: [UUID] = []
         private var filterBytes = 0
         fileprivate var usedViewportContext = false
+        fileprivate var pending: PreparedBlur?
+
+        func finishBlur() {
+            pending?.work?.wait()
+            pending = nil
+        }
+
         let shadows = MaterialRenderer.ShadowCache()
 
         // Instances often share the same PNG. Cache by bytes, never the
@@ -75,6 +83,7 @@ import OpenSketchCore
         // document images, but release scale-specific surfaces and CI scratch
         // once the response has been copied to the pipe. Pan tiles keep their LRU.
         @MainActor func finishViewport() {
+            finishBlur()
             guard usedViewportContext || !entries.isEmpty else { return }
             usedViewportContext = false
             entries.removeAll()
@@ -94,14 +103,9 @@ import OpenSketchCore
                      cache: Cache? = nil, viewport: CGRect? = nil) -> Bool {
         guard (try? filter.validate()) != nil else { return false }
         let region = filter.region
-        // Match the output scale up to a bounded 16M-pixel intermediate.
         let ctm = destination.ctm
         let requested = max(0.25, max(hypot(ctm.a, ctm.b), hypot(ctm.c, ctm.d)))
-        // Retain full device resolution at 1000% on Retina while bounding
-        // the whole source region needed by offset and blur primitives.
-        let scale = min(requested, 24, 4096 / region.width, 4096 / region.height,
-                        sqrt(16_000_000 / (region.width * region.height)))
-        let width = max(1, Int(ceil(region.width * scale))), height = max(1, Int(ceil(region.height * scale)))
+        let scale = rasterScale(region, requested)
         func composite(_ image: CGImage) {
             destination.saveGState()
             defer { destination.restoreGState() }
@@ -114,28 +118,26 @@ import OpenSketchCore
             composite(cached)
             return true
         }
-        guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                     space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-        bitmap.translateBy(x: 0, y: CGFloat(height)); bitmap.scaleBy(x: scale, y: -scale)
-        bitmap.translateBy(x: -region.minX, y: -region.minY)
-        var sourceNode = node
-        sourceNode.frame.origin = .zero; sourceNode.rotation = 0; sourceNode.affineTransform = nil; sourceNode.filter = nil; sourceNode.clip = nil; sourceNode.style.opacity = 1
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: true)
-        CanvasRenderer.draw(sourceNode, in: bitmap)
-        NSGraphicsContext.restoreGraphicsState()
-        guard let sourceCG = bitmap.makeImage() else { return false }
+        if let pending = cache?.pending, pending.node.id == node.id, pending.node == node,
+           pending.scale == scale, ctm.b == 0, ctm.c == 0, min(abs(ctm.a), abs(ctm.d)) >= scale,
+           pending.viewport == viewport {
+            pending.work?.wait()
+            cache?.pending = nil
+            if let image = pending.output.pixels.withLock({ $0 }) {
+                composite(image)
+                return true
+            }
+        }
+        guard let sourceCG = sourceImage(node, region: region, scale: scale) else { return false }
+        let width = sourceCG.width, height = sourceCG.height
         let extent = CGRect(x: 0, y: 0, width: width, height: height)
         // Cropped viewport results are disposable. Keep interpolation
         // padding and the original image transform. For rotation, shear or
         // horizontal minification, keep the full filter sampling footprint.
         var columns: Range<Int>?
         if let viewport, ctm.b == 0, ctm.c == 0, abs(ctm.a) >= scale, region.intersects(viewport) {
-            let density = CGFloat(width) / region.width
             let visible = viewport.intersection(region)
-            let left = max(0, Int(floor((visible.minX - region.minX) * density)) - 16)
-            let right = min(width, Int(ceil((visible.maxX - region.minX) * density)) + 16)
-            columns = left..<right
+            columns = samples(visible.minX, visible.maxX, origin: region.minX, span: region.width, count: width)
         }
         if viewport != nil { cache?.usedViewportContext = true }
         guard let output = coreImage(sourceCG, filter: filter, scale: scale, extent: extent)
@@ -143,6 +145,39 @@ import OpenSketchCore
         if viewport == nil { cache?.store(output, for: node, scale: scale) }
         composite(output)
         return true
+    }
+
+    private static func rasterScale(_ region: CGRect, _ requested: CGFloat) -> CGFloat {
+        min(requested, 24, 4096 / region.width, 4096 / region.height,
+            sqrt(16_000_000 / (region.width * region.height)))
+    }
+
+    private static func sourceImage(_ node: DesignNode, region: CGRect, scale: CGFloat) -> CGImage? {
+        let width = max(1, Int(ceil(region.width * scale))), height = max(1, Int(ceil(region.height * scale)))
+        guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                     space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        bitmap.translateBy(x: 0, y: CGFloat(height)); bitmap.scaleBy(x: scale, y: -scale)
+        bitmap.translateBy(x: -region.minX, y: -region.minY)
+        var sourceNode = node
+        sourceNode.frame.origin = .zero
+        sourceNode.rotation = 0
+        sourceNode.affineTransform = nil
+        sourceNode.filter = nil
+        sourceNode.clip = nil
+        sourceNode.style.opacity = 1
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: true)
+        CanvasRenderer.draw(sourceNode, in: bitmap)
+        NSGraphicsContext.restoreGraphicsState()
+        return bitmap.makeImage()
+    }
+
+    private static func samples(_ start: CGFloat, _ end: CGFloat, origin: CGFloat, span: CGFloat,
+                                count: Int) -> Range<Int> {
+        let density = CGFloat(count) / span
+        let lower = max(0, Int(floor((start - origin) * density)) - 16)
+        let upper = min(count, Int(ceil((end - origin) * density)) + 16)
+        return lower..<upper
     }
 
     private static func coreImage(_ sourceCG: CGImage, filter: NodeFilter, scale: Double, extent: CGRect) -> CGImage? {
@@ -247,7 +282,7 @@ import OpenSketchCore
 
     /// Perform each pass on disjoint bands. A horizontal band owns complete rows,
     /// a vertical band owns complete columns, preserving the Float summation order.
-    private static func bands(_ count: Int, pixels: Int, _ work: @Sendable (Range<Int>) -> Void) {
+    nonisolated private static func bands(_ count: Int, pixels: Int, _ work: @Sendable (Range<Int>) -> Void) {
         guard pixels >= 262_144, count >= 16 else { work(0..<count); return }
         let parts = 8
         DispatchQueue.concurrentPerform(iterations: parts) { index in
@@ -257,7 +292,7 @@ import OpenSketchCore
 
     // Three odd-width boxes approximate a Gaussian. Transparent samples
     // beyond the image edges still count in the divisor.
-    private static func radii(_ sigma: Double) -> [Int] {
+    nonisolated private static func radii(_ sigma: Double) -> [Int] {
         guard sigma > 0 else { return [] }
         let ideal = sqrt(4 * sigma * sigma + 1)
         var lower = Int(floor(ideal))
@@ -268,8 +303,8 @@ import OpenSketchCore
         return (0..<3).map { (lower - 1) / 2 + ($0 < count ? 0 : 1) }.filter { $0 > 0 }
     }
 
-    static func anisotropic(_ image: CGImage, sigmaX: Double, sigmaY: Double,
-                            columns: Range<Int>? = nil) -> CGImage? {
+    nonisolated static func anisotropic(_ image: CGImage, sigmaX: Double, sigmaY: Double,
+                                        columns: Range<Int>? = nil, rows: Range<Int>? = nil) -> CGImage? {
         let width = image.width, height = image.height
         guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
             bytesPerRow: width * 4, space: image.colorSpace ?? srgb,
@@ -279,7 +314,18 @@ import OpenSketchCore
         let xRadii = radii(sigmaX), yRadii = radii(sigmaY)
         let kept = columns ?? 0..<width
         guard kept.lowerBound >= 0, kept.upperBound <= width, !kept.isEmpty else { return nil }
-        let stride = kept.count, size = stride * height
+        let outputRows = rows ?? 0..<height
+        guard outputRows.lowerBound >= 0, outputRows.upperBound <= height, !outputRows.isEmpty else { return nil }
+        // Only the middle slab needs Float storage. Restore the transparent
+        // rows in each narrow vertical strip before running any box pass.
+        let stride = kept.count
+        let empty = [UInt8](repeating: 0, count: width * 4)
+        var first = 0, last = height
+        while first < last && memcmp(data.advanced(by: 4 * width * first), empty, width * 4) == 0 { first += 1 }
+        if first == last { return bitmap.makeImage() }
+        while last > first && memcmp(data.advanced(by: 4 * width * (last - 1)), empty, width * 4) == 0 { last -= 1 }
+        let active = first..<last
+        let size = stride * active.count
         // Every row starts at x=0, including the discarded prefix. Changing
         // that starting point changes floating-point cancellation at the tail.
         // Only the selected columns need survive the horizontal passes.
@@ -300,27 +346,34 @@ import OpenSketchCore
             if mapped { munmap(pixels, byteCount) }
             else { pixels.deallocate() }
         }
-        bands(height, pixels: width * height) { rows in
-            var src = UnsafeMutablePointer<Pixel>.allocate(capacity: width)
-            var dst = UnsafeMutablePointer<Pixel>.allocate(capacity: width)
-            let empty = [UInt8](repeating: 0, count: width * 4)
+        // Work backwards from the last required sample. The next box
+        // needs its right halo, but never the remaining suffix.
+        var end = kept.upperBound
+        let passes = xRadii.reversed().map { radius in
+            defer { end = min(width, end + radius) }
+            return (radius, end)
+        }.reversed()
+        let inputWidth = end
+        bands(active.count, pixels: inputWidth * active.count) { rows in
+            var src = UnsafeMutablePointer<Pixel>.allocate(capacity: inputWidth)
+            var dst = UnsafeMutablePointer<Pixel>.allocate(capacity: inputWidth)
             defer { src.deallocate(); dst.deallocate() }
             for y in rows {
-                let input = bytes.advanced(by: y * width)
+                let input = bytes.advanced(by: (y + active.lowerBound) * width)
                 let row = pixels.advanced(by: y * stride)
-                if memcmp(input, empty, width * 4) == 0 {
+                if memcmp(input, empty, inputWidth * 4) == 0 {
                     memset(row, 0, stride * MemoryLayout<Pixel>.stride)
                     continue
                 }
-                for x in 0..<width { src[x] = Pixel(input[x]) }
-                for radius in xRadii {
+                for x in 0..<inputWidth { src[x] = Pixel(input[x]) }
+                for (radius, limit) in passes {
                     let divisor = Float(2 * radius + 1)
                     var sum = Pixel.zero
                     for x in 0...min(radius, width - 1) { sum += src[x] }
-                    for x in 0..<width {
+                    for x in 0..<limit {
                         dst[x] = sum / divisor
                         if x >= radius { sum -= src[x - radius] }
-                        if x + radius + 1 < width { sum += src[x + radius + 1] }
+                        if x + radius + 1 < width && x + 1 < limit { sum += src[x + radius + 1] }
                     }
                     swap(&src, &dst)
                 }
@@ -329,52 +382,134 @@ import OpenSketchCore
         }
         // Each band owns disjoint columns. Save the outgoing samples in a
         // ring before overwriting them, instead of allocating a second image.
-        bands(stride, pixels: size) { band in
-            let count = band.count
+        bands(stride, pixels: stride * height) { band in
+            let chunk = min(32, band.count)
             let depth = yRadii.map { min($0, height - $0) }.max() ?? 0
-            let ring = UnsafeMutablePointer<Pixel>.allocate(capacity: max(1, depth * count))
-            defer { ring.deallocate() }
-            let base = pixels.advanced(by: band.lowerBound)
-            for radius in yRadii {
-                // For a kernel wider than the image only the first
-                // height - radius input rows will ever leave the window.
-                let slots = max(1, min(radius, height - radius))
-                let divisor = Float(2 * radius + 1)
-                var sums = [Pixel](repeating: .zero, count: count)
-                for y in 0...min(radius, height - 1) {
-                    let row = base.advanced(by: y * stride)
-                    for x in 0..<count { sums[x] += row[x] }
+            let ring = UnsafeMutablePointer<Pixel>.allocate(capacity: max(1, depth * chunk))
+            let base = UnsafeMutablePointer<Pixel>.allocate(capacity: height * chunk)
+            defer { ring.deallocate(); base.deallocate() }
+            var lo = band.lowerBound
+            while lo < band.upperBound {
+                let count = min(chunk, band.upperBound - lo)
+                defer { lo += count }
+                let rowBytes = count * MemoryLayout<Pixel>.stride
+                memset(base, 0, active.lowerBound * rowBytes)
+                memset(base.advanced(by: active.upperBound * count), 0, (height - active.upperBound) * rowBytes)
+                for y in 0..<active.count {
+                    let src = pixels.advanced(by: y * stride + lo)
+                    base.advanced(by: (y + active.lowerBound) * count).update(from: src, count: count)
                 }
-                for y in 0..<height {
-                    let row = base.advanced(by: y * stride)
-                    let past = ring.advanced(by: max(0, y - radius) % slots * count)
-                    let save = ring.advanced(by: y % slots * count)
-                    for x in 0..<count {
-                        let sample = row[x]
-                        row[x] = sums[x] / divisor
-                        if y >= radius { sums[x] -= past[x] }
-                        if y + radius < height { save[x] = sample }
+                for radius in yRadii {
+                    // For a kernel wider than the image only the first
+                    // height - radius input rows will ever leave the window.
+                    let slots = max(1, min(radius, height - radius))
+                    let divisor = Float(2 * radius + 1)
+                    var sums = [Pixel](repeating: .zero, count: count)
+                    for y in 0...min(radius, height - 1) {
+                        let row = base.advanced(by: y * count)
+                        for x in 0..<count { sums[x] += row[x] }
                     }
-                    if y + radius + 1 < height {
-                        let next = base.advanced(by: (y + radius + 1) * stride)
-                        for x in 0..<count { sums[x] += next[x] }
+                    for y in 0..<height {
+                        let row = base.advanced(by: y * count)
+                        let past = ring.advanced(by: max(0, y - radius) % slots * count)
+                        let save = ring.advanced(by: y % slots * count)
+                        for x in 0..<count {
+                            let sample = row[x]
+                            row[x] = sums[x] / divisor
+                            if y >= radius { sums[x] -= past[x] }
+                            if y + radius < height { save[x] = sample }
+                        }
+                        if y + radius + 1 < height {
+                            let next = base.advanced(by: (y + radius + 1) * count)
+                            for x in 0..<count { sums[x] += next[x] }
+                        }
                     }
                 }
-            }
-        }
-        // Round only once, after both axes. The horizontal bands own entire
-        // output rows, and all column workers have finished by this point.
-        pixels.withMemoryRebound(to: Float.self, capacity: size * 4) { components in
-            nonisolated(unsafe) let channels = components
-            nonisolated(unsafe) let output = data.assumingMemoryBound(to: UInt8.self)
-            bands(height, pixels: size) { rows in
-                for y in rows {
-                    let src = channels.advanced(by: y * stride * 4)
-                    let dst = output.advanced(by: (y * width + kept.lowerBound) * 4)
-                    for i in 0..<(stride * 4) { dst[i] = UInt8(min(255, max(0, src[i].rounded()))) }
+
+                base.withMemoryRebound(to: Float.self, capacity: height * count * 4) { channels in
+                    for y in outputRows {
+                        let src = channels.advanced(by: y * count * 4)
+                        let dst = UnsafeMutableRawPointer(bytes.advanced(by: y * width + kept.lowerBound + lo))
+                            .assumingMemoryBound(to: UInt8.self)
+                        for i in 0..<(count * 4) { dst[i] = UInt8(min(255, max(0, src[i].rounded()))) }
+                    }
                 }
             }
         }
         return bitmap.makeImage()
+    }
+}
+
+extension FilterRenderer {
+    // Never move AppKit drawing, clipping or cache access off the main actor.
+    // A single large isolated blur can run on immutable source pixels while
+    // earlier siblings are being painted. Join it at its original paint slot.
+    fileprivate struct PreparedBlur {
+        let node: DesignNode
+        let scale: CGFloat
+        let viewport: CGRect
+        let work: DispatchWorkItem?
+        let output: Output
+
+        final class Output: Sendable {
+            let pixels: Mutex<CGImage?>
+            init(_ image: CGImage?) { pixels = Mutex(image) }
+        }
+    }
+
+    @discardableResult static func prepareBlur(_ nodes: [DesignNode], scale: CGFloat, viewport: CGRect,
+        visible: (UUID) -> Bool, cache: Cache) -> UUID? {
+        guard cache.pending == nil, scale >= 4 else { return nil }
+        // Only pure translations preserve the same scale and local crop
+        // throughout this short look-ahead. Other branches draw normally.
+        var budget = 256
+        func visit(_ nodes: [DesignNode], in viewport: CGRect) -> UUID? {
+            for node in nodes {
+                guard budget > 0 else { break }
+                budget -= 1
+                guard node.isVisible, visible(node.id), node.rotation == 0, node.affineTransform == nil,
+                      node.mask == nil, node.style.backdrops == nil else { continue }
+                let local = viewport.applying(SceneGeometry.localTransform(for: node).inverted())
+                guard let filter = node.filter else {
+                    if !node.children.isEmpty, let id = visit(node.children, in: local) { return id }
+                    continue
+                }
+                let region = filter.region
+                guard node.children.isEmpty, node.kind == .ellipse || node.kind == .rectangle,
+                      node.image == nil, node.style.shadows == nil, node.style.fillPattern == nil,
+                      node.style.lowerFills == nil, region.intersects(local),
+                      let blur = filter.singleSRGBSourceBlur, blur.x == blur.y, blur.x > 0,
+                      (try? filter.validate()) != nil else { continue }
+                let factor = rasterScale(region, scale)
+                let area = ceil(region.width * factor) * ceil(region.height * factor)
+                // At most one 6 MP source. Even a named result fits the
+                // bitmap fallback's seven-buffer limit.
+                guard (1_000_000...6_000_000).contains(area),
+                      let image = sourceImage(node, region: region, scale: factor) else { continue }
+                let extent = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+                let areaToDraw = local.intersection(region)
+                let columns = samples(areaToDraw.minX, areaToDraw.maxX, origin: region.minX,
+                                      span: region.width, count: image.width)
+                let rows = samples(areaToDraw.minY, areaToDraw.maxY, origin: region.minY,
+                                   span: region.height, count: image.height)
+                cache.usedViewportContext = true
+                let result = coreImage(image, filter: filter, scale: factor, extent: extent)
+                let output = PreparedBlur.Output(result)
+                var work: DispatchWorkItem?
+                if result == nil {
+                    let sigma = blur.x * factor
+                    let job = DispatchWorkItem { @Sendable in
+                        let blurred = anisotropic(image, sigmaX: sigma, sigmaY: sigma, columns: columns, rows: rows)
+                        output.pixels.withLock { $0 = blurred }
+                    }
+                    work = job
+                    DispatchQueue.global(qos: .userInitiated).async(execute: job)
+                }
+                cache.pending = PreparedBlur(node: node, scale: factor, viewport: local, work: work, output: output)
+                return node.id
+            }
+            return nil
+        }
+        return visit(nodes, in: viewport)
     }
 }

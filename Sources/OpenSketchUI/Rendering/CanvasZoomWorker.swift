@@ -55,7 +55,7 @@ import OpenSketchCore
         // IDs survive editing. Match content and paint order as well.
         if let worker, !worker.isClosed, self.executable == executable, snapshot == page { return worker }
         discard()
-        let next = CanvasTileWorker(page: page, executable: executable, viewport: true)
+        let next = CanvasTileWorker(page: page, executable: executable, purpose: .viewport)
         worker = next
         snapshot = page
         self.executable = executable

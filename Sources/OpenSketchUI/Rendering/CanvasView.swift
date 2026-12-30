@@ -303,6 +303,11 @@ struct CanvasHost: NSViewRepresentable {
         // Only a cropped, one-shot recovery discards the guard. Ordinary
         // artwork, tiles and backdrop samples can need those pixels later.
         let shadowViewport = visibleBounds != nil && !renderCache.hasBackdrops ? viewport : nil
+        if let shadowViewport, c.ctm.b == 0, c.ctm.c == 0, abs(c.ctm.a) == abs(c.ctm.d) {
+            FilterRenderer.prepareBlur(key.page.nodes, scale: abs(c.ctm.a), viewport: shadowViewport,
+                                       visible: visible, cache: filters)
+        }
+        defer { filters.finishBlur() }
         for node in key.page.nodes {
             CanvasRenderer.draw(node, in: c, visible: visible, filters: filters, shadowViewport: shadowViewport)
         }

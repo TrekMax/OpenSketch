@@ -68,7 +68,22 @@ import OpenSketchCore
         let isolate = (node.children.isEmpty && blendsPaints) || node.style.opacity != 1 || node.style.compositeBlend != nil ||
             node.mask != nil || node.filter != nil
         if isolate {
-            if node.children.isEmpty, node.kind != .text, node.filter == nil, node.mask == nil,
+            // A zero-radius path filter still composites its isolated source.
+            // Bound only the destination layer. Clipping the gradient source
+            // changes the rounding of samples inside the visible rectangle.
+            if let localViewport, let filter = node.filter, node.kind == .path, node.children.isEmpty,
+               node.mask == nil, node.image == nil, node.style.shadows == nil, node.style.backdrops == nil,
+               c.ctm.b == 0, c.ctm.c == 0, min(abs(c.ctm.a), abs(c.ctm.d)) >= 4,
+               filter.region.intersects(localViewport), let blur = filter.singleSRGBSourceBlur,
+               blur.x == 0, blur.y == 0, (try? filter.validate()) != nil {
+                // An unavailable or over-budget filter falls back to drawing
+                // the original path, which can extend beyond its filter.
+                var plain = node
+                plain.filter = nil
+                let area = filter.region.union(localBounds(plain)).intersection(localViewport)
+                let padding = 16 / min(abs(c.ctm.a), abs(c.ctm.d))
+                c.beginTransparencyLayer(in: area.insetBy(dx: -padding, dy: -padding), auxiliaryInfo: nil)
+            } else if node.children.isEmpty, node.kind != .text, node.filter == nil, node.mask == nil,
                node.image?.transform == nil, node.image?.viewportSize == nil {
                 let padding = 2 / max(0.001, min(hypot(c.ctm.a, c.ctm.b), hypot(c.ctm.c, c.ctm.d)))
                 let area = localBounds(node).insetBy(dx: -padding, dy: -padding)
