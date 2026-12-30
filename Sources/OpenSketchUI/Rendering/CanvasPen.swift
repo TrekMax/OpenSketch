@@ -170,13 +170,22 @@ extension CanvasView {
         guard pen?.press == nil else { return }
         guard let pen else {
             guard session.tool == .pen else { clearPenSnapping(); return }
-            if let event, let target = penEditTarget(at: world(event), flags: event.modifierFlags) {
+            guard let event else { showPathHover(nil); clearPenSnapping(); return }
+            let point = world(event)
+            let interaction = penInteraction(at: point, flags: event.modifierFlags)
+            if case .current = interaction {
+                updatePathPreview(event)
+                return
+            }
+            // An extension line may still be visible when the pointer crosses
+            // another contour. Remove it without leaving the point editor.
+            if pathEdit?.preview != nil || pathEdit?.showAllHandles == true { updatePathPreview(nil) }
+            if case .target(let target) = interaction {
                 clearPenSnapping()
                 showPathHover(target.hover)
             } else {
-                showPathHover(nil)
-                if let event { _ = snappedPenPoint(world(event), from: nil, flags: event.modifierFlags) }
-                else { clearPenSnapping() }
+                showPathHover(selectedEndpoint == nil ? nil : .init(cursor: .draw))
+                _ = snappedPenPoint(point, from: nil, flags: event.modifierFlags)
             }
             return
         }
@@ -217,9 +226,13 @@ extension CanvasView {
         defer { context.restoreGState() }
         let overlay = PathOverlay(context: context, zoom: session.zoom)
         guard let pen, !pen.anchors.isEmpty else {
-            penOutline?.draw(in: context, zoom: session.zoom)
-            drawPathHover(in: context)
-            if let p = pathHover?.position { overlay.dot(at: p, radius: 3) }
+            if let penOutline, pathEdit?.ids.contains(penOutline.id) != true {
+                penOutline.draw(in: context, zoom: session.zoom)
+            }
+            if pathEdit == nil {
+                drawPathHover(in: context)
+                if let p = pathHover?.position { overlay.dot(at: p, radius: 3) }
+            }
             if let indicator = penSnapping.indicator { overlay.dot(at: indicator, radius: 3) }
             return
         }

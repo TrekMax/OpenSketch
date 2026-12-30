@@ -463,8 +463,15 @@ struct CanvasHost: NSViewRepresentable {
         if session.tool == .pen || pen != nil || pathEdit != nil { endLiveZoom() }
         let point = world(event)
         if session.tool == .pen {
-            if beginPenEdit(at: point, flags: event.modifierFlags) { return }
-            placePenPoint(at: point, event: event)
+            switch penInteraction(at: point, flags: event.modifierFlags) {
+            case .current:
+                window?.makeFirstResponder(self)
+                _ = clickPath(at: point, event: event)
+            case .target(let hit):
+                beginPenEdit(hit, at: point, flags: event.modifierFlags)
+            case .draw:
+                placePenPoint(at: point, event: event)
+            }
             return
         }
         if pathEdit != nil {

@@ -177,7 +177,13 @@ extension CanvasView {
             session.commitGesture()
         } else {
             session.cancelGesture()
-            pathEdit?.selected = drag.initialSelection
+            if let previous = drag.previousPaths {
+                pathEdit = CanvasPathEdit(ids: previous.ids, selected: previous.points,
+                                          maximumRadiusRestore: previous.radii)
+                session.selection = Set(previous.ids)
+            } else {
+                pathEdit?.selected = drag.initialSelection
+            }
         }
         syncPathInspector()
     }

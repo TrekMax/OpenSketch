@@ -28,9 +28,34 @@ extension CanvasView {
         }
     }
 
-    func penEditTarget(at point: CGPoint, flags: NSEvent.ModifierFlags) -> PenPathHit? {
-        guard pen == nil, !flags.contains(.option) else { return nil }
-        return nearbyPath(at: point, flags: flags)
+    enum PenInteraction {
+        case draw
+        case current
+        case target(PenPathHit)
+    }
+
+    /// Hover and mouse-down must agree, even without an intervening mouse
+    /// move. A draft owns its clicks. Visible controls in the active editor
+    /// take priority over picking the contours underneath them.
+    func penInteraction(at point: CGPoint, flags: NSEvent.ModifierFlags) -> PenInteraction {
+        guard pen == nil else { return .draw }
+        if let edit = pathEdit {
+            if edit.drag != nil || edit.marquee != nil || edit.trackingRadius ||
+                edit.selectionOnly || edit.scissors { return .current }
+            if let hit = nearestPathPoint(at: point, layers: pathLayers) {
+                if hit.ref.role != .destination || !flags.contains(.option) { return .current }
+            } else if cornerGrip?.contains(point, zoom: session.zoom) == true {
+                return .current
+            }
+        }
+        if flags.contains(.option) { return .draw }
+        if let hit = nearbyPath(at: point, flags: flags) {
+            if case .anchor(let ref, _) = hit.action, let source = selectedEndpoint,
+               source.layer.id == hit.layer.id, source.opposite == ref.commandIndex,
+               flags.intersection([.shift, .command]).isEmpty { return .current }
+            return .target(hit)
+        }
+        return selectedEndpoint == nil ? .draw : .current
     }
 
     func nearbyPath(at point: CGPoint, selecting: Bool = false,
@@ -122,24 +147,43 @@ extension CanvasView {
                      position: segment.position.applying(layer.transform))
     }
 
-    func beginPenEdit(at point: CGPoint, flags: NSEvent.ModifierFlags) -> Bool {
-        // Re-hit on mouse-down. A click need not be preceded by mouseMoved,
-        // and the layer, viewport or modifiers may have changed meanwhile.
-        guard let hit = penEditTarget(at: point, flags: flags) else { return false }
+    func beginPenEdit(_ hit: PenPathHit, at point: CGPoint, flags: NSEvent.ModifierFlags) {
         showPathHover(nil)
-        beginPathEditing(hit.layer.id)
-        guard let edit = pathEdit, edit.ids.contains(hit.layer.id) else { return true }
+        window?.makeFirstResponder(self)
+        let id = hit.layer.id
+        let previous = pathEdit
+        if let edit = previous, !edit.ids.contains(id), flags.contains(.shift),
+           case .anchor = hit.action, edit.selected.allSatisfy({ $0.ref.role == .destination }) {
+            // Add the new layer only on Shift-click, in paint order. Hover
+            // alone must not extend selection or join unrelated endpoints.
+            guard edit.ids.allSatisfy({ session.effectDraftRoot(of: $0) == session.effectDraftRoot(of: id) }) else { return }
+            let ids = Set(edit.ids).union([id])
+            let order = SceneGeometry.traversal(in: session.page).map(\.id).filter(ids.contains)
+            pathEdit = CanvasPathEdit(ids: order, selected: edit.selected)
+            session.selection = ids
+        } else if pathEdit?.ids.contains(id) != true {
+            beginPathEditing(id, keepingPen: true)
+        }
+        guard let edit = pathEdit, edit.ids.contains(id) else { return }
+        pathEdit?.preview = nil
+        clearPenSnapping()
         switch hit.action {
         case .anchor(let ref, _):
-            let selected = CanvasPathEdit.Point(hit.layer.id, ref)
-            startPathDrag(.points([hit.layer], selected), at: point)
-            pathEdit?.selected = [selected]
+            let pointHit = CanvasPathEdit.Point(id, ref)
+            let extend = flags.contains(.shift) && edit.selected.allSatisfy { $0.ref.role == .destination }
+            let selected = extend ? edit.selected.union([pointHit]) : [pointHit]
+            let ids = Set(selected.map(\.id))
+            startPathDrag(.points(pathLayers.filter { ids.contains($0.id) }, pointHit), at: point)
+            pathEdit?.selected = selected
         case .insert(let segment):
             _ = insertPathPoint(at: point, in: hit.layer, on: segment)
         case .bend(let segment):
             startPathDrag(.bend(hit.layer, segment), at: point)
+            pathEdit?.selected = []
+        }
+        if let previous, previous.ids != edit.ids {
+            pathEdit?.drag?.previousPaths = (previous.ids, previous.selected, previous.maximumRadiusRestore)
         }
         syncPathInspector()
-        return true
     }
 }

@@ -74,6 +74,9 @@ struct CanvasPathEdit {
         let origin: CGPoint
         let kind: Kind
         let initialSelection: Set<Point>
+        // A pen press can switch paths before it starts the drag. Escape
+        // restores the earlier set of layers as well as the selected points.
+        var previousPaths: (ids: [UUID], points: Set<Point>, radii: MaximumRadiusRestore?)?
         var initialBounds: CGRect?
         var deselectOnClick = false
     }

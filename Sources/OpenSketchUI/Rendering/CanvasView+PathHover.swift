@@ -12,11 +12,12 @@ struct CanvasPathHover: Equatable {
 extension CanvasView {
     var pathCursor: CanvasPathCursor? {
         guard session.pathOffset == nil, zoomTool == nil else { return nil }
-        if session.tool == .pen {
+        guard session.tool == .select || session.tool == .pen else { return nil }
+        guard let edit = pathEdit else {
+            guard session.tool == .pen else { return nil }
             if pen?.preview?.closes == true { return .close }
             return pen == nil ? pathHover?.cursor ?? .draw : .draw
         }
-        guard session.tool == .select, let edit = pathEdit else { return nil }
         if edit.scissors { return .scissors }
         if let drag = edit.drag {
             switch drag.kind {
@@ -28,7 +29,9 @@ extension CanvasView {
         }
         if edit.marquee != nil { return .marquee }
         if let pathHover { return pathHover.cursor }
-        return usesPenCursor ? .extend : nil
+        if edit.selectionOnly { return nil }
+        if session.pathInspector?.canContinue == true { return .extend }
+        return session.tool == .pen ? .draw : nil
     }
 
     func showPathHover(_ next: CanvasPathHover?) {

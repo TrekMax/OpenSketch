@@ -157,7 +157,9 @@ extension CanvasView {
         let draft = session.snapping ? pen?.anchors ?? [] : []
         let (position, next) = references.match(projected, origin: origin, constrained: shift, draft: draft,
                                                tolerance: 6 / session.zoom, pixels: pixels)
-        let firstPoint = pixels != .off && pen == nil && pathEdit == nil
+        // An idle pen can start a new stroke while the previous path's
+        // points remain editable. Extensions always have an origin.
+        let firstPoint = pixels != .off && pen == nil && origin == nil
         showPenGuides(next, at: firstPoint || !next.isEmpty ? position : nil)
         return position
     }

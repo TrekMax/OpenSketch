@@ -91,7 +91,8 @@ extension CanvasView {
         return pathEdit != nil
     }
 
-    func beginPathEditing(_ id: UUID, at point: CGPoint? = nil, insert: Bool = false, ids: [UUID]? = nil) {
+    func beginPathEditing(_ id: UUID, at point: CGPoint? = nil, insert: Bool = false,
+                          ids: [UUID]? = nil, keepingPen: Bool = false) {
         session.finishInput?()
         guard let layer = pathLayer(id) else { return }
         let selected = session.selection
@@ -106,7 +107,7 @@ extension CanvasView {
         }
         clearHover()
         window?.makeFirstResponder(self)
-        session.tool = .select
+        if !keepingPen { session.tool = .select }
         session.selection = Set(targets)
         pathEdit = CanvasPathEdit(ids: targets)
         session.showPathEditingHint()
@@ -257,6 +258,7 @@ extension CanvasView {
             overlay.dot(at: grip.position, radius: 1.8, selected: true)
         }
         drawPathHover(in: context)
+        if pathHover?.outlineID != nil, let p = pathHover?.position { overlay.dot(at: p, radius: 3) }
         if let preview = edit.preview {
             overlay.dot(at: preview.position, radius: preview.closing ? 4 : 3,
                         selected: preview.closing, closing: preview.closing)

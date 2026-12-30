@@ -79,6 +79,7 @@ struct PathInspectorState: Equatable {
         case offset = "虚线为原路径 · Return 应用偏移 · Esc 取消"
         case handle = "Shift 锁定方向 · ⌘ 单侧调整 · Option 镜像 · Option + 方向键微调"
         case drawing = "单击线段插点 · Option 另起路径 · 拖出曲线 · ⌘ 落点转折 · Shift 每 45° 吸附 · 点击起点闭合 · Delete 撤回 · Return 完成 · Esc 取消"
+        case continuous = "单击任意路径插点 · Shift 点击节点多选 · Option 另起路径 · X 只选点 · V 切换选择工具"
         case editing = "单击线段加点 · X 只选点 · Shift 框选增减 · 1–4 节点类型 · ⌘ 拖动线段或手柄 · Return 完成"
         case scissors = "单击移除线段 · Esc 或 Return 退出剪刀"
         case selection = "只选点 · 拖动框选 · Shift 框选增减 · 1–4 节点类型 · X 退出只选点"
@@ -91,7 +92,8 @@ struct PathInspectorState: Equatable {
         if state.scissors { return .scissors }
         if state.handle != nil { return .handle }
         if state.selectionOnly { return .selection }
-        return state.canContinue ? .continuation : .editing
+        if state.canContinue { return .continuation }
+        return tool == .pen ? .continuous : .editing
     }
     func showPathEditingHint() { pathHint = .editing }
     func hidePathEditingHint() {
@@ -102,6 +104,7 @@ struct PathInspectorState: Equatable {
         case .offset: L10n.text(PathHint.offset.rawValue)
         case .handle: L10n.text("Shift 锁定方向 · ⌘ 单侧调整")
         case .drawing: L10n.text("单击加点 · 拖出曲线 · 点击起点闭合 · Return 完成")
+        case .continuous: L10n.text("单击插点 · Shift 多选节点 · V 选择")
         case .editing: L10n.text("单击线段加点 · X 只选点 · 1–4 节点类型 · Return 完成")
         case .scissors: L10n.text(PathHint.scissors.rawValue)
         case .selection: L10n.text("Shift 框选增减 · X 退出只选点")
