@@ -124,21 +124,23 @@ import OpenSketchCore
         }
     }
 
+    static func decoded(_ image: EmbeddedImage, cache: FilterRenderer.Cache?, immediately: Bool = false) -> CGImage? {
+        if let hit = cache?.decoded[image.data], hit.width == Int(image.pixelSize.width),
+           hit.height == Int(image.pixelSize.height) { return hit }
+        let options = immediately ? [kCGImageSourceShouldCacheImmediately: true] as CFDictionary : nil
+        guard let source = CGImageSourceCreateWithData(image.data as CFData, nil),
+              let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any],
+              info[kCGImagePropertyPixelWidth] as? Int == Int(image.pixelSize.width),
+              info[kCGImagePropertyPixelHeight] as? Int == Int(image.pixelSize.height),
+              let bitmap = CGImageSourceCreateImageAtIndex(source, 0, options) else { return nil }
+        cache?.remember(bitmap, data: image.data)
+        return bitmap
+    }
+
     private static func drawPaints(_ node: DesignNode, rect: CGRect, path: CGPath, in c: CGContext,
                                    cache: FilterRenderer.Cache?) {
-        func decoded(_ image: EmbeddedImage) -> CGImage? {
-            if let hit = cache?.decoded[image.data], hit.width == Int(image.pixelSize.width),
-               hit.height == Int(image.pixelSize.height) { return hit }
-            guard let source = CGImageSourceCreateWithData(image.data as CFData, nil),
-                  let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any],
-                  info[kCGImagePropertyPixelWidth] as? Int == Int(image.pixelSize.width),
-                  info[kCGImagePropertyPixelHeight] as? Int == Int(image.pixelSize.height),
-                  let bitmap = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-            cache?.remember(bitmap, data: image.data)
-            return bitmap
-        }
         if let image = node.image,
-           let cgImage = decoded(image),
+           let cgImage = decoded(image, cache: cache),
            let mapping = try? SVGCoordinates.viewport(CGRect(origin: .zero, size: image.pixelSize), size: image.viewportSize ?? rect.size, aspect: image.preserveAspectRatio) {
             c.saveGState()
             if let v=image.transform {c.concatenate(CGAffineTransform(a:v[0],b:v[1],c:v[2],d:v[3],tx:v[4],ty:v[5]))}
@@ -155,7 +157,7 @@ import OpenSketchCore
                 defer { c.restoreGState() }
                 c.setBlendMode(modes[layer.blend.rawValue])
                 if let pattern = layer.pattern {
-                    guard let image = decoded(pattern.image) else { return }
+                    guard let image = decoded(pattern.image, cache: cache) else { return }
                     let box = pattern.destination(in: rect)
                     c.addPath(path)
                     c.clip(using: node.style.evenOddFill == true ? .evenOdd : .winding)

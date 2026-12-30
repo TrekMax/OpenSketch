@@ -15,12 +15,14 @@ import OpenSketchCore
     private var expanded: CGImage?
     private var image: CGImage?
     private var pending: Task<Void, Never>?
+    private var deferred: (key: CanvasArtwork.Key, task: Task<Void, Never>)?
     private var settle: Task<Void, Never>?
-    var isPending: Bool { pending != nil || tiles?.isPending == true }
+    var isPending: Bool { deferred != nil || pending != nil || tiles?.isPending == true }
     var needsEdges: Bool { (native || tiles != nil) && pending != nil && settle != nil && tiles?.isReady != true }
     var isReady: Bool { image != nil || tiles?.isReady == true }
 
     deinit {
+        deferred?.task.cancel()
         pending?.cancel()
         settle?.cancel()
     }
@@ -40,6 +42,8 @@ import OpenSketchCore
     // A model change can cause a partial redraw while other areas still
     // show a moving preview. Preserve the pending full-window repaint.
     private func invalidateSnapshot() {
+        deferred?.task.cancel()
+        deferred = nil
         pending?.cancel()
         pending = nil
         tiles?.discard()
@@ -55,7 +59,7 @@ import OpenSketchCore
     }
 
     func moved(redraw: @escaping @MainActor () -> Void) {
-        guard image != nil || pending != nil else { return }
+        guard image != nil || pending != nil || deferred != nil else { return }
         settle?.cancel()
         settle = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(125))
@@ -65,11 +69,27 @@ import OpenSketchCore
         }
     }
 
-    func prepare(_ key: CanvasArtwork.Key, content: CGRect, enabled: Bool, cache: CanvasRenderCache? = nil) {
+    func prepare(_ key: CanvasArtwork.Key, content: CGRect, enabled: Bool,
+                 cache: CanvasRenderCache? = nil, afterZoom: Bool = false) {
         guard enabled, let executable, key.omittedBranch == nil,
               content.width * key.zoom + 4 > key.bounds.width ||
               content.height * key.zoom + 4 > key.bounds.height else {
-            if request != nil { invalidateSnapshot() }
+            if request != nil || deferred != nil { invalidateSnapshot() }
+            return
+        }
+        // A short pause between slider stops shouldn't start a page encoder,
+        // tile service and fallback image. A real pan changes the key and
+        // bypasses this delay immediately, even on the very next frame.
+        if deferred?.key == key { return }
+        if afterZoom {
+            invalidateSnapshot()
+            let task = Task { [weak self] in
+                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+                guard !Task.isCancelled, let self else { return }
+                self.deferred = nil
+                self.prepare(key, content: content, enabled: true, cache: cache)
+            }
+            deferred = (key, task)
             return
         }
         let tiled = CanvasTilePlan.supports(key, content: content)

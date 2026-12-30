@@ -57,8 +57,6 @@ import Testing
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
             view.draw(view.bounds)
             context.flush()
-            // Do not count speculative panning jobs in the zoom measurement.
-            view.travel.discard()
         }
         func settle(_ zoom: CGFloat) async throws {
             session.trackCanvasZoom?(zoom)
@@ -73,11 +71,22 @@ import Testing
             #expect(session.zoom == zoom)
         }
         paint()
-        for zoom: CGFloat in [10, 11, 12.5] { try await settle(zoom) }
+        view.travel.discard()
+        for zoom: CGFloat in [10, 11, 12.5, 9] {
+            try await settle(zoom)
+            try await Task.sleep(for: .milliseconds(75))
+            paint()
+        }
         let processes = try starts(tool)
         #expect(processes.count == 1)
         let pid = try #require(processes.first).pid
         #expect(kill(pid, 0) == 0)
+        // Once the final stop is idle, panning must be ready again.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !view.travel.isReady && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(view.travel.isReady)
         window.contentView = nil
         try await expectExit(pid)
     }
@@ -192,5 +201,73 @@ extension CanvasZoomWorkerTests {
         try #require(FileManager.default.fileExists(atPath: log.path))
         let calls = try starts(tool)
         #expect(calls.map(\.mode) == [CanvasTileService.argument])
+    }
+}
+
+extension CanvasZoomWorkerTests {
+    @Test func viewportCanFinishWhileAnUnrelatedPanPreviewIsStillRunning() async throws {
+        let tool = try makeTool("""
+        if [ "$1" = "\(CanvasPreviewWorker.argument)" ]; then
+            touch "$0.busy"
+            exec /bin/sleep 5
+        fi
+        """)
+        defer { try? FileManager.default.removeItem(at: tool.deletingLastPathComponent()) }
+        let busy = tool.appendingPathExtension("busy")
+        let page = DesignPage(nodes: [])
+        let pan = CanvasPreviewRequest(bounds: request().bounds, zoom: 1, scale: 1, grid: false, dark: false)
+        let background = Task { await CanvasPreviewJob().render(page, request: pan, executable: tool) }
+        defer { background.cancel() }
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: busy.path) {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(FileManager.default.fileExists(atPath: busy.path))
+        let worker = CanvasZoomWorker()
+        defer { worker.discard() }
+        let image = await worker.render(page, request: request(), executable: tool)
+        #expect(image?.width == 240)
+        let pid = try #require(starts(tool).first).pid
+        #expect(kill(pid, 0) == 0, "The exact frame waited for speculative rendering to exit")
+        background.cancel()
+        _ = await background.value
+        try await expectExit(pid)
+    }
+}
+
+extension CanvasZoomWorkerTests {
+    @Test func viewportStartsLoadingWhileTheBoardIsBeingEncoded() async throws {
+        let tool = try makeTool()
+        defer { try? FileManager.default.removeItem(at: tool.deletingLastPathComponent()) }
+        let log = tool.appendingPathExtension("log")
+        let renderer = CanvasTileWorker(page: DesignPage(nodes: []), executable: tool, viewport: true) { page in
+            // Model a slow encoder. The child must be able to reach its
+            // entry point before encoding has completed.
+            for _ in 0..<100 where !FileManager.default.fileExists(atPath: log.path) {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            #expect(FileManager.default.fileExists(atPath: log.path))
+            return try DocumentCodec.encode(page)
+        }
+        defer { renderer.cancel() }
+        let image = await renderer.render(request())
+        #expect(image?.width == 240 && image?.height == 160)
+    }
+}
+
+extension CanvasZoomWorkerTests {
+    @Test func failedBoardEncodingReapsTheAlreadyStartedViewport() async throws {
+        let tool = try makeTool()
+        defer { try? FileManager.default.removeItem(at: tool.deletingLastPathComponent()) }
+        let log = tool.appendingPathExtension("log")
+        let renderer = CanvasTileWorker(page: DesignPage(nodes: []), executable: tool, viewport: true) { _ in
+            for _ in 0..<100 where !FileManager.default.fileExists(atPath: log.path) {
+                Thread.sleep(forTimeInterval: 0.01)
+            }
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let result = await renderer.render(request())
+        #expect(result == nil)
+        let pid = try #require(starts(tool).first).pid
+        try await expectExit(pid)
     }
 }

@@ -345,10 +345,12 @@ struct CanvasHost: NSViewRepresentable {
             zoomWorker.prepare(key, cache: renderCache, executable: travel.executable)
         }
         if !zoomPyramid.matches(key) { zoomPyramid.discard() }
+        let settlingZoom = liveZoom.active && !liveZoom.tracking
         if drawZoomPreview(key, in: c, screen: graphics.isDrawingToScreen && window?.isVisible == true) { return }
         lastArtworkKey = key
         travel.prepare(key, content: renderCache.contentBounds,
-                       enabled: window != nil && renderCache.benefitsFromRaster && textID == nil, cache: renderCache)
+                       enabled: window != nil && renderCache.benefitsFromRaster && textID == nil,
+                       cache: renderCache, afterZoom: settlingZoom)
         if !renderCache.benefitsFromRaster || !artwork.draw(key, into: c,
             contentBounds: textID == nil ? renderCache.contentBounds : nil,
             extendEdges: travel.needsEdges, previewOnMiss: { self.travel.draw(key, into: c) },

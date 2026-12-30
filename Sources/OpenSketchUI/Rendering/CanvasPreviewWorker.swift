@@ -188,17 +188,14 @@ final class CanvasPreviewJob: Sendable {
 
     private func run(_ page: DesignPage, request: CanvasPreviewRequest, executable: URL) throws -> CGImage? {
         guard let layout = request.layout, !cancelled else { return nil }
-        // A cancelled whole-page encode cannot stop until JSONEncoder returns.
-        // Let an exact viewport proceed in the meantime. At most one speculative
-        // snapshot can be outstanding and only one child can render at a time.
-        let speculative = request.viewportPan == nil
-        let first = speculative ? Self.pageSlot : Self.renderSlot
-        guard acquire(first) else { return nil }
-        defer { first.signal() }
+        // Limit each lane across windows. A speculative child can remain
+        // blocked in pipe I/O or waitUntilExit after cancellation. Neither
+        // that child nor its encoder may own the exact viewport's slot.
+        let slot = request.viewportPan == nil ? Self.pageSlot : Self.renderSlot
+        guard acquire(slot) else { return nil }
+        defer { slot.signal() }
         guard !cancelled else { return nil }
         let snapshot = try encode(DesignDocument(pages: [page]))
-        guard !cancelled, !speculative || acquire(Self.renderSlot) else { return nil }
-        defer { if speculative { Self.renderSlot.signal() } }
         guard !cancelled else { return nil }
         let input = Pipe(), output = Pipe()
         let writer = input.fileHandleForWriting

@@ -189,3 +189,27 @@ extension CanvasTravelPreviewTests {
         #expect(redraws == 1)
     }
 }
+
+extension CanvasTravelPreviewTests {
+    @Test func firstPanAfterZoomStartsTilesImmediatelyAndDiscardCancelsDeferredWork() async throws {
+        let preview = CanvasTravelPreview()
+        preview.executable = CanvasWorkerTests.executable
+        let content = CGRect(x: 0, y: 0, width: 1000, height: 1000)
+        let page = DesignPage(nodes: [])
+        func key(_ x: CGFloat) -> CanvasArtwork.Key {
+            CanvasArtwork.Key(page: page, bounds: CGRect(x: 0, y: 0, width: 320, height: 240),
+                              pan: CGPoint(x: x, y: 0), zoom: 9, grid: true, scale: 2, appearance: .aqua)
+        }
+        preview.prepare(key(0), content: content, enabled: true, afterZoom: true)
+        preview.prepare(key(0), content: content, enabled: true)
+        #expect(preview.isPending && preview.tiles == nil)
+        preview.moved {}
+        preview.prepare(key(-12), content: content, enabled: true)
+        #expect(preview.tiles != nil && preview.needsEdges)
+        preview.discard()
+        preview.prepare(key(0), content: content, enabled: true, afterZoom: true)
+        preview.discard()
+        try await Task.sleep(for: .milliseconds(250))
+        #expect(!preview.isPending && !preview.isReady && preview.tiles == nil)
+    }
+}

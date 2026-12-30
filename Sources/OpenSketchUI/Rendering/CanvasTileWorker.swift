@@ -69,7 +69,11 @@ public enum CanvasTileService {
             cache.update(page)
             guard !cache.hasBackdrops else { return EX_DATAERR }
             if viewport, page.nodes.count == 1, let board = page.nodes.first, board.kind == .frame {
-                autoreleasepool { prepare(board) }
+                // A request, hangup or poll error takes priority over warming.
+                var descriptor = pollfd(fd: input.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                autoreleasepool {
+                    prepare(board, filters: filters) { Darwin.poll(&descriptor, 1, 0) != 0 }
+                }
             }
             while let packet = try input.packet(limit: 1024) {
                 try autoreleasepool {
@@ -97,10 +101,18 @@ public enum CanvasTileService {
 
     // Initialize only the frameworks used by this board. Avoid rasterizing
     // a speculative full viewport or decoding every embedded bitmap.
-    @MainActor private static func prepare(_ board: DesignNode) {
+    @MainActor static func prepare(_ board: DesignNode, filters: FilterRenderer.Cache, inputWaiting: () -> Bool) {
         var text = false, filter = false
+        var candidates: [EmbeddedImage] = []
+        var visited = 0
         func visit(_ node: DesignNode) {
+            visited += 1
             guard node.isVisible else { return }
+            if visited <= 256, candidates.count < 3, let image = node.image,
+               image.pixelSize.width * image.pixelSize.height <= 500_000,
+               image.data.count <= 2 * 1024 * 1024, !candidates.contains(where: { $0.data == image.data }) {
+                candidates.append(image)
+            }
             if !text, node.kind == .text, !node.text.isEmpty, node.text.utf8.count <= 128 {
                 _ = TextLayout.measure(node)
                 text = true
@@ -110,11 +122,18 @@ public enum CanvasTileService {
                 filter = true
             }
             for child in node.children {
-                if text && filter { break }
+                if text && filter && (visited >= 256 || candidates.count == 3) { break }
                 visit(child)
             }
         }
         visit(board)
+        // Use the same metadata checks and cache as drawing. ImageIO normally
+        // defers decoding until the first draw. Only pay that cost while idle.
+        for image in candidates {
+            if inputWaiting() { return }
+            _ = CanvasRenderer.decoded(image, cache: filters, immediately: true)
+        }
+        MaterialRenderer.prepareShadows(board, cache: filters.shadows, inputWaiting: inputWaiting)
     }
 
     @MainActor private static func draw(_ r: CanvasTileRequest, page: DesignPage,
@@ -160,9 +179,14 @@ final class CanvasTileWorker: Sendable {
     }
 
     private final class Channel: Sendable {
+        let encode: @Sendable (DesignDocument) throws -> Data
         let process = Process()
         let wake = DispatchSemaphore(value: 0)
         let state = Mutex<(closed: Bool, job: Job?)>((false, nil))
+
+        init(encode: @escaping @Sendable (DesignDocument) throws -> Data) {
+            self.encode = encode
+        }
 
         func close() {
             let pending = state.withLock { state -> Job? in
@@ -192,7 +216,7 @@ final class CanvasTileWorker: Sendable {
             slot.wait()
             defer { slot.signal() }
             guard !state.withLock({ $0.closed }) else { return nil }
-            return try DocumentCodec.encode(DesignDocument(pages: [page]))
+            return try encode(DesignDocument(pages: [page]))
         }
 
         func serve(_ page: DesignPage, executable: URL, viewport: Bool) {
@@ -218,11 +242,20 @@ final class CanvasTileWorker: Sendable {
                 let watchdog = DispatchWorkItem { [weak self] in self?.close() }
                 DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 45, execute: watchdog)
                 defer { watchdog.cancel() }
+                // Overlap executable loading with the focused board's encoding.
+                // A speculative tile still waits for its full page snapshot.
+                guard !state.withLock({ $0.closed }) else { return }
+                if viewport {
+                    try process.run()
+                    started = true
+                }
                 guard let snapshot = try snapshot(page, viewport: viewport),
                       !state.withLock({ $0.closed }) else { return }
-                try process.run()
-                started = true
-                guard !state.withLock({ $0.closed }) else { return }
+                if !started {
+                    try process.run()
+                    started = true
+                    guard !state.withLock({ $0.closed }) else { return }
+                }
                 try writer.sendPacket(snapshot)
             }
             if viewport {
@@ -260,11 +293,13 @@ final class CanvasTileWorker: Sendable {
         }
     }
 
-    private let channel = Channel()
+    private let channel: Channel
     private let viewport: Bool
     var isClosed: Bool { channel.state.withLock { $0.closed } }
 
-    init(page: DesignPage, executable: URL, viewport: Bool = false) {
+    init(page: DesignPage, executable: URL, viewport: Bool = false,
+         encode: @escaping @Sendable (DesignDocument) throws -> Data = DocumentCodec.encode) {
+        channel = Channel(encode: encode)
         self.viewport = viewport
         // DocumentCodec can recurse past the stack of a GCD worker. Keep
         // encoding and blocking pipe I/O on a single dedicated serial thread.

@@ -6,9 +6,13 @@ import OpenSketchCore
     private static let srgb = CGColorSpace(name: CGColorSpace.sRGB)!
 
     // Bound temporary storage independently of the document's logical size.
+    private static func maximumScale(_ size: CGSize) -> CGFloat {
+        min(4096 / size.width, 4096 / size.height, sqrt(4_000_000 / (size.width * size.height)))
+    }
+
     private static func bitmap(_ size: CGSize, scale: CGFloat) -> CGContext? {
         guard size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite else { return nil }
-        let factor = min(scale, 4096 / size.width, 4096 / size.height, sqrt(4_000_000 / (size.width * size.height)))
+        let factor = min(scale, maximumScale(size))
         let width = max(1, Int(ceil(size.width * factor)))
         let height = max(1, Int(ceil(size.height * factor)))
         return CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -51,10 +55,12 @@ import OpenSketchCore
         private var bytes = 0
         var count: Int { entries.count }
 
+        fileprivate func index(for shadow: LayerShadow, path: CGPath, scale: CGFloat) -> Int? {
+            entries.lastIndex { $0.scale == scale && $0.shadow == shadow && $0.path == path }
+        }
+
         func image(for shadow: LayerShadow, path: CGPath, scale: CGFloat) -> CGImage? {
-            guard let index = entries.lastIndex(where: {
-                $0.scale == scale && $0.shadow == shadow && $0.path == path
-            }) else { return nil }
+            guard let index = index(for: shadow, path: path, scale: scale) else { return nil }
             let entry = entries.remove(at: index)
             entries.append(entry)
             guard let data = try? entry.alpha.decompressed(using: .lz4),
@@ -82,12 +88,56 @@ import OpenSketchCore
         }
     }
 
+    private static func shadowRegion(_ shadow: LayerShadow, bounds: CGRect) -> CGRect {
+        let extent = shadow.bounds(for: bounds)
+        return shadow.inner ? bounds.union(extent) : extent
+    }
+
+    // A focused board often has several large inner/outer shadows. At high
+    // zoom their masks reach the bitmap limit and stop changing resolution.
+    // Only speculate on complete masks, never on a viewport's cropped rows.
+    static func prepareShadows(_ board: DesignNode, cache: ShadowCache, inputWaiting: () -> Bool) {
+        var remaining = 6
+        var visits = 256
+        func visit(_ node: DesignNode) {
+            visits -= 1
+            guard node.isVisible else { return }
+            if node.kind == .rectangle, let shadows = node.style.shadows, node.style.evenOddFill != true {
+                let path = SceneGeometry.rectanglePath(CGRect(origin: .zero, size: node.frame.size), style: node.style)
+                let bounds = path.boundingBoxOfPath
+                for shadow in shadows where shadow.color.alpha > 0 && shadow.blur <= 4 {
+                    let region = shadowRegion(shadow, bounds: bounds)
+                    // Restrict speculation to masks that saturate by 10x on Retina.
+                    guard !region.isEmpty, !region.isInfinite else { continue }
+                    let scale = maximumScale(region.size)
+                    guard (4...20).contains(scale) else { continue }
+                    if inputWaiting() { remaining = 0; return }
+                    guard cache.index(for: shadow, path: path, scale: scale) == nil else { continue }
+                    autoreleasepool {
+                        _ = shadowMask(shadow, path: path, region: region, scale: scale,
+                                       cache: cache, viewport: nil)
+                    }
+                    remaining -= 1
+                    if remaining == 0 { return }
+                }
+            }
+            for child in node.children {
+                if visits == 0 || remaining == 0 { break }
+                visit(child)
+            }
+        }
+        visit(board)
+    }
+
     static func shadow(_ shadow: LayerShadow, path: CGPath, in c: CGContext, cache: ShadowCache? = nil,
                        viewport: CGRect? = nil) {
         guard shadow.color.alpha > 0, !path.isEmpty else { return }
         let bounds = path.boundingBoxOfPath
-        let region = shadow.inner ? bounds.union(shadow.bounds(for: bounds)) : shadow.bounds(for: bounds)
+        let region = shadowRegion(shadow, bounds: bounds)
         let scale = max(hypot(c.ctm.a, c.ctm.b), hypot(c.ctm.c, c.ctm.d))
+        // Below 4x, keep the existing RGBA versus planar rounding policy.
+        let limit = maximumScale(region.size)
+        let maskScale = limit >= 4 ? min(scale, limit) : scale
         c.saveGState()
         defer { c.restoreGState() }
         // Clipping a transformed rectangle adds an antialiased polygon.
@@ -101,8 +151,8 @@ import OpenSketchCore
             c.clip(to: viewport)
         }
         guard region.intersects(c.boundingBoxOfClipPath),
-              let alpha = cache?.image(for: shadow, path: path, scale: scale)
-                ?? shadowMask(shadow, path: path, region: region, scale: scale,
+              let alpha = cache?.image(for: shadow, path: path, scale: maskScale)
+                ?? shadowMask(shadow, path: path, region: region, scale: maskScale,
                               cache: viewport == nil ? cache : nil, viewport: crop) else { return }
         if !shadow.inner { c.addRect(region.union(bounds).insetBy(dx: -1, dy: -1)) }
         c.addPath(path)

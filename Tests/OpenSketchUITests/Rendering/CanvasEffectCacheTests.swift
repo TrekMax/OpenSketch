@@ -81,3 +81,99 @@ extension CanvasEffectCacheTests {
         #expect(cache.image(for: node, scale: 24) === image)
     }
 }
+
+extension CanvasEffectCacheTests {
+    @Test func saturatedShadowMasksAreSharedAcrossMagnificationsOnlyAboveTheRasterLimit() throws {
+        let cache = FilterRenderer.Cache()
+        let node = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 235, height: 32))
+        let path = SceneGeometry.rectanglePath(node.frame, style: node.style)
+        let shadow = LayerShadow(inner: false, offset: CGSize(width: 1, height: 2),
+                                 blur: 2, spread: 1, color: .black, blend: .normal)
+        func draw(_ scale: CGFloat, cached: Bool) throws -> Data {
+            let c = try context(384, 320)
+            c.translateBy(x: 100, y: 100)
+            c.scaleBy(x: scale, y: scale)
+            MaterialRenderer.shadow(shadow, path: path, in: c, cache: cached ? cache.shadows : nil)
+            return Data(bytes: c.data!, count: c.bytesPerRow * c.height)
+        }
+        for scale: CGFloat in [25, 18, 20, 8] {
+            let actual = try draw(scale, cached: true)
+            let expected = try draw(scale, cached: false)
+            #expect(actual == expected)
+            #expect(cache.shadows.count == (scale == 8 ? 2 : 1))
+        }
+    }
+
+    @Test func shadowPreparationYieldsBeforeTheNextMaskAndNeverCachesPartialRows() throws {
+        var node = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 210, height: 70))
+        let shadow = LayerShadow(inner: true, offset: CGSize(width: 1, height: -2),
+                                 blur: 2.5, spread: 0, color: .black, blend: .normal)
+        var second = shadow
+        second.inner = false
+        node.style.shadows = [shadow, second]
+        let cache = MaterialRenderer.ShadowCache()
+        var checks = 0
+        MaterialRenderer.prepareShadows(node, cache: cache) {
+            checks += 1
+            return checks > 1
+        }
+        #expect(checks == 2)
+        #expect(cache.count == 1)
+        let path = SceneGeometry.rectanglePath(node.frame, style: node.style)
+        let viewport = CGRect(x: 0, y: 0, width: 16, height: 12)
+        func pixels(_ scale: CGFloat, cached: Bool) throws -> Data {
+            let c = try context(256, 192)
+            c.scaleBy(x: scale, y: scale)
+            for layer in [shadow, second] {
+                MaterialRenderer.shadow(layer, path: path, in: c, cache: cached ? cache : nil,
+                                        viewport: cached ? viewport : nil)
+            }
+            return Data(bytes: c.data!, count: c.bytesPerRow * c.height)
+        }
+        for scale: CGFloat in [18, 20, 25] {
+            let actual = try pixels(scale, cached: true)
+            let expected = try pixels(scale, cached: false)
+            #expect(Bool(actual == expected))
+            #expect(cache.count == 1)
+        }
+    }
+
+    @Test func repeatedButtonsShareOneWarmupAndLeaveRoomForDifferentShadows() {
+        var button = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 220, height: 60))
+        button.style.shadows = [LayerShadow(inner: true, offset: .zero, blur: 1, spread: 0,
+                                           color: .black, blend: .normal)]
+        var board = DesignNode(kind: .frame)
+        for i in 0..<7 {
+            button.frame.origin.y = CGFloat(i * 80)
+            if i == 6 { button.frame.size.width = 230 }
+            board.children.append(button.cloned())
+        }
+        let cache = MaterialRenderer.ShadowCache()
+        MaterialRenderer.prepareShadows(board, cache: cache) { false }
+        #expect(cache.count == 2)
+    }
+}
+
+extension CanvasEffectCacheTests {
+    @Test func idleViewportDecodesOnlySmallVisibleSourcesAndYieldsToRequests() throws {
+        func bitmap(_ size: CGFloat, fill: RGBAColor) throws -> DesignNode {
+            let frame = CGRect(x: 0, y: 0, width: size, height: size)
+            var node = DesignNode(kind: .rectangle, frame: frame, style: NodeStyle(fill: fill))
+            let png = try Exporter.png(page: DesignPage(nodes: [node]), bounds: frame)
+            node.image = EmbeddedImage(data: png, mimeType: "image/png", pixelSize: frame.size)
+            return node
+        }
+        let small = try bitmap(64, fill: .black)
+        let large = try bitmap(1024, fill: .white)
+        var hidden = try bitmap(128, fill: .white)
+        hidden.isVisible = false
+        var board = DesignNode(kind: .frame)
+        board.children = [hidden, large, small, small.cloned()]
+        let cache = FilterRenderer.Cache()
+        CanvasTileService.prepare(board, filters: cache) { true }
+        #expect(cache.decoded.isEmpty)
+        CanvasTileService.prepare(board, filters: cache) { false }
+        let data = try #require(small.image?.data)
+        #expect(cache.decoded.count == 1 && cache.decoded[data]?.width == 64)
+    }
+}
