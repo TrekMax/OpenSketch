@@ -51,7 +51,7 @@ extension CanvasView {
 
     private func startLiveZoom(at anchor: CGPoint? = nil) {
         if !liveZoom.tracking {
-            session.finishInput?()
+            prepareForNavigation()
             liveZoom.cancel()
             liveZoom.tracking = true
             liveZoom.page = session.page

@@ -159,6 +159,22 @@ import OpenSketchCore
         try expectCapitalT(#require(renderer.nsImage))
     }
 
+    @Test func penToolHasADiagonalNibWithAVisibleSlit() throws {
+        let renderer = ImageRenderer(content: EditorTool.pen.icon)
+        renderer.scale = 2
+        let image = try #require(renderer.nsImage)
+        let bitmap = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+        let w = bitmap.pixelsWide, h = bitmap.pixelsHigh
+        func hasInk(_ x: Int, _ y: Int) -> Bool {
+            (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.35
+        }
+        // At toolbar size the nib points down-left, with a visible slit toward the center.
+        #expect((0..<(w / 4)).contains { x in hasInk(x, h - 1 - x) })
+        #expect(hasInk(w / 3, h - 1 - h / 3))
+        #expect(!hasInk(w / 3, h / 2))
+        #expect(!hasInk(w / 2, h - 1 - h / 3))
+    }
+
     @Test func distinctIconsForSpecializedLayersAndReusedCells() throws {
         let session = EditorSession()
         let cell = LayerTreeCell(frame: CGRect(x: 0, y: 0, width: 220, height: 26))

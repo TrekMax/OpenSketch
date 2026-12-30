@@ -1,0 +1,202 @@
+import AppKit
+import OpenSketchCore
+
+/// A path command describes one segment. A dragged anchor controls *two*
+/// segments, including the one that has not yet been drawn. Keep those
+/// tangents in world coordinates until we write a normalized path.
+struct CanvasPen {
+    struct Anchor {
+        let point: CGPoint
+        var tangent: CGVector = .zero
+        var incoming: CGPoint { CGPoint(x: point.x - tangent.dx, y: point.y - tangent.dy) }
+        var outgoing: CGPoint { CGPoint(x: point.x + tangent.dx, y: point.y + tangent.dy) }
+
+        func segment(to next: Anchor) -> PathCommand {
+            if tangent == .zero && next.tangent == .zero { return .line(to: next.point) }
+            return .cubic(control1: outgoing, control2: next.incoming, to: next.point)
+        }
+    }
+
+    struct Target {
+        let anchor: Anchor
+        let closes: Bool
+    }
+
+    let seed: DesignNode
+    let previousSelection: Set<UUID>
+    private(set) var undone: [Anchor] = []
+    private(set) var anchors: [Anchor] = []
+    private(set) var press: CGPoint?
+    var preview: Target?
+    var canFinish: Bool { anchors.count >= 2 }
+
+    // Project onto the nearest of the horizontal, vertical and two diagonal
+    // axes. Exact component equality matters even at very large zoom factors.
+    static func constrained(_ delta: CGVector) -> CGVector {
+        let x = abs(delta.dx), y = abs(delta.dy)
+        let threshold = sqrt(CGFloat(2)) - 1
+        if y <= x * threshold { return CGVector(dx: delta.dx, dy: 0) }
+        if x <= y * threshold { return CGVector(dx: 0, dy: delta.dy) }
+        let d = (x + y) / 2
+        return CGVector(dx: delta.dx < 0 ? -d : d, dy: delta.dy < 0 ? -d : d)
+    }
+
+    func target(at point: CGPoint, zoom: CGFloat, shift: Bool) -> Target {
+        if canFinish, let first = anchors.first,
+           hypot(point.x - first.point.x, point.y - first.point.y) * zoom <= 8 {
+            return Target(anchor: first, closes: true)
+        }
+        var position = point
+        if shift, let last = anchors.last?.point {
+            let delta = Self.constrained(CGVector(dx: point.x - last.x, dy: point.y - last.y))
+            position = CGPoint(x: last.x + delta.dx, y: last.y + delta.dy)
+        }
+        return Target(anchor: Anchor(point: position), closes: false)
+    }
+
+    mutating func append(_ anchor: Anchor, at pointer: CGPoint) {
+        preview = nil
+        press = pointer
+        undone.removeAll()
+        anchors.append(anchor)
+    }
+
+    mutating func drag(to pointer: CGPoint, zoom: CGFloat, shift: Bool) {
+        guard let press, !anchors.isEmpty else { return }
+        var vector = CGVector(dx: pointer.x - press.x, dy: pointer.y - press.y)
+        if hypot(vector.dx, vector.dy) * zoom < 2 { vector = .zero }
+        anchors[anchors.count - 1].tangent = shift ? Self.constrained(vector) : vector
+    }
+
+    mutating func release() { press = nil }
+
+    mutating func step(forward: Bool) {
+        preview = nil
+        press = nil
+        if forward {
+            if let anchor = undone.popLast() { anchors.append(anchor) }
+        } else if let anchor = anchors.popLast() {
+            undone.append(anchor)
+        }
+    }
+
+    func geometry(closed: Bool) throws -> PathGeometry {
+        guard let first = anchors.first, let last = anchors.last else { throw PathEditingError.emptyPath }
+        var commands: [PathCommand] = [.move(to: first.point)]
+        for (from, to) in zip(anchors, anchors.dropFirst()) { commands.append(from.segment(to: to)) }
+        if closed {
+            if case let .cubic(control1, control2, point) = last.segment(to: first) {
+                commands.append(.cubic(control1: control1, control2: control2, to: point))
+            }
+            commands.append(.close)
+        }
+        return try PathEditing.normalized(VectorPath(commands: commands))
+    }
+
+    var previewPath: CGPath? {
+        guard let last = anchors.last, let preview else { return nil }
+        return SceneGeometry.cgPath(for: VectorPath(commands: [
+            .move(to: last.point), last.segment(to: preview.anchor)
+        ]))
+    }
+}
+
+/// The overlay is drawn in world coordinates. All marker sizes and strokes
+/// stay in screen points, including when editing a scaled or rotated layer.
+@MainActor struct PathOverlay {
+    let context: CGContext
+    let zoom: CGFloat
+    private let accent = EditorPalette.accent.cgColor
+
+    func curve(_ path: CGPath) {
+        context.setLineWidth(1.5 / zoom)
+        context.setStrokeColor(accent)
+        context.addPath(path)
+        context.strokePath()
+    }
+
+    func handle(from anchor: CGPoint, to end: CGPoint, selected: Bool = false) {
+        guard hypot(anchor.x - end.x, anchor.y - end.y) * zoom >= 2 else { return }
+        context.setLineWidth(1 / zoom)
+        context.setStrokeColor(accent)
+        context.move(to: anchor)
+        context.addLine(to: end)
+        context.strokePath()
+        dot(at: end, radius: 3, selected: selected)
+    }
+
+    func dot(at point: CGPoint, radius: CGFloat = 4, selected: Bool = false, closing: Bool = false) {
+        let r = radius / zoom
+        let rect = CGRect(x: point.x - r, y: point.y - r, width: r * 2, height: r * 2)
+        context.setFillColor(selected ? accent : NSColor.white.cgColor)
+        context.setStrokeColor(selected ? NSColor.white.cgColor : accent)
+        context.setLineWidth(1.5 / zoom)
+        context.fillEllipse(in: rect)
+        context.strokeEllipse(in: rect)
+        if closing {
+            context.setStrokeColor(accent)
+            context.strokeEllipse(in: rect.insetBy(dx: -4 / zoom, dy: -4 / zoom))
+        }
+    }
+}
+
+extension CanvasView {
+    // Moving the viewport between clicks must not finalize a one-point path.
+    func prepareForNavigation() {
+        if let pen, pen.press == nil {
+            endLiveZoom()
+            updatePenPreview(nil)
+        } else if let pathEdit, pathEdit.drag == nil {
+            endLiveZoom()
+            updatePathPreview(nil)
+        } else {
+            session.finishInput?()
+        }
+    }
+
+    func updatePenPreview(_ event: NSEvent?) {
+        guard let pen, pen.press == nil else { return }
+        func invalidate(_ path: CGPath?) {
+            guard let path else { return }
+            setNeedsDisplay(path.boundingBoxOfPath.applying(screenTransform).insetBy(dx: -12, dy: -12))
+        }
+        let closing = pen.preview?.closes == true
+        invalidate(pen.previewPath)
+        if let event, session.tool == .pen {
+            self.pen?.preview = pen.target(at: world(event), zoom: session.zoom, shift: event.modifierFlags.contains(.shift))
+        } else {
+            self.pen?.preview = nil
+        }
+        invalidate(self.pen?.previewPath)
+        if closing != (self.pen?.preview?.closes == true), let first = pen.anchors.first {
+            let origin = first.incoming.applying(screenTransform)
+            let end = first.outgoing.applying(screenTransform)
+            let handles = CGRect(x: origin.x, y: origin.y, width: end.x - origin.x, height: end.y - origin.y)
+            setNeedsDisplay(handles.standardized.insetBy(dx: -12, dy: -12))
+        }
+    }
+
+    func drawPenOverlay(in context: CGContext) {
+        guard let pen, !pen.anchors.isEmpty else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        let overlay = PathOverlay(context: context, zoom: session.zoom)
+        let closing = pen.preview?.closes == true
+        if let path = pen.previewPath, let end = pen.preview?.anchor.point {
+            overlay.curve(path)
+            if !closing { overlay.dot(at: end, radius: 3) }
+        }
+        for (i, anchor) in pen.anchors.enumerated() where anchor.tangent != .zero {
+            if i == pen.anchors.count - 1 || (i == 0 && closing) {
+                overlay.handle(from: anchor.point, to: anchor.incoming)
+                overlay.handle(from: anchor.point, to: anchor.outgoing)
+            } else if i == pen.anchors.count - 2 {
+                overlay.handle(from: anchor.point, to: anchor.outgoing)
+            }
+        }
+        for (index, anchor) in pen.anchors.enumerated() {
+            overlay.dot(at: anchor.point, selected: index == pen.anchors.count - 1 || (index == 0 && closing),
+                        closing: index == 0 && closing)
+        }
+    }
+}

@@ -100,15 +100,19 @@ extension CanvasView {
     }
 
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
-    override func mouseExited(with event: NSEvent) { if !hoveringFromSidebar { clearHover() } }
+    override func mouseExited(with event: NSEvent) {
+        updatePenPreview(nil)
+        updatePathPreview(nil)
+        if !hoveringFromSidebar { clearHover() }
+    }
 
     override func mouseMoved(with event: NSEvent) {
-        guard canHover, bounds.contains(convert(event.locationInWindow, from: nil)) else {
-            clearHover()
-            return
-        }
         let location = convert(event.locationInWindow, from: nil)
-        if let overview, !overview.isHidden, overview.frame.contains(location) { clearHover(); return }
+        let overMap = overview.map { !$0.isHidden && $0.frame.contains(location) } ?? false
+        guard bounds.contains(location), !overMap else { mouseExited(with: event); return }
+        if pen != nil { updatePenPreview(event); return }
+        if pathEdit != nil { updatePathPreview(event); return }
+        guard canHover else { clearHover(); return }
         if let label = title(at: location) {
             if hoveredTitle != label.id { clearHover(); highlightTitle(label) }
             return
@@ -136,7 +140,7 @@ extension CanvasView {
 
     override func flagsChanged(with event: NSEvent) {
         if zoomTool != nil { window?.invalidateCursorRects(for: self) }
-        if canHover { mouseMoved(with: event) }
+        if canHover || pen != nil || pathEdit != nil { mouseMoved(with: event) }
         super.flagsChanged(with: event)
     }
 }

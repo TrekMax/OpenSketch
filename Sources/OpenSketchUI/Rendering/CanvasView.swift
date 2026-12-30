@@ -8,6 +8,7 @@ struct CanvasHost: NSViewRepresentable {
     func makeNSView(context: Context) -> CanvasView { CanvasView(session: session, mapPreferences: .shared) }
     func updateNSView(_ view: CanvasView, context: Context) {
         _ = locale; _ = session.document; _ = session.tool; _ = session.selection; _ = session.zoom; _ = session.grid; _ = session.snapping; _ = session.needsInitialFit
+        view.updatePenCursor()
         if let id = session.pathEditingRequest { session.pathEditingRequest = nil; view.beginPathEditing(id) }
         view.refreshLanguage(); view.refreshCanvas(); view.needsLayout = true
     }
@@ -34,15 +35,14 @@ struct CanvasHost: NSViewRepresentable {
     private(set) var lastArtworkKey: CanvasArtwork.Key?
     var guides: [SnapGuide] = []
     var containerDrag: ContainerDrag?
-    private var penPoints: [CGPoint] = []
-    private var penDragStart: CGPoint?
-    private var penSegmentIndex: Int?
-    private var pathEditingID: UUID?
-    private var pathEditingPoint: PathPointReference?
-    private var pathSelectedPoints: Set<PathPointReference> = []
-    private var pathDragOrigin: CGPoint?
-    private var pathDragNode: DesignNode?
-    private var pathDragTransform: CGAffineTransform?
+    private var penCursorActive = false
+    func updatePenCursor() {
+        guard penCursorActive != (session.tool == .pen) else { return }
+        penCursorActive = session.tool == .pen
+        window?.invalidateCursorRects(for: self)
+    }
+    var pen: CanvasPen?
+    var pathEdit: CanvasPathEdit?
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -205,7 +205,7 @@ struct CanvasHost: NSViewRepresentable {
     var measurementHit: UUID?
     var hoveringFromSidebar = false
     var canHover: Bool {
-        session.tool == .select && zoomTool == nil && start == nil && precision == nil && pathEditingID == nil && textID == nil
+        session.tool == .select && zoomTool == nil && start == nil && precision == nil && pathEdit == nil && textID == nil
     }
     private var lastViewport: Viewport?
     private struct Viewport: Equatable {
@@ -374,6 +374,7 @@ struct CanvasHost: NSViewRepresentable {
         if showsPixelGrid { drawPixelGrid(in: c) }
         if canHover { hover?.draw(in: c, zoom: session.zoom) }
         for id in session.selection {
+            if id == pathEdit?.id || (pen != nil && id == creation) { continue }
             guard let n = session.node(id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: textPreview ?? key.page) else { continue }
             c.saveGState()
             for clip in geometry.clips { c.addPath(clip); c.clip() }
@@ -396,6 +397,7 @@ struct CanvasHost: NSViewRepresentable {
         }
         drawContainerDrag(in: c)
         drawPrecision(in: c)
+        drawPenOverlay(in: c)
         drawPathEditingOverlay(in: c)
         c.restoreGState()
         titles.draw(in: self, dirty: dirtyRect)
@@ -407,7 +409,7 @@ struct CanvasHost: NSViewRepresentable {
         cancelZoomTool()
         let point = convert(event.locationInWindow, from: nil)
         if let editor, editor.frame.contains(point) { return editor.menu(for: event) }
-        guard start == nil, precision == nil, pathEditingID == nil else { return nil }
+        guard start == nil, pen == nil, precision == nil, pathEdit == nil else { return nil }
         clearHover()
         if let label = title(at: point) { return session.layerMenu(target: label.id, owner: self) }
         let pair = canvasHit(at: world(event), modifiers: event.modifierFlags)
@@ -426,7 +428,7 @@ struct CanvasHost: NSViewRepresentable {
             zoomTool = .tracking(origin, origin)
             return
         }
-        if session.tool == .select, pathEditingID == nil,
+        if session.tool == .select, pathEdit == nil,
            let label = title(at: convert(event.locationInWindow, from: nil)) {
             session.finishInput?()
             window?.makeFirstResponder(self)
@@ -437,37 +439,14 @@ struct CanvasHost: NSViewRepresentable {
             needsDisplay = true
             return
         }
+        if pen != nil || pathEdit != nil { endLiveZoom() }
         let point = world(event)
         if session.tool == .pen {
-            if creationTool == .pen {
-                appendPenPoint(point, close: event.clickCount > 1)
-                if creationTool == .pen {
-                    penDragStart = point
-                    penSegmentIndex = penPoints.count > 1 ? penPoints.count - 1 : nil
-                }
-            } else {
-                beginPen(at: point)
-            }
+            placePenPoint(at: point, event: event)
             return
         }
-        if let id = pathEditingID {
-            if let node = session.node(id),
-               let transform = SceneGeometry.worldTransform(id: id, in: session.page),
-               let reference = nearestPathPoint(in: node, to: point, transform: transform) {
-                if event.modifierFlags.contains(.shift) {
-                    if pathSelectedPoints.contains(reference) { pathSelectedPoints.remove(reference) }
-                    else { pathSelectedPoints.insert(reference) }
-                    pathEditingPoint = nil
-                } else {
-                    pathSelectedPoints = [reference]
-                    pathEditingPoint = reference
-                    pathDragOrigin = point
-                    pathDragNode = node
-                    pathDragTransform = transform
-                    session.beginGesture()
-                }
-                return
-            }
+        if pathEdit != nil {
+            if clickPath(at: point, event: event) { return }
             finishPathEditing(commit: true)
         }
         session.finishInput?(); window?.makeFirstResponder(self)
@@ -504,48 +483,13 @@ struct CanvasHost: NSViewRepresentable {
     override func mouseDragged(with event: NSEvent) {
         if zoomTool != nil { adjustZoomMarquee(event); return }
         let p = world(event)
-        if creationTool == .pen, let id = creation, let start = penDragStart,
-           let segment = penSegmentIndex, let node = session.node(id),
-           let transform = SceneGeometry.worldTransform(id: id, in: session.page),
-           let end = pathPoint(PathPointReference(commandIndex: segment), in: node) {
-            let inverse = transform.inverted()
-            let localStart = start.applying(inverse)
-            let localPoint = p.applying(inverse)
-            let dx = localPoint.x - end.x
-            let dy = localPoint.y - end.y
-            let control1 = localStart
-            let control2 = CGPoint(x: end.x - dx, y: end.y - dy)
-            if let path = try? PathEditing.replaceLineWithCubic(at: segment, control1: control1,
-                                                                  control2: control2, in: node.path) {
-                session.document.updateNode(id: id) { $0.path = path }
-                needsDisplay = true
-            }
+        if pen != nil {
+            pen?.drag(to: p, zoom: session.zoom, shift: event.modifierFlags.contains(.shift))
+            updatePenNode()
             return
         }
-        if let id = pathEditingID, let reference = pathEditingPoint,
-           let transform = pathDragTransform,
-           let origin = pathDragOrigin,
-           let baseline = pathDragNode {
-            let inverse = transform.inverted()
-            let localPoint = p.applying(inverse)
-            let localOrigin = origin.applying(inverse)
-            let delta = CGSize(width: localPoint.x - localOrigin.x, height: localPoint.y - localOrigin.y)
-            let references = pathSelectedPoints.isEmpty ? [reference] : Array(pathSelectedPoints)
-            var candidate = baseline.path
-            do {
-                for selected in references {
-                    guard let point = pathPoint(selected, in: baseline) else { continue }
-                    let destination = CGPoint(x: point.x + delta.width, y: point.y + delta.height)
-                    if selected.role == .destination {
-                        candidate = try PathEditing.movePoint(selected, to: destination, in: candidate)
-                    } else {
-                        candidate = try PathEditing.moveHandle(selected, to: destination,
-                                                               mode: handleMode(for: event.modifierFlags), in: candidate)
-                    }
-                }
-                applyEditedPath(candidate, to: id, baseFrame: baseline.frame)
-            } catch { }
-            needsDisplay = true
+        if pathEdit?.drag != nil {
+            dragPath(to: p, flags: event.modifierFlags)
             return
         }
         if updateMarquee(to: p) { return }
@@ -570,18 +514,23 @@ struct CanvasHost: NSViewRepresentable {
     private func finishCreation(tool: EditorTool?) {
         if let tool, session.tool == tool { session.tool = .select }
     }
-    func finishGesture(beginTextEditing: Bool = false) {
+    func finishGesture(beginTextEditing: Bool = false, cancelPen: Bool = false) {
         let id = creation, tool = creationTool
         if creationTool == .pen {
-            if penPoints.count >= 2 { session.commitGesture() }
-            else { session.cancelGesture() }
+            session.penHistory = nil
+            if !cancelPen, pen?.canFinish == true { session.commitGesture() }
+            else {
+                session.cancelGesture()
+                session.selection = pen?.previousSelection ?? []
+            }
+            pen = nil
+            needsDisplay = true
         } else if start != nil {
             session.commitGesture()
         }
         guides = []
         clearContainerDrag()
-        start = nil; creation = nil; creationTool = nil; resizing = nil; penPoints = []
-        penDragStart = nil; penSegmentIndex = nil
+        start = nil; creation = nil; creationTool = nil; resizing = nil
         if beginTextEditing, let id, session.node(id)?.kind == .text {
             beginText(id, selectingPlaceholder: true)
             if textID == id { textCreationTool = tool; return }
@@ -590,16 +539,11 @@ struct CanvasHost: NSViewRepresentable {
     }
     override func mouseUp(with event: NSEvent) {
         if zoomTool != nil { finishZoomTool(event); return }
-        if pathEditingPoint != nil {
-            session.commitGesture()
-            pathEditingPoint = nil
-            pathDragOrigin = nil
-            pathDragNode = nil
-            pathDragTransform = nil
-            needsDisplay = true
+        if pathEdit != nil {
+            finishPathDrag(commit: true)
             return
         }
-        if creationTool == .pen { return }
+        if pen != nil { pen?.release(); return }
         finishContainerDrop()
         finishPrecision(); finishGesture(beginTextEditing: true); needsDisplay = true
     }
@@ -616,23 +560,12 @@ struct CanvasHost: NSViewRepresentable {
         if event.keyCode == 53 {
             finishText(commit: false)
             finishPrecision(cancel: true)
-            if pathEditingID != nil {
-                if event.keyCode == 51 || event.keyCode == 117 {
-                    deleteSelectedPathPoints()
-                    return
-                }
+            if pathEdit != nil {
                 finishPathEditing(commit: false)
-                needsDisplay = true
                 return
             }
-            if creationTool == .pen {
-                let tool = creationTool
-                session.cancelGesture()
-                session.selection = []
-                finishCreation(tool: tool)
-                creation = nil; creationTool = nil; penPoints = []
-                penDragStart = nil; penSegmentIndex = nil
-                session.message = "路径至少需要两个节点"
+            if pen != nil {
+                finishGesture(cancelPen: true)
             } else if start != nil {
                 session.cancelGesture(); start = nil; creation = nil; resizing = nil
                 finishCreation(tool: creationTool); creationTool = nil
@@ -640,31 +573,25 @@ struct CanvasHost: NSViewRepresentable {
             clearContainerDrag()
             guides = []; needsDisplay = true; return
         }
-        if creationTool == .pen && (event.keyCode == 36 || event.keyCode == 76) {
-            finishPen()
-            return
-        }
-        if pathEditingID != nil && (event.keyCode == 51 || event.keyCode == 117) {
-            deleteSelectedPathPoints()
-            return
-        }
-        if pathEditingID != nil, let character = event.charactersIgnoringModifiers?.lowercased() {
-            if character == "c" {
-                togglePathClosed()
+        if pen != nil {
+            switch event.keyCode {
+            case 36, 76:
+                finishGesture()
                 return
-            }
-            if character == "r" {
-                reversePath()
+            case 51, 117:
+                if pen?.anchors.isEmpty == false { stepPen(forward: false) }
                 return
+            default: break
             }
         }
-        if (event.keyCode == 36 || event.keyCode == 76), pathEditingID == nil,
+        if handlePathKey(event) { return }
+        if (event.keyCode == 36 || event.keyCode == 76), pathEdit == nil,
            let selected = session.selected, selected.kind == .text {
             session.finishInput?()
             beginText(selected.id)
             return
         }
-        if (event.keyCode == 36 || event.keyCode == 76), pathEditingID == nil,
+        if (event.keyCode == 36 || event.keyCode == 76), pathEdit == nil,
            let selected = session.selected, selected.kind == .path {
             beginPathEditing(selected.id)
             return
@@ -674,254 +601,74 @@ struct CanvasHost: NSViewRepresentable {
         if event.keyCode == 51 || event.keyCode == 117 { session.deleteSelection(); return }
         let tools: [String: EditorTool] = ["v": .select, "f": .frame, "r": .rectangle, "o": .ellipse, "p": .pen, "t": .text]
         if let tool = tools[event.charactersIgnoringModifiers ?? ""] {
-            if tool == .pen, let selected = session.selected, selected.kind == .path {
-                beginPathEditing(selected.id)
-            } else {
-                session.tool = tool
-            }
+            if pen != nil || pathEdit != nil { session.finishInput?() }
+            session.tool = tool
         } else { super.keyDown(with: event) }
     }
 
-    private func beginPen(at point: CGPoint) {
+    private func placePenPoint(at point: CGPoint, event: NSEvent) {
+        if let pen {
+            let target = pen.target(at: point, zoom: session.zoom, shift: event.modifierFlags.contains(.shift))
+            if target.closes || (event.clickCount > 1 && pen.canFinish) {
+                updatePenNode(closed: true)
+                finishGesture()
+            } else {
+                if pen.anchors.isEmpty, !session.create(pen.seed) { return }
+                self.pen?.append(target.anchor, at: point)
+                updatePenHistory()
+                updatePenNode()
+            }
+            return
+        }
         session.finishInput?()
         window?.makeFirstResponder(self)
-        session.beginGesture()
-        penPoints = [point]
         do {
             let style = NodeStyle(fill: nil, stroke: RGBAColor(red: 0.27, green: 0.48, blue: 0.95), strokeWidth: 2)
-            let node = try PathEditing.makeNode(name: session.tool.title, points: penPoints, style: style)
-            guard session.create(node) else {
-                session.cancelGesture(); penPoints = []; penDragStart = nil; penSegmentIndex = nil; return
-            }
+            let node = try PathEditing.makeNode(name: session.tool.title, points: [point], style: style)
+            let previousSelection = session.selection
+            session.beginGesture()
+            guard session.create(node) else { session.cancelGesture(); return }
             creation = node.id
             creationTool = .pen
-            session.message = "点击添加路径节点 · Enter 完成 · Escape 取消"
+            pen = CanvasPen(seed: node, previousSelection: previousSelection)
+            pen?.append(.init(point: point), at: point)
+            updatePenHistory()
             needsDisplay = true
         } catch {
-            session.cancelGesture()
-            penPoints = []
             session.message = "无法创建路径"
         }
     }
 
-    func beginPathEditing(_ id: UUID, at point: CGPoint? = nil, insert: Bool = false) {
-        session.finishInput?()
-        clearHover()
-        pathEditingID = id
-        pathSelectedPoints = []
-        pathDragOrigin = nil
-        if insert { session.beginGesture() }
-        session.selection = [id]
-        if let point,
-           let node = session.node(id),
-           let transform = SceneGeometry.worldTransform(id: id, in: session.page) {
-            pathDragNode = node
-            pathDragTransform = transform
-            pathEditingPoint = insert ? insertPathPoint(node: node, at: point, transform: transform) : nearestPathPoint(in: node, to: point, transform: transform)
-            if let pathEditingPoint {
-                pathSelectedPoints = [pathEditingPoint]
-                pathDragOrigin = point
-            }
-            if pathEditingPoint != nil, !insert { session.beginGesture() }
+    private func updatePenHistory() {
+        guard let pen else { return }
+        session.penHistory = .init(canUndo: !pen.anchors.isEmpty, canRedo: !pen.undone.isEmpty) { [weak self] in
+            self?.stepPen(forward: $0)
+        }
+    }
+
+    private func stepPen(forward: Bool) {
+        guard let draft = pen else { return }
+        if forward, draft.anchors.isEmpty, !session.create(draft.seed) { return }
+        pen?.step(forward: forward)
+        if pen?.anchors.isEmpty == true {
+            session.document.removeNode(id: draft.seed.id)
+            session.selection = draft.previousSelection
+            needsDisplay = true
         } else {
-            pathEditingPoint = nil
+            updatePenNode()
         }
-        session.message = "拖动节点编辑路径 · Escape 退出节点编辑"
+        updatePenHistory()
+    }
+
+    private func updatePenNode(closed: Bool = false) {
+        guard let id = creation, let pen else { return }
         needsDisplay = true
+        // The first point's handles live on the overlay until a segment exists.
+        if pen.anchors.count == 1, pen.press != nil, pen.anchors[0].point == pen.seed.frame.origin { return }
+        guard let geometry = try? pen.geometry(closed: closed) else { return }
+        session.updateOnPage(id) { $0.frame = geometry.frame; $0.path = geometry.path }
     }
 
-    private func finishPathEditing(commit: Bool) {
-        guard pathEditingID != nil else { return }
-        if pathEditingPoint != nil {
-            if commit { session.commitGesture() } else { session.cancelGesture() }
-        }
-        pathEditingID = nil
-        pathEditingPoint = nil
-        pathSelectedPoints = []
-        pathDragOrigin = nil
-        pathDragNode = nil
-        pathDragTransform = nil
-        needsDisplay = true
-    }
-
-    private func applyEditedPath(_ path: VectorPath, to id: UUID, baseFrame: CGRect? = nil) {
-        guard let geometry = try? PathEditing.normalized(path) else { return }
-        session.document.updateNode(id: id) {
-            let oldFrame = baseFrame ?? $0.frame
-            $0.frame = CGRect(x: oldFrame.minX + geometry.frame.minX,
-                              y: oldFrame.minY + geometry.frame.minY,
-                              width: geometry.frame.width,
-                              height: geometry.frame.height)
-            $0.path = geometry.path
-        }
-    }
-
-    private func handleMode(for flags: NSEvent.ModifierFlags) -> PathHandleMode {
-        if flags.contains(.option) { return .mirrored }
-        if flags.contains(.shift) { return .aligned }
-        return .free
-    }
-
-    private func togglePathClosed(id: UUID? = nil) {
-        guard let id = id ?? pathEditingID, let node = session.node(id) else { return }
-        do {
-            session.beginGesture()
-            let path = try PathEditing.togglingClosed(node.path)
-            applyEditedPath(path, to: id)
-            session.commitGesture()
-            needsDisplay = true
-        } catch {
-            session.message = "无法切换路径闭合状态"
-        }
-    }
-
-    private func reversePath(id: UUID? = nil) {
-        guard let id = id ?? pathEditingID, let node = session.node(id) else { return }
-        do {
-            session.beginGesture()
-            let path = try PathEditing.reversed(node.path)
-            applyEditedPath(path, to: id)
-            session.commitGesture()
-            needsDisplay = true
-        } catch {
-            session.message = "无法反向路径"
-        }
-    }
-
-    private func deleteSelectedPathPoints() {
-        guard let id = pathEditingID, let node = session.node(id) else { return }
-        let indices = Set(pathSelectedPoints.filter { $0.role == .destination }.map(\.commandIndex))
-        guard !indices.isEmpty else { return }
-        do {
-            let path = try PathEditing.removeCommands(at: indices, from: node.path)
-            session.document.updateNode(id: id) { $0.path = path }
-            session.commitGesture()
-            pathSelectedPoints = []
-            pathEditingPoint = nil
-            pathDragOrigin = nil
-            needsDisplay = true
-        } catch {
-            session.message = "路径至少需要保留一个节点"
-        }
-    }
-
-    private func pathPoint(_ reference: PathPointReference, in node: DesignNode) -> CGPoint? {
-        guard node.path.commands.indices.contains(reference.commandIndex) else { return nil }
-        switch (node.path.commands[reference.commandIndex], reference.role) {
-        case (.move(let point), .destination), (.line(let point), .destination): return point
-        case let (.cubic(control1, _, _), .control1): return control1
-        case let (.cubic(_, control2, _), .control2): return control2
-        case let (.cubic(_, _, destination), .destination): return destination
-        default: return nil
-        }
-    }
-
-    private func pathPointReferences(in node: DesignNode) -> [PathPointReference] {
-        node.path.commands.enumerated().flatMap { index, command in
-            switch command {
-            case .move, .line: return [PathPointReference(commandIndex: index)]
-            case .cubic: return [PathPointReference(commandIndex: index, role: .control1),
-                                  PathPointReference(commandIndex: index, role: .control2),
-                                  PathPointReference(commandIndex: index)]
-            case .close: return []
-            }
-        }
-    }
-
-    private func nearestPathPoint(in node: DesignNode, to worldPoint: CGPoint,
-                                  transform: CGAffineTransform) -> PathPointReference? {
-        let localPoint = worldPoint.applying(transform.inverted())
-        return pathPointReferences(in: node).compactMap { reference -> (PathPointReference, CGFloat)? in
-            guard let point = pathPoint(reference, in: node) else { return nil }
-            return (reference, hypot(point.x - localPoint.x, point.y - localPoint.y))
-        }.filter { $0.1 <= 12 / session.zoom }.min { $0.1 < $1.1 }?.0
-    }
-
-    private func insertPathPoint(node: DesignNode, at worldPoint: CGPoint,
-                                 transform: CGAffineTransform) -> PathPointReference? {
-        let local = worldPoint.applying(transform.inverted())
-        let commands = node.path.commands
-        guard commands.count >= 2 else { return nil }
-        var best: (index: Int, distance: CGFloat)?
-        for index in commands.indices.dropFirst() {
-            guard case let .line(destination) = commands[index],
-                  let previous = pathPoint(PathPointReference(commandIndex: index - 1), in: node) else { continue }
-            let dx = destination.x - previous.x, dy = destination.y - previous.y
-            let lengthSquared = dx * dx + dy * dy
-            guard lengthSquared > 0 else { continue }
-            let t = max(0, min(1, ((local.x - previous.x) * dx + (local.y - previous.y) * dy) / lengthSquared))
-            let projected = CGPoint(x: previous.x + t * dx, y: previous.y + t * dy)
-            let distance = hypot(local.x - projected.x, local.y - projected.y)
-            if best == nil || distance < best!.distance { best = (index, distance) }
-        }
-        guard let best, best.distance <= 16 / session.zoom else { return nil }
-        guard let path = try? PathEditing.insertLine(after: best.index - 1, to: local, in: node.path) else { return nil }
-        applyEditedPath(path, to: pathEditingID ?? node.id)
-        return PathPointReference(commandIndex: best.index)
-    }
-
-    private func drawPathEditingOverlay(in context: CGContext) {
-        guard let id = pathEditingID, let node = session.node(id),
-              let transform = SceneGeometry.worldTransform(id: id, in: session.page) else { return }
-        context.saveGState()
-        context.concatenate(transform)
-        let radius = 5 / session.zoom
-        for reference in pathPointReferences(in: node) {
-            guard let point = pathPoint(reference, in: node) else { continue }
-            if reference.role != .destination,
-               let destination = pathPoint(PathPointReference(commandIndex: reference.commandIndex), in: node) {
-                context.setStrokeColor(EditorPalette.accent.withAlphaComponent(0.55).cgColor)
-                context.setLineWidth(1 / session.zoom)
-                context.move(to: destination)
-                context.addLine(to: point)
-                context.strokePath()
-            }
-            let isControl = reference.role != .destination
-            let selected = pathSelectedPoints.contains(reference)
-            context.setFillColor(selected ? NSColor.systemYellow.cgColor : (isControl ? NSColor.white : EditorPalette.accent).cgColor)
-            context.setStrokeColor(EditorPalette.accent.cgColor)
-            context.setLineWidth(1 / session.zoom)
-            let circle = CGRect(x: point.x - radius, y: point.y - radius, width: radius * 2, height: radius * 2)
-            context.fillEllipse(in: circle)
-            context.strokeEllipse(in: circle)
-        }
-        context.restoreGState()
-    }
-
-    private func appendPenPoint(_ point: CGPoint, close: Bool) {
-        guard let id = creation, creationTool == .pen else { return }
-        let nearStart = penPoints.count >= 2 && hypot(point.x - penPoints[0].x, point.y - penPoints[0].y) <= 10 / session.zoom
-        if (close || nearStart) && penPoints.count >= 2 {
-            do {
-                let geometry = try PathEditing.geometry(points: penPoints, closed: true)
-                session.document.updateNode(id: id) { $0.frame = geometry.frame; $0.path = geometry.path }
-                finishPen()
-            } catch {
-                session.message = "无法闭合路径"
-            }
-            return
-        }
-        penPoints.append(point)
-        updatePenNode(id: id)
-        needsDisplay = true
-    }
-
-    private func updatePenNode(id: UUID) {
-        guard let geometry = try? PathEditing.geometry(points: penPoints) else { return }
-        session.document.updateNode(id: id) { $0.frame = geometry.frame; $0.path = geometry.path }
-    }
-
-    private func finishPen() {
-        guard creationTool == .pen else { return }
-        guard penPoints.count >= 2 else {
-            session.cancelGesture()
-            session.selection = []
-            creation = nil; creationTool = nil; penPoints = []
-            session.message = "路径至少需要两个节点"
-            return
-        }
-        finishGesture()
-    }
     override func keyUp(with event: NSEvent) {
         if releaseNudge(event.keyCode) { return }
         super.keyUp(with: event)
@@ -949,7 +696,7 @@ struct CanvasHost: NSViewRepresentable {
         let dx = event.scrollingDeltaX * unit.width, dy = event.scrollingDeltaY * unit.height
         guard dx != 0 || dy != 0 else { return }
         overview?.deferThumbnailForPan()
-        session.finishInput?()
+        prepareForNavigation()
         session.pan = CGPoint(x: session.pan.x + dx, y: session.pan.y + dy)
     }
     override func magnify(with event: NSEvent) {
@@ -957,7 +704,7 @@ struct CanvasHost: NSViewRepresentable {
     }
     func zoom(to value: CGFloat, anchor: CGPoint) {
         guard value.isFinite, anchor.x.isFinite, anchor.y.isFinite else { return }
-        session.finishInput?()
+        prepareForNavigation()
         let z = CanvasZoomRange.clamp(value)
         guard session.zoom != z else { return }
         let ratio = z / session.zoom

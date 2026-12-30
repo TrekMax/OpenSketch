@@ -115,6 +115,172 @@ public enum PathEditing {
         return result
     }
 
+    /// A position on the original path. Preview, insertion and bending use the
+    /// same projection, measured after the caller's affine transform.
+    public struct SegmentHit {
+        public let index: Int
+        public let position: CGPoint
+        fileprivate let parameter: CGFloat
+        fileprivate let start: CGPoint
+        fileprivate let end: CGPoint
+        fileprivate let command: PathCommand
+
+        /// Move both controls by the same amount. Their Bernstein weights
+        /// sum to 3t(1-t), so the grabbed location follows the pointer.
+        public func bent(by delta: CGVector, in path: VectorPath) -> VectorPath? {
+            guard path.commands.indices.contains(index), path.commands[index] == command else { return nil }
+            if delta == .zero { return path }
+            // Avoid unbounded handles from a grab very close to an endpoint.
+            let weight = max(0.1, 3 * parameter * (1 - parameter))
+            func moved(_ p: CGPoint) -> CGPoint {
+                CGPoint(x: p.x + delta.dx / weight, y: p.y + delta.dy / weight)
+            }
+            let a, b: CGPoint
+            if case let .cubic(left, right, _) = command {
+                a = left
+                b = right
+            } else {
+                a = interpolate(start, end, 1.0 / 3)
+                b = interpolate(start, end, 2.0 / 3)
+            }
+            let curve = PathCommand.cubic(control1: moved(a), control2: moved(b), to: end)
+            var result = path
+            if command == .close { result.commands.insert(curve, at: index) }
+            else { result.commands[index] = curve }
+            guard (try? validate(result)) != nil else { return nil }
+            return result
+        }
+    }
+
+    public static func segment(near point: CGPoint, tolerance: CGFloat, midpoint: Bool = false,
+                               in path: VectorPath, transform: CGAffineTransform = .identity) -> SegmentHit? {
+        guard finite(point), tolerance.isFinite, tolerance >= 0, (try? validate(path)) != nil else { return nil }
+        var first = CGPoint.zero, start = CGPoint.zero
+        var best: SegmentHit?
+        var limit = tolerance
+        for (index, command) in path.commands.enumerated() {
+            let end, position: CGPoint
+            let t: CGFloat
+            let origin = start
+            switch command {
+            case .move(let p):
+                first = p
+                start = p
+                continue
+            case .line, .close:
+                if case .line(let p) = command { end = p } else { end = first }
+                start = end
+                let p = origin.applying(transform), q = end.applying(transform)
+                let dx = q.x - p.x, dy = q.y - p.y
+                let lengthSquared = dx * dx + dy * dy
+                guard lengthSquared > 0 else { continue }
+                let nearest = ((point.x - p.x) * dx + (point.y - p.y) * dy) / lengthSquared
+                guard nearest > 0, nearest < 1 else { continue }
+                let projected = interpolate(p, q, nearest)
+                let distance = hypot(point.x - projected.x, point.y - projected.y)
+                guard distance <= limit else { continue }
+                limit = distance
+                t = midpoint ? 0.5 : nearest
+                position = interpolate(origin, end, t)
+            case .cubic(let a, let b, let p):
+                end = p
+                start = p
+                let projected = Cubic(origin.applying(transform), a.applying(transform),
+                                      b.applying(transform), end.applying(transform))
+                guard let hit = projected.nearest(to: point, tolerance: limit) else { continue }
+                t = midpoint ? 0.5 : hit.t
+                limit = hit.distance
+                position = Cubic(origin, a, b, end).split(at: t).0.end
+            }
+            best = SegmentHit(index: index, position: position, parameter: t, start: origin, end: end, command: command)
+        }
+        return best
+    }
+
+    public static func insertingPoint(near point: CGPoint, tolerance: CGFloat, midpoint: Bool = false,
+                                      in path: VectorPath, transform: CGAffineTransform = .identity)
+        -> (path: VectorPath, index: Int)? {
+        guard let hit = segment(near: point, tolerance: tolerance, midpoint: midpoint, in: path,
+                                transform: transform) else { return nil }
+        var result = path
+        if case let .cubic(a, b, end) = hit.command {
+            let (left, right) = Cubic(hit.start, a, b, end).split(at: hit.parameter)
+            result.commands.replaceSubrange(hit.index...hit.index, with: [left.command, right.command])
+        } else {
+            result.commands.insert(.line(to: hit.position), at: hit.index)
+        }
+        return (result, hit.index)
+    }
+
+    private static func interpolate(_ a: CGPoint, _ b: CGPoint, _ t: CGFloat) -> CGPoint {
+        CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
+    }
+
+    private struct Cubic {
+        let start, a, b, end: CGPoint
+
+        init(_ start: CGPoint, _ a: CGPoint, _ b: CGPoint, _ end: CGPoint) {
+            self.start = start
+            self.a = a
+            self.b = b
+            self.end = end
+        }
+
+        var command: PathCommand { .cubic(control1: a, control2: b, to: end) }
+
+        func split(at t: CGFloat) -> (Cubic, Cubic) {
+            let p = interpolate(start, a, t), q = interpolate(a, b, t), r = interpolate(b, end, t)
+            let left = interpolate(p, q, t), right = interpolate(q, r, t)
+            let anchor = interpolate(left, right, t)
+            return (Cubic(start, p, left, anchor), Cubic(anchor, right, r, end))
+        }
+
+        /// A closest interior point requires a sign change in the distance
+        /// derivative. Both position and tangent lie in their control hulls.
+        /// If every pair's dot product has the same sign, an end is closest.
+        private func mayTurn(around point: CGPoint) -> Bool {
+            let controls = [start, a, b, end]
+            var positive = false, negative = false
+            for i in 1...3 {
+                let dx = controls[i].x - controls[i - 1].x, dy = controls[i].y - controls[i - 1].y
+                for p in controls {
+                    let dot = (p.x - point.x) * dx + (p.y - point.y) * dy
+                    if dot > 0 { positive = true }
+                    if dot < 0 { negative = true }
+                    if positive && negative { return true }
+                }
+            }
+            return false
+        }
+
+        func nearest(to point: CGPoint, tolerance: CGFloat) -> (t: CGFloat, distance: CGFloat)? {
+            func distance(_ p: CGPoint) -> CGFloat { hypot(point.x - p.x, point.y - p.y) }
+            var bestDistance = min(distance(start), distance(end))
+            var bestT: CGFloat?
+            func visit(_ curve: Cubic, from lower: CGFloat, to upper: CGFloat, depth: Int) {
+                let radius = min(bestDistance, tolerance)
+                guard depth < 32, bestDistance > 0,
+                      point.x + radius >= min(curve.start.x, curve.a.x, curve.b.x, curve.end.x),
+                      point.x - radius <= max(curve.start.x, curve.a.x, curve.b.x, curve.end.x),
+                      point.y + radius >= min(curve.start.y, curve.a.y, curve.b.y, curve.end.y),
+                      point.y - radius <= max(curve.start.y, curve.a.y, curve.b.y, curve.end.y),
+                      curve.mayTurn(around: point) else { return }
+                let (left, right) = curve.split(at: 0.5)
+                let middle = (lower + upper) / 2
+                let candidate = distance(left.end)
+                if candidate < bestDistance {
+                    bestDistance = candidate
+                    bestT = middle
+                }
+                visit(left, from: lower, to: middle, depth: depth + 1)
+                visit(right, from: middle, to: upper, depth: depth + 1)
+            }
+            visit(self, from: 0, to: 1, depth: 0)
+            guard let bestT, bestDistance <= tolerance else { return nil }
+            return (bestT, bestDistance)
+        }
+    }
+
     public static func close(_ path: VectorPath) throws -> VectorPath {
         guard !path.commands.isEmpty, hasOpenSubpath(path) else { throw PathEditingError.invalidSequence }
         var result = path
@@ -142,19 +308,31 @@ public enum PathEditing {
             throw PathEditingError.invalidCommandIndex
         }
         var result = path
-        switch (result.commands[reference.commandIndex], reference.role) {
-        case (.move, .destination):
-            result.commands[reference.commandIndex] = .move(to: point)
-        case (.line, .destination):
-            result.commands[reference.commandIndex] = .line(to: point)
-        case let (.cubic(_, control2, destination), .control1):
-            result.commands[reference.commandIndex] = .cubic(control1: point, control2: control2, to: destination)
-        case let (.cubic(control1, _, destination), .control2):
-            result.commands[reference.commandIndex] = .cubic(control1: control1, control2: point, to: destination)
-        case let (.cubic(control1, control2, _), .destination):
-            result.commands[reference.commandIndex] = .cubic(control1: control1, control2: control2, to: point)
-        default:
-            throw PathEditingError.invalidPointRole
+        let index = reference.commandIndex
+        switch reference.role {
+        case .control1, .control2:
+            guard case let .cubic(a, b, end) = result.commands[index] else { throw PathEditingError.invalidPointRole }
+            result.commands[index] = .cubic(control1: reference.role == .control1 ? point : a,
+                                             control2: reference.role == .control2 ? point : b, to: end)
+        case .destination:
+            guard let old = self.point(for: reference, in: path) else { throw PathEditingError.invalidPointRole }
+            func translated(_ handle: CGPoint) -> CGPoint {
+                CGPoint(x: point.x + (handle.x - old.x), y: point.y + (handle.y - old.y))
+            }
+            let seam = explicitClosure(at: index, in: path)
+            let incoming = seam?.last ?? index
+            if let seam { result.commands[seam.first] = .move(to: point) }
+            switch result.commands[incoming] {
+            case .move: result.commands[incoming] = .move(to: point)
+            case .line: result.commands[incoming] = .line(to: point)
+            case let .cubic(a, b, _):
+                result.commands[incoming] = .cubic(control1: a, control2: translated(b), to: point)
+            case .close: throw PathEditingError.invalidPointRole
+            }
+            let outgoing = (seam?.first ?? index) + 1
+            if result.commands.indices.contains(outgoing), case let .cubic(a, b, end) = result.commands[outgoing] {
+                result.commands[outgoing] = .cubic(control1: translated(a), control2: b, to: end)
+            }
         }
         try validate(result)
         return result
@@ -195,6 +373,9 @@ public enum PathEditing {
         var result = path
         if case .close = result.commands.last {
             result.commands.removeLast()
+            if let seam = explicitClosure(at: result.commands.count - 1, in: path), seam.last > seam.first + 1 {
+                result.commands.removeLast()
+            }
         } else {
             guard hasOpenSubpath(result) else { throw PathEditingError.invalidSequence }
             result.commands.append(.close)
@@ -302,7 +483,7 @@ public enum PathEditing {
         return nil
     }
 
-    private static func point(for reference: PathPointReference, in path: VectorPath) -> CGPoint? {
+    public static func point(for reference: PathPointReference, in path: VectorPath) -> CGPoint? {
         guard path.commands.indices.contains(reference.commandIndex) else { return nil }
         switch (path.commands[reference.commandIndex], reference.role) {
         case (.move(let point), .destination), (.line(let point), .destination): return point
@@ -313,10 +494,11 @@ public enum PathEditing {
         }
     }
 
-    private static func anchor(for reference: PathPointReference, in path: VectorPath) -> CGPoint? {
+    public static func anchor(for reference: PathPointReference, in path: VectorPath) -> CGPoint? {
+        guard path.commands.indices.contains(reference.commandIndex),
+              case .cubic = path.commands[reference.commandIndex] else { return nil }
         switch reference.role {
         case .control1:
-            guard reference.commandIndex > 0 else { return firstPoint(in: Array(path.commands.prefix(1))) }
             return point(for: PathPointReference(commandIndex: reference.commandIndex - 1), in: path)
         case .control2:
             return point(for: PathPointReference(commandIndex: reference.commandIndex), in: path)
@@ -324,18 +506,43 @@ public enum PathEditing {
         }
     }
 
-    private static func oppositeHandle(of reference: PathPointReference, in path: VectorPath) -> PathPointReference? {
+    public static func oppositeHandle(of reference: PathPointReference, in path: VectorPath) -> PathPointReference? {
+        guard path.commands.indices.contains(reference.commandIndex),
+              case .cubic = path.commands[reference.commandIndex] else { return nil }
         switch reference.role {
         case .control1:
-            guard reference.commandIndex > 0,
-                  case .cubic = path.commands[reference.commandIndex - 1] else { return nil }
-            return PathPointReference(commandIndex: reference.commandIndex - 1, role: .control2)
+            let previous = reference.commandIndex - 1
+            let incoming = explicitClosure(at: previous, in: path)?.last ?? previous
+            guard incoming >= 0, case .cubic = path.commands[incoming] else { return nil }
+            return PathPointReference(commandIndex: incoming, role: .control2)
         case .control2:
-            let next = reference.commandIndex + 1
+            let next = (explicitClosure(at: reference.commandIndex, in: path)?.first ?? reference.commandIndex) + 1
             guard path.commands.indices.contains(next), case .cubic = path.commands[next] else { return nil }
             return PathPointReference(commandIndex: next, role: .control1)
         case .destination: return nil
         }
+    }
+
+    /// An explicit return segment followed by .close shares its endpoint with
+    /// this subpath's .move. Coincident ends of an open path stay independent.
+    private static func explicitClosure(at index: Int, in path: VectorPath) -> (first: Int, last: Int)? {
+        let commands = path.commands
+        guard commands.indices.contains(index) else { return nil }
+        let first, last: Int
+        if case .move = commands[index] {
+            guard let close = commands[index...].firstIndex(of: .close) else { return nil }
+            first = index
+            last = close - 1
+        } else {
+            guard commands.indices.contains(index + 1), commands[index + 1] == .close,
+                  let start = commands[...index].lastIndex(where: { if case .move = $0 { true } else { false } })
+            else { return nil }
+            first = start
+            last = index
+        }
+        guard last > first, case .move(let start) = commands[first],
+              point(for: .init(commandIndex: last), in: path) == start else { return nil }
+        return (first, last)
     }
 
     private static func bounds(of points: [CGPoint]) -> CGRect {

@@ -37,7 +37,7 @@ private struct DocumentEditorView: View {
                 }
                 Spacer()
                 Button { session.undo() } label: { Image(systemName: "arrow.uturn.backward") }.disabled(!session.canUndo).accessibilityLabel(L10n.text("撤销")).accessibilityIdentifier("action.undo")
-                Button { session.redo() } label: { Image(systemName: "arrow.uturn.forward") }.disabled(!session.history.canRedo).accessibilityLabel(L10n.text("重做")).accessibilityIdentifier("action.redo")
+                Button { session.redo() } label: { Image(systemName: "arrow.uturn.forward") }.disabled(!session.canRedo).accessibilityLabel(L10n.text("重做")).accessibilityIdentifier("action.redo")
             }
             .padding(.horizontal, 12)
             .font(.system(size: 12))
@@ -61,6 +61,13 @@ private struct DocumentEditorView: View {
                     ProgressView().controlSize(.small)
                     Text(L10n.format("正在导入 %@…", importing)).font(.caption).lineLimit(1)
                         .truncationMode(.middle).accessibilityIdentifier("sketch.importing")
+                } else if let compact = session.compactPathHint {
+                    ViewThatFits(in: .horizontal) {
+                        Text(session.message)
+                        Text(compact)
+                    }
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .help(session.message).accessibilityLabel(session.message)
                 } else {
                     Text(session.message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }

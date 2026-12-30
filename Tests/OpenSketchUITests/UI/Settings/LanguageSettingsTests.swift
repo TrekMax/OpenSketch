@@ -4,6 +4,44 @@ import OpenSketchCore
 @testable import OpenSketchUI
 
 @MainActor struct LanguageSettingsTests {
+    @Test func penHintsFollowToolEditingAndLanguageWithoutMaskingErrors() throws {
+        _ = NSApplication.shared
+        let language = LanguageSettings.shared
+        let saved = UserDefaults.standard.object(forKey: LanguageSettings.storageKey)
+        let previous = language.selection
+        defer {
+            language.select(previous)
+            if let saved { UserDefaults.standard.set(saved, forKey: LanguageSettings.storageKey) }
+            else { UserDefaults.standard.removeObject(forKey: LanguageSettings.storageKey) }
+        }
+        let session = EditorSession()
+        let path = try PathEditing.makeNode(points: [.zero, CGPoint(x: 120, y: 60)])
+        session.document.pages[0].nodes = [path]
+        let canvas = CanvasView(session: session)
+        language.select(.simplifiedChinese)
+        session.tool = .pen
+        #expect(session.message.contains("45°"))
+        #expect(session.message.contains("起点"))
+        #expect(session.compactPathHint?.contains("起点") == true)
+        language.select(.english)
+        #expect(session.message.contains("curve"))
+        #expect(session.message.contains("Delete"))
+        #expect(session.compactPathHint?.contains("curve") == true)
+        session.tool = .select
+        let defaultMessage = session.message
+        #expect(!defaultMessage.contains("45°"))
+        canvas.beginPathEditing(path.id)
+        #expect(session.message.contains("segment"))
+        #expect(session.message.contains("⌘"))
+        session.finishInput?()
+        #expect(session.message == defaultMessage)
+        #expect(session.compactPathHint == nil)
+        session.tool = .pen
+        session.message = "无法创建路径"
+        #expect(session.message == L10n.text("无法创建路径"))
+        #expect(session.compactPathHint == nil)
+    }
+
     @Test func languageSelectionPersistsAndSystemFallsBackToEnglish() {
         let name = "openSketch.language.tests.\(UUID())"
         let defaults = UserDefaults(suiteName: name)!

@@ -17,7 +17,11 @@ import OpenSketchCore
     var svgImportDiagnostics: [SVGImportDiagnostic] = []
     var svgImportPluginDiagnostics: [PluginDiagnostic] = []
     var exportDiagnostics: [PluginDiagnostic] = []
-    var tool: EditorTool = .select
+    var tool: EditorTool = .select {
+        didSet {
+            if oldValue != tool { pathHint = tool == .pen ? .drawing : nil }
+        }
+    }
     var zoom: CGFloat = 1
     // Only the AppKit canvas and its map consume the origin. Avoid a
     // representable update and layout pass for every momentum event.
@@ -27,12 +31,31 @@ import OpenSketchCore
     @ObservationIgnored var panChanged: (() -> Void)?
     var grid = true
     var snapping = true
+    private enum PathHint: String {
+        case drawing = "单击加点 · 拖出曲线 · Shift 每 45° 吸附 · 点击起点闭合 · Delete 撤回上个点 · Return 完成 · Esc 取消"
+        case editing = "单击线段加点 · Shift 取中点 · 双击节点切换平滑 · ⌘ 拖动单侧手柄 · Tab 切换节点 · Return 完成"
+    }
+    private var pathHint: PathHint?
+    func showPathEditingHint() { pathHint = .editing }
+    func hidePathEditingHint() {
+        if pathHint == .editing { pathHint = tool == .pen ? .drawing : nil }
+    }
+    var compactPathHint: String? {
+        switch pathHint {
+        case .drawing: L10n.text("单击加点 · 拖出曲线 · 点击起点闭合 · Return 完成")
+        case .editing: L10n.text("单击线段加点 · 双击节点切换平滑 · Return 完成")
+        case nil: nil
+        }
+    }
     private var status = LocalizedMessage.key("拖动画布创建图形 · V 选择 / F 画板 / R 矩形 / O 椭圆 / P 钢笔 / T 文字")
     var message: String {
-        get { status.text() }
-        set { status = .key(newValue) }
+        get { pathHint.map { L10n.text($0.rawValue) } ?? status.text() }
+        set { setMessage(.key(newValue)) }
     }
-    func setMessage(_ message: LocalizedMessage) { status = message }
+    func setMessage(_ message: LocalizedMessage) {
+        pathHint = nil
+        status = message
+    }
     var url: URL?
     // Only used to locate a live import. Never persisted in the document.
     var importedSourceURL: URL?
@@ -93,7 +116,16 @@ import OpenSketchCore
     }
     var page: DesignPage { document.pages.first { $0.id == pageID } ?? document.pages[0] }
     var isDirty: Bool { history.isDirty(publishedDocument) }
-    var canUndo: Bool { history.canUndo || canUndoInspectorEdit || (canUndoPendingNudge?() ?? false) }
+    struct PenHistory {
+        let canUndo: Bool
+        let canRedo: Bool
+        let step: (_ forward: Bool) -> Void
+    }
+    var penHistory: PenHistory?
+    var canUndo: Bool {
+        penHistory?.canUndo == true || history.canUndo || canUndoInspectorEdit || (canUndoPendingNudge?() ?? false)
+    }
+    var canRedo: Bool { penHistory?.canRedo ?? history.canRedo }
     // Selection, menu validation and inspector fields share one page index.
     // Value snapshots keep this cache valid through undo, drag and page changes.
     @ObservationIgnored private var indexedPage: DesignPage?
@@ -256,11 +288,21 @@ import OpenSketchCore
         }
     }
     func undo() {
+        if let penHistory, penHistory.canUndo { penHistory.step(false); return }
         finishInput?()
         if !effectDraftIDs.isEmpty { discardEffectDrafts(); reconcilePage(); return }
         if let d = history.undo(current: document) { document = d }; reconcilePage()
     }
-    func redo() { finishInput?(); discardEffectDrafts(); if let d = history.redo(current: document) { document = d }; reconcilePage() }
+    func redo() {
+        if let penHistory {
+            if penHistory.canRedo { penHistory.step(true) }
+            return
+        }
+        finishInput?()
+        discardEffectDrafts()
+        if let d = history.redo(current: document) { document = d }
+        reconcilePage()
+    }
     func reconcilePage() {
         reconcileEffectDrafts()
         var selected = selectedPageIDs.intersection(document.pages.map(\.id))

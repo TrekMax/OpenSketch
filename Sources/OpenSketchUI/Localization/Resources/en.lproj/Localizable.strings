@@ -356,11 +356,13 @@
 "跟随系统" = "Follow System";
 "路径" = "Path";
 "钢笔" = "Pen";
-"点击添加路径节点 · Enter 完成 · Escape 取消" = "Click to add path nodes · Enter to finish · Escape to cancel";
+"单击加点 · 拖出曲线 · Shift 每 45° 吸附 · 点击起点闭合 · Delete 撤回上个点 · Return 完成 · Esc 取消" = "Click to add a point · Drag for a curve · Shift for 45° steps · Click the first point to close · Delete last point · Return to finish · Esc to cancel";
+"单击加点 · 拖出曲线 · 点击起点闭合 · Return 完成" = "Click to add a point · Drag for a curve · Click the first point to close · Return to finish";
 "无法闭合路径" = "Unable to close path";
 "无法创建路径" = "Unable to create path";
 "路径至少需要两个节点" = "A path needs at least two nodes";
-"拖动节点编辑路径 · Escape 退出节点编辑" = "Drag nodes to edit the path · Escape to leave node editing";
+"单击线段加点 · Shift 取中点 · 双击节点切换平滑 · ⌘ 拖动单侧手柄 · Tab 切换节点 · Return 完成" = "Click a segment to add a point · Shift for midpoint · Double-click to toggle smoothing · ⌘-drag one handle · Tab for next point · Return to finish";
+"单击线段加点 · 双击节点切换平滑 · Return 完成" = "Click a segment to add a point · Double-click to toggle smoothing · Return to finish";
 "无法切换路径闭合状态" = "Unable to toggle the path's closed state";
 "无法反向路径" = "Unable to reverse the path";
 "填充类型" = "Fill Type";

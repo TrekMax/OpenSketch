@@ -8,10 +8,36 @@ enum EditorTool: String, CaseIterable { case select, frame, rectangle, ellipse, 
         case .frame: Image(systemName: "rectangle.dashed")
         case .rectangle: Image(systemName: "rectangle")
         case .ellipse: Image(systemName: "circle")
-        case .pen: Image(systemName: "pencil.tip")
+        case .pen: Image(nsImage: Self.penIcon).renderingMode(.template)
         case .text: Image(nsImage: Self.textIcon).renderingMode(.template)
         }
     }
+
+    @MainActor private static let penIcon: NSImage = {
+        let image = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { _ in
+            let nib = NSBezierPath()
+            nib.move(to: NSPoint(x: 1, y: 1))
+            nib.line(to: NSPoint(x: 3, y: 8.5))
+            nib.line(to: NSPoint(x: 7, y: 10.5))
+            nib.line(to: NSPoint(x: 9, y: 12.5))
+            nib.line(to: NSPoint(x: 12.5, y: 9))
+            nib.line(to: NSPoint(x: 10.5, y: 7))
+            nib.line(to: NSPoint(x: 8.5, y: 3))
+            nib.close()
+            nib.move(to: NSPoint(x: 7, y: 10.5))
+            nib.line(to: NSPoint(x: 10.5, y: 7))
+            nib.move(to: NSPoint(x: 1, y: 1))
+            nib.line(to: NSPoint(x: 6, y: 6))
+            nib.lineWidth = 1.25
+            nib.lineJoinStyle = .round
+            NSColor.black.set()
+            nib.stroke()
+            NSBezierPath(ovalIn: NSRect(x: 4.75, y: 4.75, width: 2.5, height: 2.5)).fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }()
 
     // SF Symbols localizes textformat to “Aa” or “格式”. Keep the same T in both views.
     @MainActor static let textIcon: NSImage = {
