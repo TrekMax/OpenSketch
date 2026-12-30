@@ -36,6 +36,8 @@ extension CanvasView {
             addCursorRect(visibleRect, cursor: NSEvent.modifierFlags.contains(.option) ? .zoomOut : .zoomIn)
         } else if let pointer = pathCursor {
             addCursorRect(visibleRect, cursor: pointer.cursor)
+        } else if let cursor = resizing?.cursor ?? transformCursor {
+            addCursorRect(visibleRect, cursor: cursor)
         }
     }
 

@@ -57,17 +57,6 @@ extension CanvasView {
         return (id, session.canvasSelectionTarget(id, direct: modifiers.contains(.option)))
     }
 
-    func resizeHandle(at point: CGPoint) -> UUID? {
-        guard let node = session.selected, node.kind != .group || node.isSVGContainer,
-              node.rotation == 0, session.editable(node.id) else { return nil }
-        var corner = CGPoint(x: node.localEditingSize.width, y: node.localEditingSize.height)
-            .applying(SceneGeometry.localTransform(for: node))
-        for parent in session.ancestors(of: node.id) {
-            corner = corner.applying(SceneGeometry.localTransform(for: parent))
-        }
-        return hypot(corner.x - point.x, corner.y - point.y) < 10 / session.zoom ? node.id : nil
-    }
-
     func invalidateHover(_ hover: CanvasHover?) {
         guard let hover else { return }
         setNeedsDisplay(hover.path.boundingBoxOfPath.applying(screenTransform).insetBy(dx: -3, dy: -3))
@@ -96,6 +85,7 @@ extension CanvasView {
     }
 
     func clearHover() {
+        transformCursor = nil
         measurementHit = nil
         if measurement != nil {
             measurement = nil
@@ -127,7 +117,13 @@ extension CanvasView {
             return
         }
         let point = world(event)
-        guard resizeHandle(at: point) == nil, let (hit, id) = canvasHit(at: point, modifiers: event.modifierFlags),
+        if let drag = transformHit(at: point, flags: event.modifierFlags) {
+            if transformCursor == nil { clearHover() }
+            transformCursor = drag.cursor
+            return
+        }
+        transformCursor = nil
+        guard let (hit, id) = canvasHit(at: point, modifiers: event.modifierFlags),
               let node = session.node(id) else { clearHover(); return }
         let compare = event.modifierFlags.contains(.option) && !session.selection.isEmpty
         // Cache even a no-gap result, e.g. two partially overlapping paths.
@@ -148,6 +144,7 @@ extension CanvasView {
     }
 
     override func flagsChanged(with event: NSEvent) {
+        if let point = resizing?.pointer { updateTransform(to: point, flags: event.modifierFlags) }
         if zoomTool != nil { window?.invalidateCursorRects(for: self) }
         if canHover || session.tool == .pen || pen != nil || pathEdit != nil { mouseMoved(with: event) }
         super.flagsChanged(with: event)

@@ -279,7 +279,6 @@
 "新建文档" = "New Document";
 "新建文档（⌘N）" = "New Document (⌘N)";
 "旋转" = "Rotation";
-"旋转图层请通过检查器修改尺寸" = "Resize rotated layers using the inspector";
 "无效 Sketch ZIP 或缺少 meta.json" = "Invalid Sketch ZIP or missing meta.json";
 "无法" = "Unable";
 "无法%@：%@" = "Unable to %@: %@";
