@@ -356,7 +356,7 @@
 "跟随系统" = "Follow System";
 "路径" = "Path";
 "钢笔" = "Pen";
-"单击加点 · 拖出曲线 · Shift 每 45° 吸附 · 点击起点闭合 · Delete 撤回上个点 · Return 完成 · Esc 取消" = "Click to add a point · Drag for a curve · Shift for 45° steps · Click the first point to close · Delete last point · Return to finish · Esc to cancel";
+"单击加点 · 拖出曲线 · ⌘ 落点转折 · Shift 每 45° 吸附 · 点击起点闭合 · Delete 撤回 · Return 完成 · Esc 取消" = "Click to add · Drag for a curve · ⌘-click for a corner · Shift for 45° steps · Click first point to close · Delete last point · Return to finish · Esc to cancel";
 "单击加点 · 拖出曲线 · 点击起点闭合 · Return 完成" = "Click to add a point · Drag for a curve · Click the first point to close · Return to finish";
 "无法闭合路径" = "Unable to close path";
 "无法创建路径" = "Unable to create path";
@@ -367,6 +367,15 @@
 "单击线段加点 · X 只选点 · 1–4 节点类型 · Return 完成" = "Click a segment to add a point · X to select points · 1–4 for point type · Return to finish";
 "Shift 框选增减 · X 退出只选点" = "Shift-drag to toggle points · X to exit selection";
 "单击空白处续画 · X 只选点" = "Click empty space to extend · X to select points";
+"关" = "Off";
+"像素吸附" = "Pixel Snap";
+"关闭像素吸附" = "No Pixel Snapping";
+"吸附到整像素" = "Snap to Whole Pixels";
+"吸附到半像素" = "Snap to Half Pixels";
+"吸附到四分之一像素" = "Snap to Quarter Pixels";
+"画布坐标 · 多选时移动整个选区的左上角" = "Canvas coordinates · Move a selection by its top-left corner";
+"节点 X 坐标" = "Point X Coordinate";
+"节点 Y 坐标" = "Point Y Coordinate";
 "节点类型" = "Point Type";
 "直点" = "Straight";
 "镜像角度和长度" = "Mirror Angle and Length";

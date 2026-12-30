@@ -128,23 +128,24 @@ extension CanvasView {
         syncPathInspector()
     }
 
+    @discardableResult
     func movePathPoints(in layers: [CanvasPathEdit.Layer], delta: CGVector, flags: NSEvent.ModifierFlags,
-                        continuous: Bool) {
-        guard let edit = pathEdit, let first = edit.selected.first else { return }
+                        continuous: Bool) -> Bool {
+        guard let edit = pathEdit, let first = edit.selected.first else { return false }
         var changes: [PathChange] = []
         for layer in layers {
             let indices = edit.anchorIndices(in: layer)
             guard !indices.isEmpty else { continue }
             let local = layer.localDelta(delta)
             if first.ref.role == .destination {
-                let path = layer.path.translatingAnchors(indices, by: local)
+                let path = layer.path.translatingAnchors { indices.contains($0) ? local : nil }
                 changes.append((layer, path))
             } else {
-                guard let path = moveControl(first.ref, in: layer.path, delta: local, flags: flags) else { return }
+                guard let path = moveControl(first.ref, in: layer.path, delta: local, flags: flags) else { return false }
                 changes.append((layer, path))
             }
         }
-        applyPathChanges(changes, continuous: continuous)
+        return applyPathChanges(changes, continuous: continuous)
     }
 
     private func moveControl(_ ref: PathPointReference, in path: VectorPath, delta: CGVector,
@@ -174,25 +175,28 @@ extension CanvasView {
     }
 }
 
-private extension VectorPath {
-    /// Translate a whole selection in one pass. Read ownership from the
-    /// baseline so coincident points during a drag don't change the seam.
-    func translatingAnchors(_ indices: Set<Int>, by delta: CGVector) -> Self {
-        func move(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x + delta.dx, y: p.y + delta.dy) }
+extension VectorPath {
+    /// Translate each anchor and its two handles in one pass. Read ownership
+    /// from the baseline so coincident points cannot change the closing seam.
+    func translatingAnchors(by offset: (Int) -> CGVector?) -> Self {
+        func move(_ p: CGPoint, by vector: CGVector?) -> CGPoint {
+            guard let vector else { return p }
+            return CGPoint(x: p.x + vector.dx, y: p.y + vector.dy)
+        }
         var result = self
-        var previous = false
+        var previous: CGVector?
         for (index, command) in commands.enumerated() {
             let anchor = PathEditing.anchorIndex(for: .init(commandIndex: index), in: self)
-            let current = anchor.map(indices.contains) ?? false
+            let current = anchor.flatMap(offset)
             switch command {
             case .move(let p):
-                if current { result.commands[index] = .move(to: move(p)) }
+                if current != nil { result.commands[index] = .move(to: move(p, by: current)) }
             case .line(let p):
-                if current { result.commands[index] = .line(to: move(p)) }
+                if current != nil { result.commands[index] = .line(to: move(p, by: current)) }
             case .cubic(let a, let b, let p):
-                if previous || current {
-                    result.commands[index] = .cubic(control1: previous ? move(a) : a,
-                                                    control2: current ? move(b) : b, to: current ? move(p) : p)
+                if previous != nil || current != nil {
+                    result.commands[index] = .cubic(control1: move(a, by: previous), control2: move(b, by: current),
+                                                    to: move(p, by: current))
                 }
             case .close: break
             }

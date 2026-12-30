@@ -184,8 +184,9 @@ extension CanvasView {
     }
 
     func startPathDrag(_ kind: CanvasPathEdit.Drag.Kind, at point: CGPoint) {
+        guard let initial = pathEdit?.selected else { return }
         session.beginGesture()
-        pathEdit?.drag = .init(origin: point, kind: kind)
+        pathEdit?.drag = .init(origin: point, kind: kind, initialSelection: initial)
     }
 
     func finishPathDrag(commit: Bool) {
@@ -194,7 +195,12 @@ extension CanvasView {
             pathEdit?.selected.remove(hit)
         }
         pathEdit?.drag = nil
-        if commit { session.commitGesture() } else { session.cancelGesture() }
+        if commit {
+            session.commitGesture()
+        } else {
+            session.cancelGesture()
+            pathEdit?.selected = drag.initialSelection
+        }
         syncPathInspector()
     }
 
@@ -219,10 +225,26 @@ extension CanvasView {
                 applyPathChanges([(layer, path)], continuous: true)
             }
         case let .points(layers, hit):
-            if flags.contains(.shift), hit.ref.role == .destination {
-                if abs(delta.dx) >= abs(delta.dy) { delta.dy = 0 } else { delta.dx = 0 }
+            if hit.ref.role == .destination {
+                if flags.contains(.shift) {
+                    if abs(delta.dx) >= abs(delta.dy) { delta.dy = 0 } else { delta.dx = 0 }
+                }
+                // Quantize the grabbed anchor, not the pointer. The same
+                // world displacement must move every layer in the selection.
+                let pixels = session.vectorPixelSnap
+                if pixels != .off, !flags.contains(.control),
+                   let p = layers.first(where: { $0.id == hit.id })?.world(hit.ref) {
+                    if delta.dx != 0 { delta.dx = pixels.snapped(p.x + delta.dx) - p.x }
+                    if delta.dy != 0 { delta.dy = pixels.snapped(p.y + delta.dy) - p.y }
+                }
             }
-            movePathPoints(in: layers, delta: delta, flags: flags, continuous: true)
+            if movePathPoints(in: layers, delta: delta, flags: flags, continuous: true),
+               hit.ref.role == .destination, let initial = drag.initialBounds ?? session.pathInspector?.pointBounds {
+                // All selected anchors move together. Avoid traversing the
+                // document on each event just to refresh the two coordinates.
+                if drag.initialBounds == nil { pathEdit?.drag?.initialBounds = initial }
+                session.pathInspector?.pointBounds = initial.offsetBy(dx: delta.dx, dy: delta.dy)
+            }
         }
     }
 

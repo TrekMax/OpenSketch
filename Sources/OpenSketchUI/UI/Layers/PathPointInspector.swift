@@ -83,6 +83,12 @@ struct PathPointInspector: View {
                     .accessibilityIdentifier("inspector.pointSelection")
                     .help(L10n.text("拖动框选节点，单击线段不加点"))
                 }
+                if let bounds = state.pointBounds {
+                    PathCoordinateRow(session: session, bounds: bounds)
+                }
+                if state.pointCount >= 2 {
+                    AlignmentControls(session: session)
+                }
                 if state.canRound {
                     PathCornerControl(session: session, radius: state.radius)
                 }

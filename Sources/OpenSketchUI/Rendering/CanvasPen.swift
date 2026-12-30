@@ -8,12 +8,16 @@ struct CanvasPen {
     struct Anchor {
         let point: CGPoint
         var tangent: CGVector = .zero
+        // Keep a Command break with the new point. Undoing that point
+        // restores the previous tangent without modifying its incoming side.
+        var disconnectsPrevious = false
         var incoming: CGPoint { CGPoint(x: point.x - tangent.dx, y: point.y - tangent.dy) }
         var outgoing: CGPoint { CGPoint(x: point.x + tangent.dx, y: point.y + tangent.dy) }
 
         func segment(to next: Anchor) -> PathCommand {
-            if tangent == .zero && next.tangent == .zero { return .line(to: next.point) }
-            return .cubic(control1: outgoing, control2: next.incoming, to: next.point)
+            let startHandle = next.disconnectsPrevious ? point : outgoing
+            if startHandle == point && next.tangent == .zero { return .line(to: next.point) }
+            return .cubic(control1: startHandle, control2: next.incoming, to: next.point)
         }
     }
 
@@ -67,17 +71,21 @@ struct CanvasPen {
         }
     }
 
-    func geometry(closed: Bool) throws -> PathGeometry {
+    func geometry(closingWith seam: Anchor?) throws -> PathGeometry {
         guard let first = anchors.first, let last = anchors.last else { throw PathEditingError.emptyPath }
         var commands: [PathCommand] = [.move(to: first.point)]
-        for (from, to) in zip(anchors, anchors.dropFirst()) { commands.append(from.segment(to: to)) }
-        if closed {
-            if case let .cubic(control1, control2, point) = last.segment(to: first) {
-                commands.append(.cubic(control1: control1, control2: control2, to: point))
-            }
+        var types: [Int: PathPointType] = [:]
+        for (i, next) in anchors.dropFirst().enumerated() {
+            if next.disconnectsPrevious, i > 0 || seam != nil { types[i] = .independent }
+            commands.append(anchors[i].segment(to: next))
+        }
+        if let seam {
+            if seam.disconnectsPrevious { types[anchors.count - 1] = .independent }
+            let closing = last.segment(to: seam)
+            if case .cubic = closing { commands.append(closing) }
             commands.append(.close)
         }
-        return try PathEditing.normalized(VectorPath(commands: commands))
+        return try PathEditing.normalized(VectorPath(commands: commands, pointTypes: types))
     }
 
     var previewPath: CGPath? {
@@ -141,14 +149,17 @@ extension CanvasView {
         }
     }
 
-    func penTarget(at point: CGPoint, flags: NSEvent.ModifierFlags) -> CanvasPen.Target {
-        if let pen, pen.canFinish, let first = pen.anchors.first,
-           hypot(point.x - first.point.x, point.y - first.point.y) * session.zoom <= 8 {
+    func penTarget(at point: CGPoint, flags: NSEvent.ModifierFlags, doubleClick: Bool = false) -> CanvasPen.Target {
+        let previous = pen?.anchors.last
+        let disconnect = flags.contains(.command) && (previous?.tangent ?? .zero) != .zero
+        if let pen, pen.canFinish, var first = pen.anchors.first,
+           doubleClick || hypot(point.x - first.point.x, point.y - first.point.y) * session.zoom <= 8 {
             clearPenSnapping()
+            first.disconnectsPrevious = disconnect
             return .init(anchor: first, closes: true)
         }
-        let position = snappedPenPoint(point, from: pen?.anchors.last?.point, flags: flags)
-        return .init(anchor: .init(point: position), closes: false)
+        let position = snappedPenPoint(point, from: previous?.point, flags: flags)
+        return .init(anchor: .init(point: position, disconnectsPrevious: disconnect), closes: false)
     }
 
     func updatePenPreview(_ event: NSEvent?) {
@@ -173,11 +184,19 @@ extension CanvasView {
             self.pen?.preview = nil
         }
         invalidate(self.pen?.previewPath)
-        if closing != (self.pen?.preview?.closes == true), let first = pen.anchors.first {
-            let origin = first.incoming.applying(screenTransform)
-            let end = first.outgoing.applying(screenTransform)
+        // Handles can lie well outside the preview curve's bounds.
+        func invalidateHandles(_ a: CGPoint, _ b: CGPoint) {
+            let origin = a.applying(screenTransform)
+            let end = b.applying(screenTransform)
             let handles = CGRect(x: origin.x, y: origin.y, width: end.x - origin.x, height: end.y - origin.y)
             setNeedsDisplay(handles.standardized.insetBy(dx: -12, dy: -12))
+        }
+        let disconnected = pen.preview?.anchor.disconnectsPrevious == true
+        if disconnected != (self.pen?.preview?.anchor.disconnectsPrevious == true), let last = pen.anchors.last {
+            invalidateHandles(last.point, last.outgoing)
+        }
+        if closing != (self.pen?.preview?.closes == true), let first = pen.anchors.first {
+            invalidateHandles(first.incoming, first.outgoing)
         }
     }
 
@@ -196,10 +215,11 @@ extension CanvasView {
             if !closing { overlay.dot(at: end, radius: 3) }
         }
         for (i, anchor) in pen.anchors.enumerated() where anchor.tangent != .zero {
-            if i == pen.anchors.count - 1 || (i == 0 && closing) {
-                overlay.handle(from: anchor.point, to: anchor.incoming)
-                overlay.handle(from: anchor.point, to: anchor.outgoing)
-            } else if i == pen.anchors.count - 2 {
+            let last = i == pen.anchors.count - 1
+            let active = last || (i == 0 && closing)
+            if active { overlay.handle(from: anchor.point, to: anchor.incoming) }
+            let next = last ? pen.preview?.anchor : pen.anchors[i + 1]
+            if active || i == pen.anchors.count - 2, next?.disconnectsPrevious != true {
                 overlay.handle(from: anchor.point, to: anchor.outgoing)
             }
         }

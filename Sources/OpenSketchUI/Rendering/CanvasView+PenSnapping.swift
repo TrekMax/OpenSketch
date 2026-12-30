@@ -1,6 +1,17 @@
 import AppKit
 import OpenSketchCore
 
+extension VectorPixelSnap {
+    func snapped(_ value: CGFloat) -> CGFloat {
+        switch self {
+        case .off: value
+        case .full: value.rounded()
+        case .half: (value * 2).rounded() / 2
+        case .quarter: (value * 4).rounded() / 4
+        }
+    }
+}
+
 /// A snapshot of visible references. New pen anchors are matched separately
 /// so adding a point never indexes the draft layer's evolving bounding box.
 struct PenSnapping {
@@ -76,7 +87,7 @@ struct PenSnapping {
     }
 
     func match(_ point: CGPoint, origin: CGPoint?, constrained: Bool, draft: [CanvasPen.Anchor],
-               tolerance: CGFloat) -> (CGPoint, [SnapGuide]) {
+               tolerance: CGFloat, pixels: VectorPixelSnap = .off) -> (CGPoint, [SnapGuide]) {
         var horizontal = x.nearest(point.x, tolerance: tolerance)
         var vertical = y.nearest(point.y, tolerance: tolerance)
         for anchor in draft {
@@ -89,19 +100,24 @@ struct PenSnapping {
                 vertical = .init(coordinate: p.y, low: p.x, high: p.x)
             }
         }
-        var result = CGPoint(x: horizontal?.coordinate ?? point.x, y: vertical?.coordinate ?? point.y)
-        if constrained, let origin {
+        // Measure smart-guide tolerance at the pointer, then quantize only
+        // the axes that have no stronger alignment target.
+        var result = CGPoint(x: horizontal?.coordinate ?? pixels.snapped(point.x),
+                             y: vertical?.coordinate ?? pixels.snapped(point.y))
+        if constrained, let origin, horizontal != nil || vertical != nil || pixels != .off {
             // Stay on the projected ray. A diagonal can follow only one
             // reference unless both guides cross at precisely the same point.
             if point.x == origin.x { result.x = point.x }
             else if point.y == origin.y { result.y = point.y }
             else {
                 let sign: CGFloat = (point.x > origin.x) == (point.y > origin.y) ? 1 : -1
-                if horizontal != nil, vertical == nil || abs(result.x - point.x) <= abs(result.y - point.y) {
-                    result.y = origin.y + sign * (result.x - origin.x)
-                } else if vertical != nil {
-                    result.x = origin.x + sign * (result.y - origin.y)
+                let useX = switch (horizontal, vertical) {
+                case (.some, nil): true
+                case (nil, .some): false
+                default: abs(result.x - point.x) <= abs(result.y - point.y)
                 }
+                if useX { result.y = origin.y + sign * (result.x - origin.x) }
+                else { result.x = origin.x + sign * (result.y - origin.y) }
             }
         }
         // Do not accidentally create a zero-length segment near the active anchor.
@@ -127,16 +143,22 @@ extension CanvasView {
             let d = CanvasPen.constrained(CGVector(dx: point.x - origin.x, dy: point.y - origin.y))
             projected = CGPoint(x: origin.x + d.dx, y: origin.y + d.dy)
         }
-        guard session.snapping, !flags.contains(.control) else {
+        let pixels = session.vectorPixelSnap
+        guard !flags.contains(.control), session.snapping || pixels != .off else {
             clearPenSnapping()
             return projected
         }
-        let viewport = bounds.insetBy(dx: -6, dy: -6).applying(screenTransform.inverted())
-        let page = session.gestureStart?.pages.first(where: { $0.id == session.pageID }) ?? session.page
-        penSnapping.prepare(page: page, viewport: viewport)
-        let (position, next) = penSnapping.match(projected, origin: origin, constrained: shift,
-                                                draft: pen?.anchors ?? [], tolerance: 6 / session.zoom)
-        showPenGuides(next, at: next.isEmpty ? nil : position)
+        if session.snapping {
+            let viewport = bounds.insetBy(dx: -6, dy: -6).applying(screenTransform.inverted())
+            let page = session.gestureStart?.pages.first(where: { $0.id == session.pageID }) ?? session.page
+            penSnapping.prepare(page: page, viewport: viewport)
+        }
+        let references = session.snapping ? penSnapping : PenSnapping()
+        let draft = session.snapping ? pen?.anchors ?? [] : []
+        let (position, next) = references.match(projected, origin: origin, constrained: shift, draft: draft,
+                                               tolerance: 6 / session.zoom, pixels: pixels)
+        let firstPoint = pixels != .off && pen == nil && pathEdit == nil
+        showPenGuides(next, at: firstPoint || !next.isEmpty ? position : nil)
         return position
     }
 
@@ -147,6 +169,10 @@ extension CanvasView {
 
     private func showPenGuides(_ next: [SnapGuide], at position: CGPoint?) {
         guard position != penSnapping.indicator || next != guides else { return }
+        // The first-point marker can move without any smart guide lines.
+        for p in [penSnapping.indicator, position].compactMap({ $0 }) {
+            setNeedsDisplay(CGRect(origin: p.applying(screenTransform), size: .zero).insetBy(dx: -7, dy: -7))
+        }
         for line in guides + next {
             let start = line.start.applying(screenTransform), end = line.end.applying(screenTransform)
             let rect = CGRect(x: start.x, y: start.y, width: end.x - start.x, height: end.y - start.y)

@@ -3,7 +3,8 @@ import OpenSketchCore
 
 extension EditorSession {
     func canPerform(_ command: LayerCommand) -> Bool {
-        canPerform(command, selection: selection)
+        if let enabled = pathInspector?.canArrange(command) { return enabled }
+        return canPerform(command, selection: selection)
     }
 
     func canPerform(_ command: LayerCommand, selection: Set<UUID>) -> Bool {
@@ -25,6 +26,12 @@ extension EditorSession {
     }
 
     func perform(_ command: LayerCommand) {
+        if let enabled = pathInspector?.canArrange(command) {
+            guard enabled else { return }
+            finishInspectorInput()
+            arrangePathPoints?(command)
+            return
+        }
         finishInput?()
         guard canChangeEffectStructure(selection) else { return }
         if case .boolean(let operation) = command {

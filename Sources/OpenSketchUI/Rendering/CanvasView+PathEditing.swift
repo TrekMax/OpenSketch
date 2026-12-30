@@ -3,6 +3,9 @@ import OpenSketchCore
 
 extension CanvasView {
     func bindPathEditing() {
+        session.focusPathCanvas = { [weak self] in self?.window?.makeFirstResponder(self) }
+        session.setPathCoordinate = { [weak self] axis, value in self?.setPathCoordinate(axis, to: value) }
+        session.arrangePathPoints = { [weak self] in self?.arrangePathPoints($0) }
         session.performPathAction = { [weak self] in self?.performPathAction($0) }
         session.setPointRadius = { [weak self] in self?.setPointRadius($0) }
         session.trackPointRadius = { [weak self] in self?.trackPointRadius($0) }
@@ -45,6 +48,7 @@ extension CanvasView {
                                        type: types.count == 1 ? types.first : nil,
                                        canContinue: !edit.scissors && selectedEndpoint != nil, selectionOnly: edit.selectionOnly)
         state.scissors = edit.scissors
+        state.pointBounds = pathPointBounds(in: layers)
         state.canJoin = !edit.scissors && canJoin(edit.selected, layers: layers)
         if !edit.scissors, edit.selected.count == 1, let point = edit.selected.first,
            point.ref.role == .destination, let layer = layers.first(where: { $0.id == point.id }),

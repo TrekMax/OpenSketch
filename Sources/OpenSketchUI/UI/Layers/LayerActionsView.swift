@@ -68,6 +68,27 @@ extension LayerCommand {
     }
 }
 
+struct AlignmentControls: View {
+    let session: EditorSession
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(LayerCommand.alignment + LayerCommand.distribution, id: \.identifier) { command in
+                Button { session.perform(command) } label: {
+                    Image(systemName: command.symbol).frame(maxWidth: .infinity, minHeight: 22)
+                        .contentShape(Rectangle())
+                }
+                .disabled(!session.canPerform(command))
+                .help(command.title)
+                .accessibilityLabel(command.title)
+                .accessibilityIdentifier(command.identifier)
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+    }
+}
+
 struct LayerActionsView: View {
     @Bindable var session: EditorSession
 
@@ -92,11 +113,9 @@ struct LayerActionsView: View {
                     ForEach(LayerCommand.ordering, id: \.identifier) { action($0) }
                 }.fixedSize().help(L10n.text("调整图层前后顺序"))
             }
-            HStack(spacing: 3) {
-                ForEach(LayerCommand.alignment + LayerCommand.distribution, id: \.identifier) {
-                    action($0, iconOnly: true)
-                }
-            }.buttonStyle(.plain).foregroundStyle(.secondary)
+            if session.pathInspector == nil {
+                AlignmentControls(session: session)
+            }
             Menu(L10n.text("布尔运算")) {
                 ForEach(BooleanOperation.allCases, id: \.rawValue) { operation in
                     action(.boolean(operation))

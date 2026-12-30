@@ -51,6 +51,9 @@ struct InspectorView: View {
 
     private var properties: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if session.tool == .pen || session.canEditSelectedPaths || session.pathInspector != nil {
+                VectorPixelSnapControl(session: session)
+            }
             if session.pathInspector != nil {
                 PathPointInspector(session: session)
                 EditorDivider()
@@ -73,7 +76,9 @@ struct InspectorView: View {
             }
             LayerActionsView(session: session)
             if let node = session.selected {
-                HStack(spacing: 8) { number(.x, node: node); number(.y, node: node) }
+                if session.pathInspector == nil {
+                    HStack(spacing: 8) { number(.x, node: node); number(.y, node: node) }
+                }
                 sectionTitle(L10n.text("布局"))
                 HStack(spacing: 8) { number(.width, node: node); number(.height, node: node) }
                 if let sizeNotice {

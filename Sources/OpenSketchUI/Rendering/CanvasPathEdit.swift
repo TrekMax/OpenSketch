@@ -73,6 +73,8 @@ struct CanvasPathEdit {
         }
         let origin: CGPoint
         let kind: Kind
+        let initialSelection: Set<Point>
+        var initialBounds: CGRect?
         var deselectOnClick = false
     }
 

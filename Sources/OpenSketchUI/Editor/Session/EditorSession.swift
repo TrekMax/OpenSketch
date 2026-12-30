@@ -2,6 +2,10 @@ import AppKit
 import Observation
 import OpenSketchCore
 
+enum VectorPixelSnap: String, CaseIterable {
+    case off, full, half, quarter
+}
+
 struct PathInspectorState: Equatable {
     let pathCount: Int
     let pointCount: Int
@@ -13,6 +17,17 @@ struct PathInspectorState: Equatable {
     var canBreak = false
     var canRound = false
     var radius: CGFloat?
+    var pointBounds: CGRect?
+
+    /// Layer menu commands must never fall through to layer geometry
+    /// while the user is selecting points.
+    func canArrange(_ command: LayerCommand) -> Bool? {
+        switch command {
+        case .align: !scissors && pointBounds != nil && pointCount >= 2
+        case .distribute: !scissors && pointBounds != nil && pointCount >= 3
+        default: nil
+        }
+    }
 }
 
 @MainActor @Observable final class EditorSession {
@@ -45,7 +60,7 @@ struct PathInspectorState: Equatable {
     var grid = true
     var snapping = true
     private enum PathHint: String {
-        case drawing = "单击加点 · 拖出曲线 · Shift 每 45° 吸附 · 点击起点闭合 · Delete 撤回上个点 · Return 完成 · Esc 取消"
+        case drawing = "单击加点 · 拖出曲线 · ⌘ 落点转折 · Shift 每 45° 吸附 · 点击起点闭合 · Delete 撤回 · Return 完成 · Esc 取消"
         case editing = "单击线段加点 · X 只选点 · Shift 框选增减 · 1–4 节点类型 · ⌘ 拖动线段或手柄 · Return 完成"
         case scissors = "单击移除线段 · Esc 或 Return 退出剪刀"
         case selection = "只选点 · 拖动框选 · Shift 框选增减 · 1–4 节点类型 · X 退出只选点"
@@ -124,6 +139,10 @@ struct PathInspectorState: Equatable {
     @ObservationIgnored var activateZoomTool: (() -> Void)?
     var pathEditingRequest: UUID?
     var pathInspector: PathInspectorState?
+    var vectorPixelSnap: VectorPixelSnap = .off
+    @ObservationIgnored var focusPathCanvas: (() -> Void)?
+    @ObservationIgnored var setPathCoordinate: ((LayerAxis, CGFloat) -> Void)?
+    @ObservationIgnored var arrangePathPoints: ((LayerCommand) -> Void)?
     @ObservationIgnored var setPathPointType: ((PathPointType) -> Void)?
     @ObservationIgnored var performPathAction: ((PathToolAction) -> Void)?
     @ObservationIgnored var setPointRadius: ((CGFloat) -> Void)?

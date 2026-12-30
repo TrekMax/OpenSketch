@@ -450,6 +450,7 @@ struct CanvasHost: NSViewRepresentable {
             return
         }
         if pathEdit != nil {
+            window?.makeFirstResponder(self)
             if clickPath(at: point, event: event) { return }
             finishPathEditing(commit: true)
         }
@@ -581,6 +582,10 @@ struct CanvasHost: NSViewRepresentable {
                 finishPathMarquee(cancel: true)
                 return
             }
+            if pathEdit?.drag != nil {
+                finishPathDrag(commit: false)
+                return
+            }
             if pathEdit != nil {
                 finishPathEditing(commit: false)
                 return
@@ -626,10 +631,10 @@ struct CanvasHost: NSViewRepresentable {
 
     private func placePenPoint(at point: CGPoint, event: NSEvent) {
         if let pen {
-            let target = penTarget(at: point, flags: event.modifierFlags)
+            let target = penTarget(at: point, flags: event.modifierFlags, doubleClick: event.clickCount > 1)
             clearPenSnapping()
-            if target.closes || (event.clickCount > 1 && pen.canFinish) {
-                updatePenNode(closed: true)
+            if target.closes {
+                updatePenNode(closingWith: target.anchor)
                 finishGesture()
             } else {
                 if pen.anchors.isEmpty, !session.create(pen.seed) { return }
@@ -681,12 +686,12 @@ struct CanvasHost: NSViewRepresentable {
         updatePenHistory()
     }
 
-    private func updatePenNode(closed: Bool = false) {
+    private func updatePenNode(closingWith seam: CanvasPen.Anchor? = nil) {
         guard let id = creation, let pen else { return }
         needsDisplay = true
         // The first point's handles live on the overlay until a segment exists.
         if pen.anchors.count == 1, pen.press != nil, pen.anchors[0].point == pen.seed.frame.origin { return }
-        guard let geometry = try? pen.geometry(closed: closed) else { return }
+        guard let geometry = try? pen.geometry(closingWith: seam) else { return }
         session.updateOnPage(id) { $0.frame = geometry.frame; $0.path = geometry.path }
     }
 
