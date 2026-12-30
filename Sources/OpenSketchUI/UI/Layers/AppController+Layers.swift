@@ -29,6 +29,17 @@ extension AppController {
             item.submenu = submenu
             menu.addItem(item)
         }
+        let transforms = NSMenu(title: L10n.text("变换"))
+        for command in InspectorTransformAction.allCases {
+            let item = transforms.addItem(withTitle: command.title, action: #selector(performLayerCommand(_:)), keyEquivalent: "")
+            item.target = self
+            item.identifier = .init(command.menuIdentifier)
+            item.image = NSImage(systemSymbolName: command.symbol, accessibilityDescription: nil)
+            item.representedObject = command
+        }
+        let transformItem = menu.addItem(withTitle: transforms.title, action: nil, keyEquivalent: "")
+        transformItem.identifier = .init("layer.transform")
+        transformItem.submenu = transforms
         let paths = NSMenu(title: L10n.text("路径"))
         for command in PathToolAction.allCases {
             let item = paths.addItem(withTitle: command.title, action: #selector(performPathCommand(_:)), keyEquivalent: "")
@@ -55,9 +66,12 @@ extension AppController {
     }
 
     @objc func performLayerCommand(_ sender: NSMenuItem) {
-        guard !isSettingsWindow(NSApp.keyWindow), activeTextEditor == nil, let command = sender.representedObject as? LayerCommand,
-              session.canPerform(command) else { return }
-        session.perform(command)
+        guard sender.action == #selector(performLayerCommand(_:)), validateMenuItem(sender) else { return }
+        if let action = sender.representedObject as? InspectorTransformAction {
+            session.performInspectorTransform(action)
+        } else if let command = sender.representedObject as? LayerCommand {
+            session.perform(command)
+        }
     }
 }
 

@@ -184,7 +184,12 @@ import OpenSketchCore
             return canPerformPathCommand(command, focusedWindow: focusedWindow)
         }
         if menuItem.action == #selector(performLayerCommand(_:)) {
-            guard activeTextEditor == nil, let command = menuItem.representedObject as? LayerCommand else { return false }
+            let target = focusedWindow ?? window
+            guard !(target?.firstResponder is NSTextView) else { return false }
+            if menuItem.representedObject is InspectorTransformAction {
+                return (window == nil || target === window) && session.canPerformInspectorTransform
+            }
+            guard let command = menuItem.representedObject as? LayerCommand else { return false }
             return session.canPerform(command)
         }
         if menuItem.action == #selector(changeAppearance(_:)) {

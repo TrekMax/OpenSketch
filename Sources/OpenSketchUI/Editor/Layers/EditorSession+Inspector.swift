@@ -68,6 +68,7 @@ struct InspectorNumberEdit {
     let selection: Set<UUID>
     let anchor: InspectorAnchor
     let aspectLocked: Bool
+    let percentBase: Double
     let multiple: (box: CanvasTransformBox, transform: CanvasSelectionTransform)?
     var initialValue: Double { property.value(in: initialNode, anchor: anchor) }
     var transformedRoots: Set<UUID> {
@@ -102,7 +103,10 @@ extension EditorSession {
         let edit = InspectorNumberEdit(documentID: document.id, pageID: pageID, nodeID: nodeID,
                                        property: property, initialNode: initial, initialDocument: document,
                                        selection: selection, anchor: inspectorAnchor,
-                                       aspectLocked: inspectorAspectLocked, multiple: multiple)
+                                       aspectLocked: inspectorAspectLocked,
+                                       percentBase: inspectorPercentBase(property, initial: initial, roots: multiple?.0.roots),
+                                       multiple: multiple)
+        inspectorFormulaInvalid = false
         inspectorEdit = edit
         history.begin(document: document)
         return edit.token
@@ -120,7 +124,7 @@ extension EditorSession {
         updateInspectorNumber(token, value: edit.initialValue + translation * step)
     }
 
-    private func validInspectorEdit(_ token: UUID) -> InspectorNumberEdit? {
+    func validInspectorEdit(_ token: UUID) -> InspectorNumberEdit? {
         guard let edit = inspectorEdit, edit.token == token else { return nil }
         guard edit.documentID == document.id, edit.pageID == pageID, selection == edit.selection,
               canEditInspectorNumber(edit.property, nodeID: edit.nodeID) else {
@@ -135,7 +139,7 @@ extension EditorSession {
         previewInspectorEdit(edit, node: edit.transformed(to: value))
     }
 
-    private func previewInspectorEdit(_ edit: InspectorNumberEdit, node: DesignNode) {
+    func previewInspectorEdit(_ edit: InspectorNumberEdit, node: DesignNode) {
         if let multiple = edit.multiple {
             guard let index = edit.initialDocument.pages.firstIndex(where: { $0.id == pageID }) else { return }
             previewSelectionFrame(node, from: multiple.box, using: multiple.transform,

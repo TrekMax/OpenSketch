@@ -33,6 +33,7 @@ struct InspectorNumberField: NSViewRepresentable {
     private var anchor: InspectorAnchor?
     private var property: InspectorNumberProperty = .x
     private var textToken: UUID?
+    private var lastPreview: (text: String, valid: Bool)?
     private let formatter: NumberFormatter = {
         let formatter = NumberFormatter()
         formatter.numberStyle = .decimal
@@ -97,7 +98,7 @@ struct InspectorNumberField: NSViewRepresentable {
         guard let session, let nodeID else { return }
         let value = session.inspectorValue(property, nodeID: nodeID)
         field.stringValue = value.flatMap { formatter.string(from: NSNumber(value: $0)) } ?? ""
-        field.toolTip = field.stringValue
+        field.toolTip = field.stringValue + "\n" + L10n.text("支持四则运算、百分比和相对调整，如 w/2、50%、+10、-=5")
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }
     private func updateColors() {
@@ -124,23 +125,62 @@ struct InspectorNumberField: NSViewRepresentable {
         // Resigning the key window commits the previous segment, but AppKit may
         // preserve the same field editor when the window becomes key again.
         if textToken == nil, field.currentEditor() != nil { beginTextSegment() }
+        refreshPreview()
+    }
+
+    @objc private func fieldHistoryChanged(_ notification: Notification) {
+        guard let token = textToken, let editor = field.currentEditor() as? NSTextView,
+              let edit = session?.inspectorEdit, token == edit.token else { return }
+        // Undo may restore a rounded display string. In that case use the
+        // actual initial value instead of committing its rounded appearance.
+        if editor.string == formatter.string(from: NSNumber(value: edit.initialValue)) {
+            session?.previewInspectorEdit(edit, node: edit.initialNode)
+            lastPreview = (editor.string, true)
+            layer?.borderWidth = 0
+        } else {
+            refreshPreview()
+        }
+    }
+
+    private func refreshPreview() {
+        guard let token = textToken, let editor = field.currentEditor() as? NSTextView,
+              !editor.hasMarkedText() else { return }
+        let valid = preview(editor.string, token: token)
+        layer?.borderColor = NSColor.systemRed.cgColor
+        layer?.borderWidth = valid ? 0 : 1
+    }
+
+    private func preview(_ text: String, token: UUID) -> Bool {
+        if let lastPreview, text == lastPreview.text { return lastPreview.valid }
+        let valid = session?.previewInspectorFormula(token, text: text,
+                                                     decimalSeparator: formatter.decimalSeparator ?? ".") == true
+        lastPreview = (text, valid)
+        return valid
     }
     private func beginTextSegment() {
         guard let session, let nodeID, session.selection == selection, session.inspectorAnchor == anchor,
               let token = session.beginInspectorEdit(property, nodeID: nodeID) else { return }
         textToken = token
+        if let manager = field.currentEditor()?.undoManager {
+            for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+                NotificationCenter.default.addObserver(self, selector: #selector(fieldHistoryChanged(_:)),
+                                                       name: name, object: manager)
+            }
+        }
         session.finishInspectorText = { [weak self] in self?.finishText() }
     }
     func controlTextDidEndEditing(_ notification: Notification) { finishText() }
     private func finishText(cancel: Bool = false) {
         guard let token = textToken, let session else { return }
-        textToken = nil
-        if !cancel {
-            let text = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
-            let decimal = formatter.decimalSeparator ?? "."
-            if let value = Double(text.replacingOccurrences(of: decimal, with: ".")) { session.updateInspectorNumber(token, value: value) }
+        for name in [Notification.Name.NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.removeObserver(self, name: name, object: nil)
         }
-        session.finishInspectorEdit(token, cancel: cancel)
+        let valid = !cancel && preview(field.currentEditor()?.string ?? field.stringValue, token: token)
+        textToken = nil
+        lastPreview = nil
+        layer?.borderWidth = 0
+        session.finishInspectorEdit(token, cancel: !valid)
+        session.inspectorFormulaInvalid = !cancel && !valid
         refreshValue()
     }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {

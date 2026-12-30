@@ -61,6 +61,7 @@ struct PathInspectorState: Equatable {
                 finishPathOffset?(false)
                 finishInspectorInput()
                 inspectorAspectLocked = false
+                inspectorFormulaInvalid = false
                 selectionFrames = SelectionFrames()
             }
         }
@@ -122,11 +123,16 @@ struct PathInspectorState: Equatable {
         }
     }
     private var status = LocalizedMessage.key("拖动画布创建图形 · V 选择 / F 画板 / R 矩形 / O 椭圆 / P 钢笔 / T 文字")
+    var inspectorFormulaInvalid = false
     var message: String {
-        get { activePathHint.map { L10n.text($0.rawValue) } ?? status.text() }
+        get {
+            if inspectorFormulaInvalid { return L10n.text("算式无效，已保留原值") }
+            return activePathHint.map { L10n.text($0.rawValue) } ?? status.text()
+        }
         set { setMessage(.key(newValue)) }
     }
     func setMessage(_ message: LocalizedMessage) {
+        inspectorFormulaInvalid = false
         pathHint = nil
         status = message
     }

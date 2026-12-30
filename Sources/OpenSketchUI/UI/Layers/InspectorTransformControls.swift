@@ -1,9 +1,32 @@
 import SwiftUI
 
+extension InspectorTransformAction {
+    @MainActor var title: String {
+        switch self {
+        case .flipHorizontal: L10n.text("水平翻转")
+        case .flipVertical: L10n.text("垂直翻转")
+        case .rotateLeft: L10n.text("向左旋转 90°")
+        case .rotateRight: L10n.text("向右旋转 90°")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .flipHorizontal: "arrow.left.and.right.righttriangle.left.righttriangle.right"
+        case .flipVertical: "arrow.up.and.down.righttriangle.up.righttriangle.down"
+        case .rotateLeft: "rotate.left"
+        case .rotateRight: "rotate.right"
+        }
+    }
+
+    var menuIdentifier: String { "layer.transform.\(rawValue)" }
+}
+
 struct InspectorTransformControls: View {
     let session: EditorSession
     let nodeID: UUID
     @Environment(\.colorScheme) private var scheme
+    @State private var hoveredAction: InspectorTransformAction?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -18,7 +41,38 @@ struct InspectorTransformControls: View {
                 number(.rotation)
                 aspectLock
             }
+            HStack(spacing: 8) {
+                ForEach(InspectorTransformAction.allCases, id: \.rawValue) { action in
+                    transformButton(action)
+                }
+            }
+            .disabled(!session.canPerformInspectorTransform)
         }
+    }
+
+    private func transformButton(_ action: InspectorTransformAction) -> some View {
+        let hovered = hoveredAction == action && session.canPerformInspectorTransform
+        return Button { session.performInspectorTransform(action) } label: {
+            HStack(spacing: 3) {
+                Image(systemName: action.symbol).font(.system(size: 12, weight: .medium))
+                if action == .rotateLeft || action == .rotateRight {
+                    Text(verbatim: "90°").font(.system(size: 10, weight: .medium))
+                }
+            }
+            .foregroundStyle(hovered ? EditorPalette.selectionForeground(scheme) : .primary)
+            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 26)
+            .background(hovered ? EditorPalette.selection(scheme) : Color(nsColor: EditorPalette.inspectorControl),
+                        in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hoveredAction = action }
+            else if hoveredAction == action { hoveredAction = nil }
+        }
+        .help(action.title)
+        .accessibilityLabel(action.title)
+        .accessibilityIdentifier("inspector.transform.\(action.rawValue)")
     }
 
     private func number(_ property: InspectorNumberProperty) -> some View {

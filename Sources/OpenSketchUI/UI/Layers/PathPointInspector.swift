@@ -193,10 +193,9 @@ private struct PathCornerControl: View {
                onEditingChanged: { session.trackPointRadius?($0) })
                 .accessibilityLabel(L10n.text("节点圆角"))
                 .accessibilityIdentifier("inspector.pointRadius.slider")
-            TextField(L10n.text("混合"), value: Binding<Double?>(
-                get: { radius.map { Double($0) } },
-                set: { if let value = $0 { session.setPointRadius?(max(0, CGFloat(value))) } }
-            ), format: .number.precision(.fractionLength(0...3)))
+            InspectorExpressionField(L10n.text("混合"), session: session, value: radius.map { Double($0) }) { value in
+                session.setPointRadius?(max(0, CGFloat(value)))
+            }
                 .multilineTextAlignment(.trailing)
                 .monospacedDigit()
                 .frame(width: 54)

@@ -331,6 +331,13 @@
 "解锁比例" = "Unlock Ratio";
 "锁定比例" = "Lock Ratio";
 "变换锚点 · %@" = "Transform Anchor · %@";
+"变换" = "Transform";
+"水平翻转" = "Flip Horizontally";
+"垂直翻转" = "Flip Vertically";
+"向左旋转 90°" = "Rotate 90° Left";
+"向右旋转 90°" = "Rotate 90° Right";
+"算式无效，已保留原值" = "Invalid expression. The original value was kept.";
+"支持四则运算、百分比和相对调整，如 w/2、50%、+10、-=5" = "Use arithmetic, percentages, or relative adjustments, such as w/2, 50%, +10, or -=5.";
 "左上角" = "Top Left";
 "上边中点" = "Top Center";
 "右上角" = "Top Right";

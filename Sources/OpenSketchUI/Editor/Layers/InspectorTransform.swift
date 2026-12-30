@@ -4,6 +4,18 @@ import OpenSketchCore
 enum InspectorAnchor: Int, CaseIterable {
     case topLeft, top, topRight, left, center, right, bottomLeft, bottom, bottomRight
 
+    /// Mirrored local axes must not swap the inspector's visible left/right
+    /// or top/bottom anchors when a dimension changes.
+    func localPoint(in node: DesignNode) -> CGPoint {
+        let rect = node.transformBounds
+        var p = point(in: rect)
+        if let v = node.affineTransform, v.count == 6 {
+            if v[0] < 0 { p.x = 2 * rect.midX - p.x }
+            if v[3] < 0 { p.y = 2 * rect.midY - p.y }
+        }
+        return p
+    }
+
     func point(in rect: CGRect) -> CGPoint {
         CGPoint(x: rect.minX + CGFloat(rawValue % 3) * rect.width / 2,
                 y: rect.minY + CGFloat(rawValue / 3) * rect.height / 2)
@@ -56,7 +68,7 @@ extension InspectorNumberProperty {
     func value(in node: DesignNode, anchor: InspectorAnchor) -> Double {
         switch self {
         case .x, .y:
-            let point = anchor.point(in: node.transformBounds).applying(SceneGeometry.localTransform(for: node))
+            let point = anchor.localPoint(in: node).applying(SceneGeometry.localTransform(for: node))
             return self == .x ? point.x : point.y
         case .width, .height:
             guard node.kind == .path else { return value(in: node) }
@@ -70,7 +82,8 @@ extension InspectorNumberProperty {
 extension InspectorNumberEdit {
     /// Always start from the mouse-down snapshot. Successive scrubs must not
     /// rescale paths, descendants or gaps using the previous preview.
-    func transformed(to value: Double) -> DesignNode {
+    func transformed(to value: Double, anchorOverride: InspectorAnchor? = nil) -> DesignNode {
+        let anchor = anchorOverride ?? self.anchor
         let original = initialNode
         if value == initialValue { return original }
         var result = original
@@ -79,7 +92,7 @@ extension InspectorNumberEdit {
         case .y: result.frame.origin.y += value - initialValue
         case .rotation:
             result.rotation = value
-            return original.adjusted(to: result, keeping: anchor.point(in: original.transformBounds))
+            return original.adjusted(to: result, keeping: anchor.localPoint(in: original))
         case .width, .height:
             let width = InspectorNumberProperty.width.value(in: original, anchor: anchor)
             let height = InspectorNumberProperty.height.value(in: original, anchor: anchor)
@@ -94,7 +107,7 @@ extension InspectorNumberEdit {
             } else {
                 result.frame.size.height = original.kind == .path && height > 0 ? original.frame.height * (value / height) : value
             }
-            return original.adjusted(to: result, keeping: anchor.point(in: original.transformBounds))
+            return original.adjusted(to: result, keeping: anchor.localPoint(in: original))
         default: property.write(value, to: &result)
         }
         return result

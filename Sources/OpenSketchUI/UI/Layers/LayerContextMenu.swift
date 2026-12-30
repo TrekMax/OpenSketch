@@ -107,6 +107,15 @@ extension EditorSession {
         for cmd in LayerCommand.alignment { command(cmd, in: align) }
         let distribute = submenu(L10n.text("等距分布"), "layer.distribute", "distribute.horizontal.center")
         for cmd in LayerCommand.distribution { command(cmd, in: distribute) }
+        let transforms = submenu(L10n.text("变换"), "layer.transform", "crop.rotate")
+        let canTransform = canPerformInspectorTransform(selection: selected)
+        for action in InspectorTransformAction.allCases {
+            _ = add(action.title, action.menuIdentifier, action.symbol, enabled: canTransform, into: transforms) {
+                guard $0.canPerformInspectorTransform(selection: selected) else { return }
+                $0.selection = selected
+                $0.performInspectorTransform(action)
+            }
+        }
         menu.addItem(.separator())
         let permitted = selected.allSatisfy { target in
             ancestors(of: target).allSatisfy { !$0.isLocked && $0.isVisible }

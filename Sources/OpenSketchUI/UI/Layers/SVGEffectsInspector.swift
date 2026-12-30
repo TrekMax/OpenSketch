@@ -31,9 +31,20 @@ struct SVGEffectsInspector: View {
                         Text(primitive.kind.rawValue).font(.caption)
                         Spacer()
                         if primitive.kind == .blur || primitive.kind == .offset {
-                            TextField("X",value:Binding(get:{primitive.x},set:{value in session.update(node.id){$0.filter?.primitives[index].x=value;if primitive.kind == .blur {$0.filter?.primitives[index].y=value}}}),format:.number).frame(width:48)
+                            InspectorExpressionField("X", session: session, value: primitive.x) { value in
+                                session.update(node.id) { n in
+                                    guard n.filter?.primitives.indices.contains(index) == true else { return }
+                                    n.filter?.primitives[index].x = value
+                                    if primitive.kind == .blur { n.filter?.primitives[index].y = value }
+                                }
+                            }.frame(width: 48)
                             if primitive.kind == .offset {
-                                TextField("Y",value:Binding(get:{primitive.y},set:{value in session.update(node.id){$0.filter?.primitives[index].y=value}}),format:.number).frame(width:48)
+                                InspectorExpressionField("Y", session: session, value: primitive.y) { value in
+                                    session.update(node.id) { n in
+                                        guard n.filter?.primitives.indices.contains(index) == true else { return }
+                                        n.filter?.primitives[index].y = value
+                                    }
+                                }.frame(width: 48)
                             }
                         }
                         if primitive.kind == .flood {
@@ -57,9 +68,13 @@ struct SVGEffectsInspector: View {
                 if let radial=gradient.radial {
                     HStack {
                         Text("r")
-                        TextField("r",value:Binding(get:{radial.radius},set:{value in session.update(node.id){$0.style[keyPath:key]?.radial?.radius=max(0,value)}}),format:.number)
+                        InspectorExpressionField("r", session: session, value: radial.radius) { value in
+                            session.update(node.id) { $0.style[keyPath: key]?.radial?.radius = max(0, value) }
+                        }
                         Text("fr")
-                        TextField("fr",value:Binding(get:{radial.focusRadius},set:{value in session.update(node.id){$0.style[keyPath:key]?.radial?.focusRadius=min(radial.radius,max(0,value))}}),format:.number)
+                        InspectorExpressionField("fr", session: session, value: radial.focusRadius) { value in
+                            session.update(node.id) { $0.style[keyPath: key]?.radial?.focusRadius = min(radial.radius, max(0, value)) }
+                        }
                     }
                     pointFields("C",radial.center) { point in session.update(node.id){$0.style[keyPath:key]?.radial?.center=point} }
                     pointFields("F",radial.focus) { point in session.update(node.id){$0.style[keyPath:key]?.radial?.focus=point} }
@@ -73,7 +88,13 @@ struct SVGEffectsInspector: View {
                 ForEach(Array(gradient.stops.enumerated()),id:\.offset) { index, stop in
                     HStack {
                         ColorPicker("",selection:Binding(get:{Color(nsColor:stop.color.nsColor)},set:{color in session.update(node.id){$0.style[keyPath:key]?.stops[index].color=RGBAColor(NSColor(color))}})).labelsHidden()
-                        TextField("0",value:Binding(get:{stop.position},set:{value in session.update(node.id){ n in n.style[keyPath:key]?.stops[index].position=min(1,max(0,value));n.style[keyPath:key]?.stops.sort{$0.position<$1.position} }}),format:.number)
+                        InspectorExpressionField("0", session: session, value: stop.position, percentBase: 1) { value in
+                            session.update(node.id) { n in
+                                guard n.style[keyPath: key]?.stops.indices.contains(index) == true else { return }
+                                n.style[keyPath: key]?.stops[index].position = min(1, max(0, value))
+                                n.style[keyPath: key]?.stops.sort { $0.position < $1.position }
+                            }
+                        }
                         if gradient.stops.count>2 { Button {session.update(node.id){$0.style[keyPath:key]?.stops.remove(at:index)}} label:{Image(systemName:"minus.circle")} }
                     }
                 }
@@ -85,8 +106,8 @@ struct SVGEffectsInspector: View {
     private func pointFields(_ title:String,_ point:CGPoint,change:@escaping(CGPoint)->Void)->some View {
         HStack {
             Text(title).frame(width:32,alignment:.leading)
-            TextField("X",value:Binding<Double>(get:{Double(point.x)},set:{change(CGPoint(x:$0,y:point.y))}),format:.number)
-            TextField("Y",value:Binding<Double>(get:{Double(point.y)},set:{change(CGPoint(x:point.x,y:$0))}),format:.number)
+            InspectorExpressionField("X", session: session, value: Double(point.x)) { change(CGPoint(x: $0, y: point.y)) }
+            InspectorExpressionField("Y", session: session, value: Double(point.y)) { change(CGPoint(x: point.x, y: $0)) }
         }
     }
     private func regionFields(_ region:CGRect,change:@escaping(CGRect)->Void)->some View {

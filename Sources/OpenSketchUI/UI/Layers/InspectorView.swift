@@ -190,7 +190,9 @@ struct InspectorView: View {
             }
             HStack(spacing: 8) {
                 Text(L10n.text("间距"))
-                TextField("0", value: Binding(get: { layout.spacing }, set: { value in session.update(node.id) { $0.stackLayout?.spacing = max(0, value) } }), format: .number)
+                InspectorExpressionField("0", session: session, value: layout.spacing) { value in
+                    session.update(node.id) { $0.stackLayout?.spacing = max(0, value) }
+                }
                     .textFieldStyle(.roundedBorder).accessibilityIdentifier("inspector.stackSpacing")
             }
             Toggle(L10n.text("自动换行"), isOn: Binding(
@@ -203,9 +205,9 @@ struct InspectorView: View {
             if layout.wraps == true {
                 HStack {
                     Text(L10n.text("行间距"))
-                    TextField("0", value: Binding(get: { layout.lineSpacing ?? layout.spacing }, set: { value in
+                    InspectorExpressionField("0", session: session, value: layout.lineSpacing ?? layout.spacing) { value in
                         session.update(node.id) { $0.stackLayout?.lineSpacing = value }
-                    }), format: .number).textFieldStyle(.roundedBorder)
+                    }.textFieldStyle(.roundedBorder)
                 }
                 Picker(L10n.text("行分布"), selection: Binding(get: { layout.lineDistribution ?? .leading }, set: { value in
                     session.update(node.id) { $0.stackLayout?.lineDistribution = value }
@@ -238,9 +240,9 @@ struct InspectorView: View {
                 }
                 HStack {
                     Text(L10n.text("内边距") + " " + edge)
-                    TextField("0", value: Binding(get: { layout.padding[keyPath: key] }, set: { value in
+                    InspectorExpressionField("0", session: session, value: layout.padding[keyPath: key]) { value in
                         session.update(node.id) { $0.stackLayout?.padding[keyPath: key] = max(0, value) }
-                    }), format: .number).textFieldStyle(.roundedBorder)
+                    }.textFieldStyle(.roundedBorder)
                 }
             }
         }
@@ -317,11 +319,11 @@ struct InspectorView: View {
             if pattern.mode == .tile {
                 HStack {
                     Text(L10n.text("平铺比例"))
-                    TextField("1", value: Binding(get: { pattern.scale }, set: { scale in
+                    InspectorExpressionField("1", session: session, value: pattern.scale, percentBase: 1) { scale in
                         var value = pattern
                         value.scale = min(10000, max(0.0001, scale))
                         update(value)
-                    }), format: .number).textFieldStyle(.roundedBorder)
+                    }.textFieldStyle(.roundedBorder)
                 }
             }
             Slider(value: Binding(get: { pattern.opacity }, set: { opacity in

@@ -135,61 +135,11 @@ struct PathNumberField: NSViewRepresentable {
         context.coordinator.session = session
         field.setAccessibilityIdentifier("inspector.point.\(property.rawValue)")
         field.setAccessibilityLabel(property.title)
+        field.toolTip = L10n.text("支持四则运算、百分比和相对调整，如 w/2、50%、+10、-=5")
         if field.currentEditor() == nil { field.stringValue = Coordinator.display(value) }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(property: property) }
 
-    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
-        weak var session: EditorSession?
-        private let property: PathNumber
-        private var initial: String?
-
-        init(property: PathNumber) { self.property = property }
-
-        static func display(_ value: CGFloat) -> String {
-            Double(value).formatted(.number.grouping(.never).precision(.fractionLength(0...4)))
-        }
-
-        func controlTextDidBeginEditing(_ notification: Notification) {
-            guard let field = notification.object as? NSTextField, let session else { return }
-            session.finishInspectorInput()
-            initial = field.stringValue
-            session.finishInspectorText = { [weak self, weak field] in
-                if let field { self?.finish(field) }
-            }
-        }
-
-        func controlTextDidEndEditing(_ notification: Notification) {
-            if let field = notification.object as? NSTextField { finish(field) }
-        }
-
-        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
-            let cancel = command == #selector(NSResponder.cancelOperation(_:))
-            guard cancel || command == #selector(NSResponder.insertNewline(_:)),
-                  let field = control as? NSTextField else { return false }
-            finish(field, cancel: cancel)
-            field.window?.makeFirstResponder(nil)
-            session?.focusPathCanvas?()
-            return true
-        }
-
-        private func finish(_ field: NSTextField, cancel: Bool = false) {
-            guard let initial, let session else { return }
-            self.initial = nil
-            session.finishInspectorText = nil
-            let text = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
-            let decimal = Locale.current.decimalSeparator ?? "."
-            if !cancel, text != initial {
-                if let number = Double(text.replacingOccurrences(of: decimal, with: ".")), number.isFinite {
-                    property.set(CGFloat(number), in: session)
-                } else if property == .offset {
-                    // Apply also ends text editing. Never apply an earlier
-                    // valid distance when the new input cannot be parsed.
-                    session.updatePathOffset?(.nan)
-                }
-            }
-            if let value = property.current(in: session) { field.stringValue = Self.display(value) }
-        }
-    }
+    typealias Coordinator = InspectorExpressionCoordinator
 }
