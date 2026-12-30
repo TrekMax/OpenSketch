@@ -4,6 +4,12 @@ import OpenSketchCore
 /// A page-space box shared by editable roots. Never reparent layers just to
 /// scale them together, including when their parents have different axes.
 struct CanvasSelectionTransform {
+    struct Geometry: Equatable {
+        let world: CGAffineTransform
+        let bounds: CGRect
+    }
+
+    private(set) var geometry: [UUID: Geometry] = [:]
     private let parents: [UUID: CGAffineTransform]
     private let branches: Set<UUID>
     let bounds: CGRect
@@ -22,8 +28,8 @@ struct CanvasSelectionTransform {
             let world = SceneGeometry.localTransform(for: node).concatenating(parent)
             guard abs(world.a * world.d - world.b * world.c) > 1e-12 else { return nil }
             parents[id] = parent
-            let rect = node.kind == .path ? SceneGeometry.cgPath(for: node.path).boundingBoxOfPath
-                : CGRect(origin: .zero, size: node.localEditingSize)
+            let rect = node.transformBounds
+            geometry[id] = Geometry(world: world, bounds: rect)
             if !rect.isNull { bounds = bounds.union(rect.applying(world)) }
         }
         guard !bounds.isNull, !bounds.isInfinite else { return nil }
@@ -85,5 +91,50 @@ extension DesignNode {
         if kind == .path { result.path = path.mappedForJoin(by: scale) }
         if !children.isEmpty { result.children = children.map { $0.transformedInParent(by: scale) } }
         return SceneGeometry.settingLocalTransform(scale.inverted().concatenating(target), on: result)
+    }
+}
+
+/// The selection frame is UI state. Remember its orientation across undo
+/// and redo using just the root geometry, without keeping document snapshots.
+struct SelectionFrames {
+    var live: (page: DesignPage, selection: Set<UUID>, box: CanvasTransformBox)?
+    private var recent: [(geometry: [UUID: CanvasSelectionTransform.Geometry], frame: DesignNode)] = []
+
+    func box(for transform: CanvasSelectionTransform, roots: Set<UUID>) -> CanvasTransformBox {
+        let match = recent.last { $0.geometry == transform.geometry }
+        let frame = match?.frame ?? DesignNode(kind: .group, frame: transform.bounds)
+        return CanvasTransformBox(frame: frame, roots: roots)
+    }
+
+    mutating func remember(_ frame: DesignNode, for transform: CanvasSelectionTransform) {
+        recent.append((transform.geometry, frame))
+        let limit = min(100, max(2, 50_000 / transform.geometry.count))
+        if recent.count > limit { recent.removeFirst(recent.count - limit) }
+    }
+}
+
+extension EditorSession {
+    var multipleSelectionBox: CanvasTransformBox? {
+        guard selection.count > 1 else { return nil }
+        if let cached = selectionFrames.live, cached.selection == selection, cached.page == page {
+            return cached.box
+        }
+        let ids = Set(roots)
+        guard ids.count > 1, let transform = CanvasSelectionTransform(roots: ids, session: self) else { return nil }
+        let box = selectionFrames.box(for: transform, roots: ids)
+        selectionFrames.live = (page, selection, box)
+        return box
+    }
+
+    func previewSelectionFrame(_ frame: DesignNode, from box: CanvasTransformBox,
+                               using transform: CanvasSelectionTransform, on initial: DesignPage, at index: Int) {
+        document.pages[index] = transform.applying(frame, from: box, to: initial)
+        selectionFrames.live = (page, selection, CanvasTransformBox(frame: frame, roots: box.roots))
+    }
+
+    func rememberSelectionFrame() {
+        guard let live = selectionFrames.live, live.selection == selection, live.page == page,
+              let transform = CanvasSelectionTransform(roots: live.box.roots, session: self) else { return }
+        selectionFrames.remember(live.box.node, for: transform)
     }
 }

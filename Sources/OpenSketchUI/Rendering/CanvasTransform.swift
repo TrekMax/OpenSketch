@@ -55,11 +55,7 @@ struct CanvasTransformBox {
         self.node = node
         roots = [node.id]
         clips = geometry.clips
-        var bounds = CGRect(origin: .zero, size: node.localEditingSize)
-        if node.kind == .path {
-            let path = SceneGeometry.cgPath(for: node.path).boundingBoxOfPath
-            if !path.isNull { bounds = path }
-        }
+        let bounds = node.transformBounds
         guard bounds.width > 0 || bounds.height > 0 else { return nil }
         rect = bounds
     }
@@ -134,7 +130,6 @@ struct CanvasTransformDrag {
         let center = CGPoint(x: rect.midX, y: rect.midY)
         var node = original
         let anchor: CGPoint
-        var scale = CGAffineTransform.identity
         if rotating {
             // Rotation is stored in the parent's axes. Undo any nonuniform
             // parent scale before taking the angle between pointer vectors.
@@ -157,27 +152,8 @@ struct CanvasTransformDrag {
             node.frame.size = resized(by: motion, proportional: flags.contains(.shift))
             guard node.frame.size != size else { return original }
             anchor = centered ? center : handle.point(in: rect, opposite: true)
-            if node.isSVGContainer {
-                // The imported children keep their own coordinate system.
-                node.syncSVGScale()
-            } else {
-                scale = CGAffineTransform(scaleX: node.frame.width / size.width, y: node.frame.height / size.height)
-                if node.kind == .path { node.path = original.path.mappedForJoin(by: scale) }
-                if node.kind == .group, !node.children.isEmpty {
-                    node.children = original.children.map { $0.transformedInParent(by: scale) }
-                }
-            }
         }
-        // localTransform rotates around the frame midpoint, which itself
-        // moves on resize. Correct the anchor in the parent's coordinates.
-        let fixed = anchor.applying(local)
-        let moved = anchor.applying(scale).applying(SceneGeometry.localTransform(for: node))
-        // Avoid introducing position changes from floating-point cancellation
-        // when the stored anchor is already stationary.
-        let dx = fixed.x - moved.x, dy = fixed.y - moved.y
-        if abs(dx) > 1e-10 { node.frame.origin.x += dx }
-        if abs(dy) > 1e-10 { node.frame.origin.y += dy }
-        return node
+        return original.adjusted(to: node, keeping: anchor)
     }
 
     func resized(by motion: CGSize, proportional: Bool) -> CGSize {
@@ -228,5 +204,38 @@ extension CanvasTransformDrag {
         return (target, guides.filter {
             $0.start.x == $0.end.x ? abs(final.x - $0.start.x) < 1e-7 : abs(final.y - $0.start.y) < 1e-7
         })
+    }
+}
+
+extension DesignNode {
+    var transformBounds: CGRect {
+        if kind == .path {
+            let pathBounds = SceneGeometry.cgPath(for: path).boundingBoxOfPath
+            if !pathBounds.isNull { return pathBounds }
+        }
+        return CGRect(origin: .zero, size: localEditingSize)
+    }
+
+    /// The canvas and inspector change the same local dimensions. Reapply
+    /// the original anchor after moving the center of rotation on resize.
+    func adjusted(to target: DesignNode, keeping anchor: CGPoint) -> DesignNode {
+        var result = target
+        var scale = CGAffineTransform.identity
+        if target.frame.size != frame.size {
+            if isSVGContainer {
+                result.syncSVGScale()
+            } else {
+                scale = CGAffineTransform(scaleX: frame.width > 0 ? target.frame.width / frame.width : 1,
+                                          y: frame.height > 0 ? target.frame.height / frame.height : 1)
+                if kind == .path { result.path = path.mappedForJoin(by: scale) }
+                if kind == .group { result.children = children.map { $0.transformedInParent(by: scale) } }
+            }
+        }
+        let fixed = anchor.applying(SceneGeometry.localTransform(for: self))
+        let moved = anchor.applying(scale).applying(SceneGeometry.localTransform(for: result))
+        let dx = fixed.x - moved.x, dy = fixed.y - moved.y
+        if abs(dx) > 1e-10 { result.frame.origin.x += dx }
+        if abs(dy) > 1e-10 { result.frame.origin.y += dy }
+        return result
     }
 }

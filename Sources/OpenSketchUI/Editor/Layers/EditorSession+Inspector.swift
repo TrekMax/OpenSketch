@@ -18,7 +18,7 @@ enum InspectorNumberProperty: String, CaseIterable {
     var identifier: String { "inspector.\(rawValue)" }
     func canEdit(_ node: DesignNode) -> Bool {
         switch self {
-        case .width, .height: node.kind != .group || node.isSVGContainer || node.stackLayout != nil
+        case .width, .height: node.kind != .group || !node.children.isEmpty || node.isSVGContainer || node.stackLayout != nil
         case .fontSize: node.kind == .text
         case .strokeWidth, .cornerRadius: node.kind != .group
         default: true
@@ -45,13 +45,6 @@ enum InspectorNumberProperty: String, CaseIterable {
         case .fontSize: return min(1000, max(1, value))
         }
     }
-    func restore(from original: DesignNode, to node: inout DesignNode) {
-        if self == .opacity { node.style.opacity = original.style.opacity }
-        else if self == .cornerRadius {
-            node.style.cornerRadius = original.style.cornerRadius
-            node.style.cornerRadii = original.style.cornerRadii
-        } else { write(value(in: original), to: &node) }
-    }
     func write(_ value: Double, to node: inout DesignNode) {
         switch self {
         case .x: node.frame.origin.x = value; case .y: node.frame.origin.y = value
@@ -72,22 +65,44 @@ struct InspectorNumberEdit {
     let property: InspectorNumberProperty
     let initialNode: DesignNode
     let initialDocument: DesignDocument
-    var initialValue: Double { property.value(in: initialNode) }
+    let selection: Set<UUID>
+    let anchor: InspectorAnchor
+    let aspectLocked: Bool
+    let multiple: (box: CanvasTransformBox, transform: CanvasSelectionTransform)?
+    var initialValue: Double { property.value(in: initialNode, anchor: anchor) }
+    var transformedRoots: Set<UUID> {
+        guard property.isTransform else { return [] }
+        if let multiple { return multiple.box.roots }
+        return initialNode.kind == .group ? [initialNode.id] : []
+    }
 }
 
 extension EditorSession {
     func setInspectorNumber(_ property: InspectorNumberProperty, nodeID: UUID, value: Double) {
-        guard let value = property.normalized(value), let node = self.node(nodeID),
-              property.canEdit(node), editable(nodeID) else { return }
-        update(nodeID) { property.write(value, to: &$0) }
+        guard value.isFinite, let token = beginInspectorEdit(property, nodeID: nodeID) else { return }
+        updateInspectorNumber(token, value: value)
+        finishInspectorEdit(token)
     }
 
     @discardableResult func beginInspectorEdit(_ property: InspectorNumberProperty, nodeID: UUID) -> UUID? {
         finishInput?()
-        guard selection == [nodeID], let node = self.node(nodeID),
-              property.canEdit(node), editable(nodeID) else { return nil }
+        guard inspectorTransformID == nodeID, canEditInspectorNumber(property, nodeID: nodeID) else { return nil }
+        let multiple: (CanvasTransformBox, CanvasSelectionTransform)?
+        let initial: DesignNode
+        if nodeID == pageID {
+            guard let box = multipleSelectionBox,
+                  let transform = CanvasSelectionTransform(roots: box.roots, session: self) else { return nil }
+            multiple = (box, transform)
+            initial = box.node
+        } else {
+            guard let node = self.node(nodeID) else { return nil }
+            multiple = nil
+            initial = node
+        }
         let edit = InspectorNumberEdit(documentID: document.id, pageID: pageID, nodeID: nodeID,
-                                       property: property, initialNode: node, initialDocument: document)
+                                       property: property, initialNode: initial, initialDocument: document,
+                                       selection: selection, anchor: inspectorAnchor,
+                                       aspectLocked: inspectorAspectLocked, multiple: multiple)
         inspectorEdit = edit
         history.begin(document: document)
         return edit.token
@@ -98,7 +113,7 @@ extension EditorSession {
         if translation == 0 {
             // Restore the exact stored scalar, including unnormalized rotations,
             // valid zero sizes and opacity precision lost in percent conversion.
-            updateOnPage(edit.nodeID) { edit.property.restore(from: edit.initialNode, to: &$0) }
+            previewInspectorEdit(edit, node: edit.initialNode)
             return
         }
         let step = modifiers.contains(.option) ? 0.1 : modifiers.contains(.shift) ? 10.0 : 1.0
@@ -107,8 +122,8 @@ extension EditorSession {
 
     private func validInspectorEdit(_ token: UUID) -> InspectorNumberEdit? {
         guard let edit = inspectorEdit, edit.token == token else { return nil }
-        guard edit.documentID == document.id, edit.pageID == pageID, selection == [edit.nodeID],
-              let node = self.node(edit.nodeID), editable(edit.nodeID), edit.property.canEdit(node) else {
+        guard edit.documentID == document.id, edit.pageID == pageID, selection == edit.selection,
+              canEditInspectorNumber(edit.property, nodeID: edit.nodeID) else {
             finishInspectorEdit(token)
             return nil
         }
@@ -117,7 +132,17 @@ extension EditorSession {
 
     func updateInspectorNumber(_ token: UUID, value: Double) {
         guard let edit = validInspectorEdit(token), let value = edit.property.normalized(value) else { return }
-        updateOnPage(edit.nodeID) { edit.property.write(value, to: &$0) }
+        previewInspectorEdit(edit, node: edit.transformed(to: value))
+    }
+
+    private func previewInspectorEdit(_ edit: InspectorNumberEdit, node: DesignNode) {
+        if let multiple = edit.multiple {
+            guard let index = edit.initialDocument.pages.firstIndex(where: { $0.id == pageID }) else { return }
+            previewSelectionFrame(node, from: multiple.box, using: multiple.transform,
+                                  on: edit.initialDocument.pages[index], at: index)
+        } else {
+            updateOnPage(edit.nodeID) { $0 = node }
+        }
     }
 
     func finishInspectorEdit(_ token: UUID, cancel: Bool = false) {
@@ -127,9 +152,14 @@ extension EditorSession {
         if cancel {
             if let original = history.cancel(), original.id == document.id { document = original }
         } else {
-            do { document = try StackLayoutEngine.reconciling(document, from: edit.initialDocument, validation: &editValidation) }
-            catch { document = edit.initialDocument }
-            history.commit(document: document)
+            do {
+                document = try StackLayoutEngine.reconciling(document, from: edit.initialDocument,
+                                                            validation: &editValidation, transformedRoots: edit.transformedRoots)
+            } catch { document = edit.initialDocument }
+            if history.commit(document: document), edit.multiple != nil { rememberSelectionFrame() }
+        }
+        if let multiple = edit.multiple, document == edit.initialDocument {
+            selectionFrames.live = (page, selection, multiple.box)
         }
     }
 

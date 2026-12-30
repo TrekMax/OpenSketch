@@ -16,18 +16,12 @@ extension CanvasView {
         guard session.tool == .select, !session.selection.isEmpty else { return nil }
         let page = session.page
         if let cached = transformBoxCache, cached.selection == session.selection, cached.page == page { return cached.box }
-        let roots = Set(session.roots)
-        let box: CanvasTransformBox
-        if roots.count > 1 {
-            guard let selection = CanvasSelectionTransform(roots: roots, session: session) else { return nil }
-            box = CanvasTransformBox(frame: DesignNode(kind: .group, frame: selection.bounds), roots: roots)
-        } else {
-            guard let id = roots.first, let node = session.node(id),
-                  node.kind != .group || node.isSVGContainer || !node.children.isEmpty,
-                  let geometry = geometry ?? CanvasRenderer.selectionGeometry(id: id, page: page),
-                  let single = CanvasTransformBox(node: node, geometry: geometry) else { return nil }
-            box = single
-        }
+        if let box = session.multipleSelectionBox { return box }
+        let roots = session.roots
+        guard roots.count == 1, let id = roots.first, let node = session.node(id),
+              node.kind != .group || node.isSVGContainer || !node.children.isEmpty,
+              let geometry = geometry ?? CanvasRenderer.selectionGeometry(id: id, page: page),
+              let box = CanvasTransformBox(node: node, geometry: geometry) else { return nil }
         transformBoxCache = (page, session.selection, box)
         return box
     }
@@ -47,6 +41,8 @@ extension CanvasView {
         guard let index = before.pages.firstIndex(where: { $0.id == session.pageID }) else { return }
         resizing?.pointer = point
         var target = point
+        var flags = flags
+        if !drag.rotating, session.inspectorAspectLocked { flags.insert(.shift) }
         guides = []
         if !drag.rotating, session.snapping, !flags.contains(.control), point != start {
             if resizing?.references == nil {
@@ -63,10 +59,7 @@ extension CanvasView {
         let changed = drag.transformed(from: start, to: target, flags: flags)
         resizing?.preview = changed
         if let selection = drag.selection {
-            session.document.pages[index] = selection.applying(changed, from: drag.box, to: before.pages[index])
-            // Retain the oriented outline through mouse-up and the next drag.
-            let box = CanvasTransformBox(frame: changed, roots: drag.box.roots)
-            transformBoxCache = (session.page, session.selection, box)
+            session.previewSelectionFrame(changed, from: drag.box, using: selection, on: before.pages[index], at: index)
         } else {
             session.updateOnPage(changed.id) { $0 = changed }
         }

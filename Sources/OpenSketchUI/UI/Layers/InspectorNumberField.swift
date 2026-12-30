@@ -8,10 +8,15 @@ struct InspectorNumberField: NSViewRepresentable {
     var property: InspectorNumberProperty
 
     func makeNSView(context: Context) -> InspectorNumberControl { InspectorNumberControl(frame: .zero) }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: InspectorNumberControl, context: Context) -> CGSize? {
+        // Leave room for the anchor grid when the inspector is at its narrowest.
+        guard let width = proposal.width, width.isFinite else { return nil }
+        return CGSize(width: max(48, width), height: 26)
+    }
     func updateNSView(_ view: InspectorNumberControl, context: Context) {
         _ = locale
         // Observe the document so a scrub, undo or external edit refreshes the native field.
-        _ = session.document; _ = session.selection
+        _ = session.document; _ = session.selection; _ = session.inspectorAnchor
         view.configure(session: session, nodeID: nodeID, property: property)
     }
     static func dismantleNSView(_ view: InspectorNumberControl, coordinator: ()) { view.endInput() }
@@ -24,6 +29,8 @@ struct InspectorNumberField: NSViewRepresentable {
     let scrubLabel = InspectorScrubLabel(labelWithString: "")
     private weak var session: EditorSession?
     private var nodeID: UUID?
+    private var selection = Set<UUID>()
+    private var anchor: InspectorAnchor?
     private var property: InspectorNumberProperty = .x
     private var textToken: UUID?
     private let formatter: NumberFormatter = {
@@ -52,20 +59,28 @@ struct InspectorNumberField: NSViewRepresentable {
     override var intrinsicContentSize: NSSize { NSSize(width: 100, height: 26) }
     override func layout() {
         super.layout()
-        let labelWidth: CGFloat = property.label.count > 1 ? 30 : 18
-        scrubLabel.frame = CGRect(x: 7, y: (bounds.height - 18) / 2, width: labelWidth, height: 18)
-        field.frame = CGRect(x: labelWidth + 9, y: (bounds.height - 18) / 2,
-                             width: max(20, bounds.width - labelWidth - 16), height: 18)
+        let compact = bounds.width < 94 && property.label.count == 1
+        let labelWidth: CGFloat = compact ? 13 : property.label.count > 1 ? 30 : 18
+        let inset: CGFloat = compact ? 5 : 7
+        let fieldX = inset + labelWidth + (compact ? 1 : 2)
+        scrubLabel.frame = CGRect(x: inset, y: (bounds.height - 18) / 2, width: labelWidth, height: 18)
+        field.frame = CGRect(x: fieldX, y: (bounds.height - 18) / 2,
+                             width: max(20, bounds.width - fieldX - inset), height: 18)
+        let size: CGFloat = bounds.width < 76 ? 10 : 11
+        if field.font?.pointSize != size { field.font = .monospacedDigitSystemFont(ofSize: size, weight: .regular) }
     }
     func configure(session: EditorSession, nodeID: UUID, property: InspectorNumberProperty) {
-        if self.session !== session || self.nodeID != nodeID || self.property != property {
+        // Different multi-selections share the page ID. Detach the old editor
+        // before a late keystroke can move a new selection or a different anchor.
+        if self.session !== session || self.nodeID != nodeID || self.property != property ||
+            selection != session.selection || anchor != session.inspectorAnchor {
             endInput()
             // A reused representable must not keep the old node's field editor.
             if field.currentEditor() != nil { window?.makeFirstResponder(nil) }
             self.session = session; self.nodeID = nodeID; self.property = property
+            selection = session.selection; anchor = session.inspectorAnchor
         }
-        guard let node = session.node(nodeID) else { return }
-        let editable = property.canEdit(node) && session.editable(nodeID)
+        let editable = session.canEditInspectorNumber(property, nodeID: nodeID)
         field.isEditable = editable; field.isSelectable = true
         field.textColor = editable ? .labelColor : .secondaryLabelColor
         scrubLabel.isScrubbable = editable
@@ -74,13 +89,15 @@ struct InspectorNumberField: NSViewRepresentable {
         field.setAccessibilityLabel(property.title)
         scrubLabel.setAccessibilityIdentifier(property.identifier + ".scrub")
         scrubLabel.setAccessibilityLabel(L10n.format("拖动调整%@", property.title))
-        scrubLabel.toolTip = editable ? L10n.format("水平拖动调整%@ · Shift ×10 · Option ×0.1 · Escape 取消", property.title) : L10n.text("编组尺寸只读")
+        scrubLabel.toolTip = editable ? L10n.format("水平拖动调整%@ · Shift ×10 · Option ×0.1 · Escape 取消", property.title) : nil
         if textToken == nil { refreshValue() }
         needsLayout = true
     }
     private func refreshValue() {
-        guard let session, let nodeID, let node = session.node(nodeID) else { return }
-        field.stringValue = formatter.string(from: NSNumber(value: property.value(in: node))) ?? ""
+        guard let session, let nodeID else { return }
+        let value = session.inspectorValue(property, nodeID: nodeID)
+        field.stringValue = value.flatMap { formatter.string(from: NSNumber(value: $0)) } ?? ""
+        field.toolTip = field.stringValue
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }
     private func updateColors() {
@@ -109,7 +126,7 @@ struct InspectorNumberField: NSViewRepresentable {
         if textToken == nil, field.currentEditor() != nil { beginTextSegment() }
     }
     private func beginTextSegment() {
-        guard let session, let nodeID,
+        guard let session, let nodeID, session.selection == selection, session.inspectorAnchor == anchor,
               let token = session.beginInspectorEdit(property, nodeID: nodeID) else { return }
         textToken = token
         session.finishInspectorText = { [weak self] in self?.finishText() }
@@ -140,7 +157,7 @@ struct InspectorNumberField: NSViewRepresentable {
     }
 
     fileprivate func beginScrub() -> UUID? {
-        guard let session, let nodeID else { return nil }
+        guard let session, let nodeID, session.selection == selection, session.inspectorAnchor == anchor else { return nil }
         return session.beginInspectorEdit(property, nodeID: nodeID)
     }
     fileprivate func scrub(_ token: UUID, translation: CGFloat, modifiers: NSEvent.ModifierFlags) {

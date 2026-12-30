@@ -7,7 +7,7 @@ struct InspectorView: View {
 
     var sizeNotice: String? {
         guard let node = session.selected, !InspectorNumberProperty.width.canEdit(node) else { return nil }
-        return node.children.isEmpty ? L10n.text("编组尺寸只读") : L10n.text("拖动画布选框调整编组尺寸")
+        return L10n.text("编组尺寸只读")
     }
 
     private func number(_ property: InspectorNumberProperty, node: DesignNode) -> some View {
@@ -88,18 +88,22 @@ struct InspectorView: View {
                 Text(L10n.text("检查器")).font(.system(size: 12, weight: .semibold)).padding(.vertical, 4)
             }
             LayerActionsView(session: session)
-            if let node = session.selected {
-                if session.pathInspector == nil {
-                    HStack(spacing: 8) { number(.x, node: node); number(.y, node: node) }
-                }
+            if session.pathInspector == nil, let id = session.inspectorTransformID {
                 sectionTitle(L10n.text("布局"))
-                HStack(spacing: 8) { number(.width, node: node); number(.height, node: node) }
+                InspectorTransformControls(session: session, nodeID: id)
+            }
+            if let node = session.selected {
+                if session.pathInspector != nil {
+                    // Point coordinates and handle controls stay above the layer dimensions.
+                    sectionTitle(L10n.text("布局"))
+                    HStack(spacing: 8) { number(.width, node: node); number(.height, node: node) }
+                    HStack(spacing: 8) {
+                        number(.rotation, node: node)
+                        Color.clear.frame(maxWidth: .infinity).frame(height: 26)
+                    }
+                }
                 if let sizeNotice {
                     Text(sizeNotice).font(.caption).foregroundStyle(.secondary)
-                }
-                HStack(spacing: 8) {
-                    number(.rotation, node: node)
-                    Color.clear.frame(maxWidth: .infinity).frame(height: 26)
                 }
                 if node.kind == .frame {
                     Toggle(L10n.text("裁剪内容"), isOn: Binding(get: { node.clipsContent }, set: { value in session.update(node.id) { $0.clipsContent = value } }))

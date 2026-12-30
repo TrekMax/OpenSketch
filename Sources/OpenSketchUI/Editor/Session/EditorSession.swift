@@ -55,7 +55,16 @@ struct PathInspectorState: Equatable {
         didSet { if oldValue != pageID { selectedPageIDs = [pageID] } }
     }
     private(set) var selectedPageIDs: Set<UUID>
-    var selection: Set<UUID> = [] { willSet { if newValue != selection { finishPathOffset?(false); finishInspectorInput() } } }
+    var selection: Set<UUID> = [] {
+        willSet {
+            if newValue != selection {
+                finishPathOffset?(false)
+                finishInspectorInput()
+                inspectorAspectLocked = false
+                selectionFrames = SelectionFrames()
+            }
+        }
+    }
     var exportOptions = ExportOptions()
     var sketchReport = ""
     var svgImportDiagnostics: [SVGImportDiagnostic] = []
@@ -136,7 +145,10 @@ struct PathInspectorState: Equatable {
     }
     @ObservationIgnored private var canvasFinishInput: (() -> Void)?
     @ObservationIgnored var finishInspectorText: (() -> Void)?
+    @ObservationIgnored var selectionFrames = SelectionFrames()
     var inspectorEdit: InspectorNumberEdit?
+    var inspectorAnchor: InspectorAnchor = .topLeft
+    var inspectorAspectLocked = false
     var sidebarRename: SidebarRenameEdit?
     var sidebarLayerDrag: SidebarLayerDrag?
     // Hover is transient. Deliver it directly instead of invalidating the document UI.

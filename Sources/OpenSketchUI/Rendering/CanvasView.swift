@@ -576,6 +576,7 @@ struct CanvasHost: NSViewRepresentable {
             // Ordinary frames still use their layout constraints on resize.
             let transformed = resizing?.box.node.kind == .group ? resizing?.box.roots : nil
             session.commitGesture(transformedRoots: transformed ?? [])
+            if resizing?.selection != nil { session.rememberSelectionFrame() }
         }
         guides = []
         clearContainerDrag()
@@ -641,7 +642,7 @@ struct CanvasHost: NSViewRepresentable {
             } else if start != nil {
                 session.cancelGesture()
                 if let drag = resizing, drag.selection != nil {
-                    transformBoxCache = (session.page, session.selection, drag.box)
+                    session.selectionFrames.live = (session.page, session.selection, drag.box)
                 }
                 start = nil; creation = nil; resizing = nil
                 finishCreation(tool: creationTool); creationTool = nil

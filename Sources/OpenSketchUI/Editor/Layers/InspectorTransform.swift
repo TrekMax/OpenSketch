@@ -1,0 +1,102 @@
+import AppKit
+import OpenSketchCore
+
+enum InspectorAnchor: Int, CaseIterable {
+    case topLeft, top, topRight, left, center, right, bottomLeft, bottom, bottomRight
+
+    func point(in rect: CGRect) -> CGPoint {
+        CGPoint(x: rect.minX + CGFloat(rawValue % 3) * rect.width / 2,
+                y: rect.minY + CGFloat(rawValue / 3) * rect.height / 2)
+    }
+}
+
+extension InspectorNumberProperty {
+    var isTransform: Bool {
+        switch self {
+        case .x, .y, .width, .height, .rotation: true
+        default: false
+        }
+    }
+}
+
+extension EditorSession {
+    func setInspectorAnchor(_ anchor: InspectorAnchor) {
+        finishInspectorInput()
+        inspectorAnchor = anchor
+    }
+
+    func toggleInspectorAspectLock() {
+        finishInspectorInput()
+        inspectorAspectLocked.toggle()
+    }
+
+    // Multiple roots use the page ID as the identity of the native fields.
+    // No extra group is inserted into the document.
+    var inspectorTransformID: UUID? {
+        if selection.count == 1 { return selection.first }
+        guard selection.count > 1 else { return nil }
+        if multipleSelectionBox != nil { return pageID }
+        let ids = roots
+        return ids.count == 1 ? ids.first : nil
+    }
+
+    func inspectorValue(_ property: InspectorNumberProperty, nodeID: UUID) -> Double? {
+        guard let target = nodeID == pageID ? multipleSelectionBox?.node : node(nodeID) else { return nil }
+        return property.value(in: target, anchor: inspectorAnchor)
+    }
+
+    func canEditInspectorNumber(_ property: InspectorNumberProperty, nodeID: UUID) -> Bool {
+        if nodeID == pageID { return property.isTransform && multipleSelectionBox != nil }
+        guard let node = node(nodeID) else { return false }
+        return editable(nodeID) && property.canEdit(node)
+    }
+}
+
+extension InspectorNumberProperty {
+    func value(in node: DesignNode, anchor: InspectorAnchor) -> Double {
+        switch self {
+        case .x, .y:
+            let point = anchor.point(in: node.transformBounds).applying(SceneGeometry.localTransform(for: node))
+            return self == .x ? point.x : point.y
+        case .width, .height:
+            guard node.kind == .path else { return value(in: node) }
+            let rect = node.transformBounds
+            return self == .width ? rect.width : rect.height
+        default: return value(in: node)
+        }
+    }
+}
+
+extension InspectorNumberEdit {
+    /// Always start from the mouse-down snapshot. Successive scrubs must not
+    /// rescale paths, descendants or gaps using the previous preview.
+    func transformed(to value: Double) -> DesignNode {
+        let original = initialNode
+        if value == initialValue { return original }
+        var result = original
+        switch property {
+        case .x: result.frame.origin.x += value - initialValue
+        case .y: result.frame.origin.y += value - initialValue
+        case .rotation:
+            result.rotation = value
+            return original.adjusted(to: result, keeping: anchor.point(in: original.transformBounds))
+        case .width, .height:
+            let width = InspectorNumberProperty.width.value(in: original, anchor: anchor)
+            let height = InspectorNumberProperty.height.value(in: original, anchor: anchor)
+            if aspectLocked, width > 0, height > 0 {
+                // Clamp the factor once, so neither limit distorts the ratio.
+                let lower = min(1, 1 / min(width, height))
+                let upper = 1e7 / max(width, height)
+                let factor = min(upper, max(lower, value / initialValue))
+                result.frame.size = CGSize(width: original.frame.width * factor, height: original.frame.height * factor)
+            } else if property == .width {
+                result.frame.size.width = original.kind == .path && width > 0 ? original.frame.width * (value / width) : value
+            } else {
+                result.frame.size.height = original.kind == .path && height > 0 ? original.frame.height * (value / height) : value
+            }
+            return original.adjusted(to: result, keeping: anchor.point(in: original.transformBounds))
+        default: property.write(value, to: &result)
+        }
+        return result
+    }
+}
