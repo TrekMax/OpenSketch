@@ -183,10 +183,8 @@ extension CanvasView {
             return true
         }
         if edit.trackingRadius { return true }
-        if (123...126).contains(event.keyCode), session.pathInspector?.handle != nil,
-           event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.option] {
-            nudgePathPoints(by: CGVector(dx: event.keyCode == 123 ? -0.1 : event.keyCode == 124 ? 0.1 : 0,
-                                        dy: event.keyCode == 126 ? -0.1 : event.keyCode == 125 ? 0.1 : 0))
+        if !event.modifierFlags.contains(.command), let delta = session.nudgePreferences.arrowDelta(for: event) {
+            if edit.drag == nil, edit.marquee == nil { nudgePathPoints(by: delta) }
             return true
         }
         if event.keyCode == 51 || event.keyCode == 117 {
@@ -202,11 +200,6 @@ extension CanvasView {
         case 30, 33:
             let step: CGFloat = shift ? 10 : 1
             setPointRadius(max(0, (session.pathInspector?.radius ?? 0) + (event.keyCode == 30 ? step : -step)))
-        case 123...126:
-            let step: CGFloat = shift ? 10 : 1
-            let delta = CGVector(dx: event.keyCode == 123 ? -step : event.keyCode == 124 ? step : 0,
-                                 dy: event.keyCode == 126 ? -step : event.keyCode == 125 ? step : 0)
-            nudgePathPoints(by: delta)
         default:
             switch key {
             case "x": if !event.isARepeat { togglePathSelection() }

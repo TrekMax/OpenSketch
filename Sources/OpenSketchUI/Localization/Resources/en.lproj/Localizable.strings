@@ -573,6 +573,14 @@
 "画布" = "Canvas";
 "显示全局预览地图" = "Show Minimap";
 "重置地图位置" = "Reset Minimap Position";
+"键盘步进" = "Nudge Steps";
+"普通" = "Normal";
+"⇧ Shift" = "⇧ Shift";
+"⌥ Option" = "⌥ Option";
+"恢复默认值" = "Restore Defaults";
+"请输入 0.01 到 10000 之间的步进值。" = "Enter a step between 0.01 and 10000.";
+"方向键移动图层，⌘ + 方向键调整宽高。在检查器中按 ↑ ↓ 调整数值。" = "Use arrow keys to move layers, ⌘ + arrows to resize, and ↑ ↓ to adjust Inspector values.";
+"↑↓ 调整数值 · Shift 加速 · Option 精调" = "↑↓ to adjust · Shift for larger steps · Option for finer steps";
 "全局预览地图" = "Minimap";
 "打开最近" = "Open Recent";
 "清除菜单" = "Clear Menu";

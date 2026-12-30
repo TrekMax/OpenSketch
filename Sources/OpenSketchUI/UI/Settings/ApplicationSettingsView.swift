@@ -41,6 +41,9 @@ private struct GeneralSettingsForm: View {
                         Button(L10n.text("重置地图位置")) { map.reset() }
                     }
                 }
+                PreferenceRow(title: "键盘步进") {
+                    NudgeSettingsRow(settings: .shared)
+                }
                 PreferenceRow(title: "语言") {
                     VStack(alignment: .leading, spacing: 6) {
                         Picker(L10n.text("语言"), selection: Binding(get: { language.selection }, set: { language.select($0) })) {
@@ -56,5 +59,62 @@ private struct GeneralSettingsForm: View {
             .frame(maxWidth: .infinity)
         }
     }
+}
 
+struct NudgeSettingsRow: View {
+    @Bindable var settings: NudgePreferences
+    @FocusState private var focused: String?
+    @State private var drafts: [String: String] = [:]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 16) {
+                field("普通", id: "normal", value: $settings.normal)
+                field("⇧ Shift", id: "large", value: $settings.large)
+                field("⌥ Option", id: "fine", value: $settings.fine)
+                Spacer(minLength: 0)
+                Button(L10n.text("恢复默认值")) {
+                    drafts.removeAll()
+                    focused = nil
+                    settings.reset()
+                }
+                .accessibilityIdentifier("settings.nudge.reset")
+            }
+            Group {
+                if let focused, let draft = drafts[focused], NudgePreferences.parse(draft) == nil {
+                    Text(L10n.text("请输入 0.01 到 10000 之间的步进值。")).foregroundStyle(.red)
+                } else {
+                    Text(L10n.text("方向键移动图层，⌘ + 方向键调整宽高。在检查器中按 ↑ ↓ 调整数值。")).foregroundStyle(.secondary)
+                }
+            }
+            .font(.caption)
+        }
+    }
+
+    private func field(_ title: String, id: String, value: Binding<Double>) -> some View {
+        let text = Binding(
+            get: { drafts[id] ?? value.wrappedValue.formatted(.number.grouping(.never).locale(.current)) },
+            set: { drafts[id] = $0 }
+        )
+        func commit() {
+            guard let input = drafts.removeValue(forKey: id), let step = NudgePreferences.parse(input) else { return }
+            value.wrappedValue = step
+        }
+        return HStack(spacing: 6) {
+            Text(L10n.text(title))
+            TextField(L10n.text(title), text: text)
+                .labelsHidden()
+                .textFieldStyle(.roundedBorder)
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .frame(width: 64)
+                .focused($focused, equals: id)
+                .accessibilityIdentifier("settings.nudge.\(id)")
+                .onSubmit(commit)
+                .onChange(of: focused) { previous, _ in
+                    if previous == id { commit() }
+                }
+                .onExitCommand { drafts[id] = nil }
+        }
+    }
 }

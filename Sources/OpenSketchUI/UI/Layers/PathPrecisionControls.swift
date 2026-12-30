@@ -135,7 +135,7 @@ struct PathNumberField: NSViewRepresentable {
         context.coordinator.session = session
         field.setAccessibilityIdentifier("inspector.point.\(property.rawValue)")
         field.setAccessibilityLabel(property.title)
-        field.toolTip = L10n.text("支持四则运算、百分比和相对调整，如 w/2、50%、+10、-=5")
+        field.toolTip = InspectorNudge.help
         if field.currentEditor() == nil { field.stringValue = Coordinator.display(value) }
     }
 

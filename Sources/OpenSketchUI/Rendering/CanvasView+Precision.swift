@@ -3,7 +3,7 @@ import OpenSketchCore
 
 enum PrecisionInput {
     case marquee(origin: CGPoint, rect: CGRect?, initial: Set<UUID>, extending: Bool)
-    case nudge(keys: Set<UInt16>, delta: CGSize)
+    case nudge(CanvasNudge)
 }
 
 extension CanvasView {
@@ -42,43 +42,10 @@ extension CanvasView {
         precision = nil; guides = []
         switch active {
         case let .marquee(_, _, initial, _): if cancel { session.selection = initial }
-        case .nudge: if cancel { session.cancelGesture() } else { session.commitGesture() }
+        case .nudge(let input): input.finish(in: session, cancel: cancel)
         case nil: break
         }
         needsDisplay = true
-    }
-
-    func nudge(with event: NSEvent) -> Bool {
-        guard (123...126).contains(event.keyCode),
-              event.modifierFlags.intersection([.command, .option, .control]).isEmpty else { return false }
-        guard !session.selection.isEmpty else { return true }
-        if case .nudge = precision {} else {
-            session.finishInput?()
-            session.beginGesture()
-            precision = .nudge(keys: [], delta: .zero)
-        }
-        guard case var .nudge(keys, delta) = precision else { return true }
-        let step: CGFloat = event.modifierFlags.contains(.shift) ? 10 : 1
-        switch event.keyCode {
-        case 123: delta.width -= step
-        case 124: delta.width += step
-        case 125: delta.height += step
-        default: delta.height -= step
-        }
-        keys.insert(event.keyCode)
-        precision = .nudge(keys: keys, delta: delta)
-        session.moveSelection(by: delta)
-        needsDisplay = true
-        return true
-    }
-
-    func releaseNudge(_ code: UInt16) -> Bool {
-        guard case let .nudge(held, delta) = precision, held.contains(code) else { return false }
-        var keys = held
-        keys.remove(code)
-        precision = .nudge(keys: keys, delta: delta)
-        if keys.isEmpty { finishPrecision() }
-        return true
     }
 
     func moveSnapping(to point: CGPoint, from origin: CGPoint, event: NSEvent) -> Bool {

@@ -38,7 +38,7 @@ struct InspectorExpressionField: NSViewRepresentable {
         context.coordinator.secondary = self
         field.isEnabled = context.environment.isEnabled
         field.placeholderString = placeholder
-        field.toolTip = L10n.text("支持四则运算、百分比和相对调整，如 w/2、50%、+10、-=5")
+        field.toolTip = InspectorNudge.help
         if field.currentEditor() == nil { field.stringValue = display }
     }
 
@@ -74,30 +74,45 @@ struct InspectorExpressionField: NSViewRepresentable {
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+        guard let field = control as? NSTextField else { return false }
+        if field.isEditable, field.isEnabled, let session,
+           let nudge = InspectorNudge(command, in: textView, preferences: session.nudgePreferences) {
+            let text = textView.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let value = evaluated(text, from: initial, in: session) {
+                let next = nudge.adding(to: value)
+                nudge.replace(in: textView, with: property == .length ? max(0, next) : next)
+            }
+            return true
+        }
         let cancel = command == #selector(NSResponder.cancelOperation(_:))
-        guard cancel || command == #selector(NSResponder.insertNewline(_:)),
-              let field = control as? NSTextField else { return false }
+        guard cancel || command == #selector(NSResponder.insertNewline(_:)) else { return false }
         finish(field, cancel: cancel)
         field.window?.makeFirstResponder(nil)
         if property != nil { session?.focusPathCanvas?() }
         return true
     }
 
-    private func finish(_ field: NSTextField, cancel: Bool = false) {
-        guard let initial, let session else { return }
-        self.initial = nil
-        session.finishInspectorText = nil
-        let text = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
-        field.stringValue = initial
-        guard !cancel, text != initial else { return }
+    private func evaluated(_ text: String, from initial: String?, in session: EditorSession) -> Double? {
         let current = property?.current(in: session).map { Double($0) } ?? secondary?.value
-        let number = InspectorExpression.evaluate(text, current: current ?? 0,
-                                                  percentBase: secondary?.percentBase ?? current ?? 0,
-                                                  variables: variables(in: session),
-                                                  decimalSeparator: Locale.current.decimalSeparator ?? ".")
+        // The displayed value may have been rounded before editing began.
+        if initial == nil || text == initial { return current }
         // A mixed radius has no single baseline for a relative operation.
         let relative = text.first.map { "+*/＋＊／".contains($0) } == true || text.hasPrefix("-=") || text.hasPrefix("－＝")
-        guard let number, current != nil || !(relative || text.contains("%") || text.contains("％")) else {
+        if current == nil && (relative || text.contains("%") || text.contains("％")) { return nil }
+        return InspectorExpression.evaluate(text, current: current ?? 0,
+                                             percentBase: secondary?.percentBase ?? current ?? 0,
+                                             variables: variables(in: session),
+                                             decimalSeparator: Locale.current.decimalSeparator ?? ".")
+    }
+
+    private func finish(_ field: NSTextField, cancel: Bool = false) {
+        guard let initial, let session else { return }
+        let text = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
+        self.initial = nil
+        session.finishInspectorText = nil
+        field.stringValue = initial
+        guard !cancel, text != initial else { return }
+        guard let number = evaluated(text, from: initial, in: session) else {
             if property == .offset {
                 // Applying an invalid offset must not reuse a prior preview.
                 session.updatePathOffset?(.nan)

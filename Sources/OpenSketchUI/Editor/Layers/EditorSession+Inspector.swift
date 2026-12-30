@@ -87,6 +87,16 @@ extension EditorSession {
 
     @discardableResult func beginInspectorEdit(_ property: InspectorNumberProperty, nodeID: UUID) -> UUID? {
         finishInput?()
+        guard let edit = inspectorSnapshot(property, nodeID: nodeID) else { return nil }
+        inspectorFormulaInvalid = false
+        inspectorEdit = edit
+        history.begin(document: document)
+        return edit.token
+    }
+
+    // Canvas keyboard sizing uses the same geometry without taking ownership
+    // of a text field or starting a second history transaction.
+    func inspectorSnapshot(_ property: InspectorNumberProperty, nodeID: UUID) -> InspectorNumberEdit? {
         guard inspectorTransformID == nodeID, canEditInspectorNumber(property, nodeID: nodeID) else { return nil }
         let multiple: (CanvasTransformBox, CanvasSelectionTransform)?
         let initial: DesignNode
@@ -100,16 +110,12 @@ extension EditorSession {
             multiple = nil
             initial = node
         }
-        let edit = InspectorNumberEdit(documentID: document.id, pageID: pageID, nodeID: nodeID,
+        return InspectorNumberEdit(documentID: document.id, pageID: pageID, nodeID: nodeID,
                                        property: property, initialNode: initial, initialDocument: document,
                                        selection: selection, anchor: inspectorAnchor,
                                        aspectLocked: inspectorAspectLocked,
                                        percentBase: inspectorPercentBase(property, initial: initial, roots: multiple?.0.roots),
                                        multiple: multiple)
-        inspectorFormulaInvalid = false
-        inspectorEdit = edit
-        history.begin(document: document)
-        return edit.token
     }
 
     func scrubInspectorNumber(_ token: UUID, translation: Double, modifiers: NSEvent.ModifierFlags = []) {

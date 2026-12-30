@@ -98,7 +98,7 @@ struct InspectorNumberField: NSViewRepresentable {
         guard let session, let nodeID else { return }
         let value = session.inspectorValue(property, nodeID: nodeID)
         field.stringValue = value.flatMap { formatter.string(from: NSNumber(value: $0)) } ?? ""
-        field.toolTip = field.stringValue + "\n" + L10n.text("支持四则运算、百分比和相对调整，如 w/2、50%、+10、-=5")
+        field.toolTip = field.stringValue + "\n" + InspectorNudge.help
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }
     private func updateColors() {
@@ -184,11 +184,40 @@ struct InspectorNumberField: NSViewRepresentable {
         refreshValue()
     }
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if field.isEditable, field.isEnabled, let session,
+           let nudge = InspectorNudge(commandSelector, in: textView, preferences: session.nudgePreferences) {
+            // Read the unrounded live preview, including formula evaluation,
+            // locked proportions and any limits reached on the previous step.
+            guard let nodeID, session.selection == selection, session.inspectorAnchor == anchor,
+                  session.canEditInspectorNumber(property, nodeID: nodeID),
+                  lastPreview?.valid != false,
+                  let current = nudgeValue(in: session, nodeID: nodeID),
+                  let value = property.normalized(nudge.adding(to: current)), value != current else { return true }
+            var suffix = ""
+            if property == .width || property == .height,
+               let last = textView.string.last(where: { !$0.isWhitespace }), "lrtbcm".contains(last.lowercased()) {
+                suffix = String(last)
+            }
+            nudge.replace(in: textView, with: value, suffix: suffix)
+            return true
+        }
         guard commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
         finishText(cancel: true)
         window?.makeFirstResponder(nil)
         return true
     }
+
+    private func nudgeValue(in session: EditorSession, nodeID: UUID) -> Double? {
+        guard property == .opacity, let opacity = session.node(nodeID)?.style.opacity else {
+            return session.inspectorValue(property, nodeID: nodeID)
+        }
+        // Converting 0.298 back to percent gives 29.799999999999997.
+        // Use the shorter decimal only when it preserves the exact stored value.
+        let percent = opacity * 100
+        if let clean = Double(String(format: "%.15g", percent)), clean / 100 == opacity { return clean }
+        return percent
+    }
+
     func endInput() {
         finishText(); scrubLabel.finishScrub()
         if let edit = session?.inspectorEdit, edit.nodeID == nodeID, edit.property == property {

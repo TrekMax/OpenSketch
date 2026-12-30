@@ -153,6 +153,7 @@ struct PathInspectorState: Equatable {
     @ObservationIgnored var finishInspectorText: (() -> Void)?
     @ObservationIgnored var selectionFrames = SelectionFrames()
     var inspectorEdit: InspectorNumberEdit?
+    var nudgePreferences = NudgePreferences.shared
     var inspectorAnchor: InspectorAnchor = .topLeft
     var inspectorAspectLocked = false
     var sidebarRename: SidebarRenameEdit?

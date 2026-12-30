@@ -94,22 +94,48 @@ extension InspectorNumberEdit {
             result.rotation = value
             return original.adjusted(to: result, keeping: anchor.localPoint(in: original))
         case .width, .height:
-            let width = InspectorNumberProperty.width.value(in: original, anchor: anchor)
-            let height = InspectorNumberProperty.height.value(in: original, anchor: anchor)
-            if aspectLocked, width > 0, height > 0 {
-                // Clamp the factor once, so neither limit distorts the ratio.
-                let lower = min(1, 1 / min(width, height))
-                let upper = 1e7 / max(width, height)
-                let factor = min(upper, max(lower, value / initialValue))
-                result.frame.size = CGSize(width: original.frame.width * factor, height: original.frame.height * factor)
-            } else if property == .width {
-                result.frame.size.width = original.kind == .path && width > 0 ? original.frame.width * (value / width) : value
-            } else {
-                result.frame.size.height = original.kind == .path && height > 0 ? original.frame.height * (value / height) : value
-            }
-            return original.adjusted(to: result, keeping: anchor.localPoint(in: original))
+            var size = initialSize
+            if property == .width { size.width = value } else { size.height = value }
+            return resized(to: size, along: property, anchor: anchor)
         default: property.write(value, to: &result)
         }
         return result
+    }
+
+    var initialSize: CGSize {
+        CGSize(width: InspectorNumberProperty.width.value(in: initialNode, anchor: anchor),
+               height: InspectorNumberProperty.height.value(in: initialNode, anchor: anchor))
+    }
+
+    func resized(to size: CGSize, along axis: InspectorNumberProperty, anchor: InspectorAnchor) -> DesignNode {
+        let original = initialNode
+        let base = initialSize
+        guard size != base else { return original }
+        var result = original
+        if aspectLocked, base.width > 0, base.height > 0 {
+            // Clamp the factor once, so neither limit distorts the ratio.
+            let lower = min(1, 1 / min(base.width, base.height))
+            let upper = 1e7 / max(base.width, base.height)
+            let ratio = axis == .width ? size.width / base.width : size.height / base.height
+            let factor = min(upper, max(lower, ratio))
+            if factor == 1 { return original }
+            result.frame.size = CGSize(width: original.frame.width * factor, height: original.frame.height * factor)
+            // Keep the edited axis exact. Multiplying back by the ratio can
+            // otherwise turn 40.1 into 40.099999999999994 on the next key.
+            if ratio == factor, original.kind != .path {
+                if axis == .width { result.frame.size.width = size.width }
+                else { result.frame.size.height = size.height }
+            }
+        } else {
+            if size.width != base.width {
+                result.frame.size.width = original.kind == .path && base.width > 0
+                    ? original.frame.width * (size.width / base.width) : size.width
+            }
+            if size.height != base.height {
+                result.frame.size.height = original.kind == .path && base.height > 0
+                    ? original.frame.height * (size.height / base.height) : size.height
+            }
+        }
+        return original.adjusted(to: result, keeping: anchor.localPoint(in: original))
     }
 }
