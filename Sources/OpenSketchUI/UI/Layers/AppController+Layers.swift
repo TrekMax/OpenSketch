@@ -29,7 +29,29 @@ extension AppController {
             item.submenu = submenu
             menu.addItem(item)
         }
+        let paths = NSMenu(title: L10n.text("路径"))
+        for command in PathToolAction.allCases {
+            let item = paths.addItem(withTitle: command.title, action: #selector(performPathCommand(_:)), keyEquivalent: "")
+            item.target = self
+            item.identifier = .init("path.\(command.rawValue)")
+            item.image = NSImage(systemSymbolName: command.symbol, accessibilityDescription: nil)
+            item.representedObject = command
+        }
+        menu.addItem(withTitle: paths.title, action: nil, keyEquivalent: "").submenu = paths
         return menu
+    }
+
+    func canPerformPathCommand(_ command: PathToolAction, focusedWindow: NSWindow?) -> Bool {
+        let target = focusedWindow ?? window
+        guard !isSettingsWindow(target), window == nil || target === window,
+              !(target?.firstResponder is NSTextView) else { return false }
+        return session.canPerformPathAction(command)
+    }
+
+    @objc func performPathCommand(_ sender: NSMenuItem) {
+        guard let command = sender.representedObject as? PathToolAction,
+              canPerformPathCommand(command, focusedWindow: NSApp.keyWindow) else { return }
+        session.performPathAction?(command)
     }
 
     @objc func performLayerCommand(_ sender: NSMenuItem) {

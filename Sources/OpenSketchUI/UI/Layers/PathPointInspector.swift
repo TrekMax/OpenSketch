@@ -66,7 +66,7 @@ struct PathPointInspector: View {
                         .accessibilityIdentifier("inspector.pointType.\(type.rawValue)")
                     }
                 }
-                .disabled(state.pointCount == 0)
+                .disabled(state.pointCount == 0 || state.scissors)
                 .padding(2)
                 .background(Color(nsColor: EditorPalette.inspectorControl), in: RoundedRectangle(cornerRadius: 7))
                 HStack(spacing: 0) {
@@ -79,8 +79,35 @@ struct PathPointInspector: View {
                     }
                     .toggleStyle(.button)
                     .fixedSize()
+                    .disabled(state.scissors)
                     .accessibilityIdentifier("inspector.pointSelection")
                     .help(L10n.text("拖动框选节点，单击线段不加点"))
+                }
+                if state.canRound {
+                    PathCornerControl(session: session, radius: state.radius)
+                }
+                HStack(spacing: 4) {
+                    ForEach(PathToolAction.allCases, id: \.rawValue) { action in
+                        let active = action == .scissors && state.scissors
+                        let enabled = session.canPerformPathAction(action)
+                        Button { session.performPathAction?(action) } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: action.symbol)
+                                Text(action.shortTitle).lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 25)
+                            .foregroundStyle(active && scheme == .light ? Color.white : .primary)
+                            .background(active ? EditorPalette.layerSelection(scheme) : Color(nsColor: EditorPalette.inspectorControl),
+                                        in: RoundedRectangle(cornerRadius: 6))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!enabled)
+                        .help("\(action.title)  (\(action.key.uppercased()))")
+                        .accessibilityLabel(action.title)
+                        .accessibilityIdentifier("inspector.path.\(action.rawValue)")
+                        .accessibilityAddTraits(active ? .isSelected : [])
+                    }
                 }
                 if state.canContinue {
                     Button(action: resume) {
@@ -91,6 +118,43 @@ struct PathPointInspector: View {
                 }
             }
             .font(.system(size: 11)).controlSize(.small)
+        }
+    }
+}
+
+private extension PathToolAction {
+    @MainActor var shortTitle: String {
+        switch self {
+        case .join: L10n.text("接合")
+        case .split: L10n.text("拆分")
+        case .scissors: L10n.text("剪刀")
+        }
+    }
+}
+
+private struct PathCornerControl: View {
+    let session: EditorSession
+    let radius: CGFloat?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(L10n.text("节点圆角")).fixedSize()
+            Slider(value: Binding(
+                get: { Double(radius ?? 0) },
+                set: { session.setPointRadius?(CGFloat(($0 * 2).rounded() / 2)) }
+            ), in: 0...max(100, Double(radius ?? 0)),
+               onEditingChanged: { session.trackPointRadius?($0) })
+                .accessibilityLabel(L10n.text("节点圆角"))
+                .accessibilityIdentifier("inspector.pointRadius.slider")
+            TextField(L10n.text("混合"), value: Binding<Double?>(
+                get: { radius.map { Double($0) } },
+                set: { if let value = $0 { session.setPointRadius?(max(0, CGFloat(value))) } }
+            ), format: .number.precision(.fractionLength(0...3)))
+                .multilineTextAlignment(.trailing)
+                .monospacedDigit()
+                .frame(width: 54)
+                .accessibilityLabel(L10n.text("节点圆角"))
+                .accessibilityIdentifier("inspector.pointRadius.value")
         }
     }
 }

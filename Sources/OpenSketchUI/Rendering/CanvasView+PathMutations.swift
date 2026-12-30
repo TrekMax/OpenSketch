@@ -4,6 +4,23 @@ import OpenSketchCore
 extension CanvasView {
     typealias PathChange = (layer: CanvasPathEdit.Layer, path: VectorPath)
 
+    /// Keep the node's coordinate system fixed in its parent as the local
+    /// bounds change. Metadata-only edits leave the transform untouched.
+    func replacingPath(of node: DesignNode, with path: VectorPath) -> DesignNode? {
+        var result = node
+        if path.commands == node.path.commands {
+            result.path = path
+        } else {
+            guard let geometry = try? PathEditing.normalized(path) else { return nil }
+            let transform = SceneGeometry.localTransform(for: node)
+                .translatedBy(x: geometry.frame.minX, y: geometry.frame.minY)
+            result.frame.size = geometry.frame.size
+            result.path = geometry.path
+            result = SceneGeometry.settingLocalTransform(transform, on: result)
+        }
+        return result
+    }
+
     /// Prepare every layer before publishing the document. A rejected edit on
     /// one path must never leave a partial edit on the other selected paths.
     @discardableResult
@@ -13,17 +30,7 @@ extension CanvasView {
         var document = session.document
         for (layer, path) in changes {
             guard session.editable(layer.id) else { return false }
-            var result = layer.node
-            if path.commands == result.path.commands {
-                result.path = path
-            } else {
-                guard let geometry = try? PathEditing.normalized(path) else { return false }
-                let transform = SceneGeometry.localTransform(for: result)
-                    .translatedBy(x: geometry.frame.minX, y: geometry.frame.minY)
-                result.frame.size = geometry.frame.size
-                result.path = geometry.path
-                result = SceneGeometry.settingLocalTransform(transform, on: result)
-            }
+            guard let result = replacingPath(of: layer.node, with: path) else { return false }
             guard document.updateNode(id: layer.id, onPageAt: page, { $0 = result }) else { return false }
         }
         if !continuous { session.beginGesture() }

@@ -110,7 +110,7 @@ extension CanvasView {
         let location = convert(event.locationInWindow, from: nil)
         let overMap = overview.map { !$0.isHidden && $0.frame.contains(location) } ?? false
         guard bounds.contains(location), !overMap else { mouseExited(with: event); return }
-        if pen != nil { updatePenPreview(event); return }
+        if session.tool == .pen || pen != nil { updatePenPreview(event); return }
         if pathEdit != nil { updatePathPreview(event); return }
         guard canHover else { clearHover(); return }
         if let label = title(at: location) {
@@ -140,7 +140,7 @@ extension CanvasView {
 
     override func flagsChanged(with event: NSEvent) {
         if zoomTool != nil { window?.invalidateCursorRects(for: self) }
-        if canHover || pen != nil || pathEdit != nil { mouseMoved(with: event) }
+        if canHover || session.tool == .pen || pen != nil || pathEdit != nil { mouseMoved(with: event) }
         super.flagsChanged(with: event)
     }
 }

@@ -279,6 +279,7 @@ public enum DocumentCodec {
             }
         }
         func path(_ path: VectorPath) throws {
+            guard path.hasValidCornerRadii else { throw DocumentCodecError.invalidContent("pathCornerRadius") }
             commandCount += path.commands.count
             guard commandCount <= maximumPathCommands else { throw DocumentCodecError.limitExceeded("pathCommands") }
             var hasSubpath = false

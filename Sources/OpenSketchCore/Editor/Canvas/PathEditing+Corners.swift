@@ -32,7 +32,7 @@ extension PathEditing {
             defer { start = next }
             guard (start..<end).contains(where: indices.contains) else {
                 for index in start..<next {
-                    if let type = path.pointTypes[index] { result.pointTypes[result.commands.count] = type }
+                    result.copyAnchorProperties(from: path, at: index, to: result.commands.count)
                     result.commands.append(commands[index])
                 }
                 continue
@@ -48,7 +48,7 @@ extension PathEditing {
             let origin = try position(first)
             if kept.count == 2, try position(last) == origin { throw PathEditingError.invalidSequence }
             for (offset, index) in kept.enumerated() {
-                if let type = path.pointTypes[index] { result.pointTypes[result.commands.count] = type }
+                result.copyAnchorProperties(from: path, at: index, to: result.commands.count)
                 let command = offset == 0 ? .move(to: origin) : try edge(from: kept[offset - 1], to: index)
                 result.commands.append(command)
             }
@@ -59,6 +59,7 @@ extension PathEditing {
                 result.commands.append(.close)
             }
         }
+        result.pruneOpenEndpoints()
         return result
     }
 
@@ -82,7 +83,7 @@ extension PathEditing {
         if case let .line(end) = result.commands[index], result.commands.dropFirst(index + 1).first == .close,
            let first = subpathStart(through: index, in: path), path.commands[first] == .move(to: end) {
             result.commands.remove(at: index)
-            result.shiftTypes(startingAt: index + 1, by: -1)
+            result.shiftProperties(startingAt: index + 1, by: -1)
         }
         return result
     }

@@ -376,6 +376,14 @@
 "混合" = "Mixed";
 "拖动框选节点，单击线段不加点" = "Drag to select points without adding points on segments";
 "只选点 (X)" = "Select (X)";
+"接合" = "Join";
+"拆分" = "Break";
+"连接端点" = "Join Endpoints";
+"断开节点" = "Break at Point";
+"剪刀" = "Scissors";
+"节点圆角" = "Radius";
+"单击移除线段 · Esc 或 Return 退出剪刀" = "Click to remove a segment · Esc or Return to exit Scissors";
+"至少保留一条线段" = "Keep at least one segment.";
 "继续绘制" = "Continue Drawing";
 "路径 %d · 已选节点 %d" = "Paths %d · Selected %d";
 "编辑节点" = "Edit Points";

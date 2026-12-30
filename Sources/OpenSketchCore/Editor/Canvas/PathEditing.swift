@@ -65,7 +65,8 @@ public enum PathEditing {
         let origin = CGPoint(x: minX, y: minY)
         let commands = path.commands.map { map($0) { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) } }
         return PathGeometry(frame: CGRect(x: minX, y: minY, width: max(1, maxX - minX), height: max(1, maxY - minY)),
-                            path: VectorPath(commands: commands, pointTypes: path.pointTypes))
+                            path: VectorPath(commands: commands, pointTypes: path.pointTypes,
+                                             cornerRadii: path.cornerRadii))
     }
 
     public static func geometry(points: [CGPoint], closed: Bool = false) throws -> PathGeometry {
@@ -147,6 +148,7 @@ public enum PathEditing {
             var result = path
             if command == .close { result.insertCommand(curve, at: index) }
             else { result.commands[index] = curve }
+            result.pruneCorners(onEdge: index)
             guard (try? validate(result)) != nil else { return nil }
             return result
         }
@@ -155,6 +157,7 @@ public enum PathEditing {
     public static func segment(near point: CGPoint, tolerance: CGFloat, midpoint: Bool = false,
                                in path: VectorPath, transform: CGAffineTransform = .identity) -> SegmentHit? {
         guard finite(point), tolerance.isFinite, tolerance >= 0, (try? validate(path)) != nil else { return nil }
+        let visible = visibleParameters(in: path)
         var first = CGPoint.zero, start = CGPoint.zero
         var best: SegmentHit?
         var limit = tolerance
@@ -162,6 +165,8 @@ public enum PathEditing {
             let end, position: CGPoint
             let t: CGFloat
             let origin = start
+            let range = visible[index] ?? 0...1
+            let middle = (range.lowerBound + range.upperBound) / 2
             switch command {
             case .move(let p):
                 first = p
@@ -175,20 +180,21 @@ public enum PathEditing {
                 let lengthSquared = dx * dx + dy * dy
                 guard lengthSquared > 0 else { continue }
                 let nearest = ((point.x - p.x) * dx + (point.y - p.y) * dy) / lengthSquared
-                guard nearest > 0, nearest < 1 else { continue }
+                guard nearest > range.lowerBound, nearest < range.upperBound else { continue }
                 let projected = interpolate(p, q, nearest)
                 let distance = hypot(point.x - projected.x, point.y - projected.y)
                 guard distance <= limit else { continue }
                 limit = distance
-                t = midpoint ? 0.5 : nearest
+                t = midpoint ? middle : nearest
                 position = interpolate(origin, end, t)
             case .cubic(let a, let b, let p):
                 end = p
                 start = p
                 let projected = Cubic(origin.applying(transform), a.applying(transform),
                                       b.applying(transform), end.applying(transform))
-                guard let hit = projected.nearest(to: point, tolerance: limit) else { continue }
-                t = midpoint ? 0.5 : hit.t
+                guard let hit = projected.nearest(to: point, tolerance: limit),
+                      hit.t > range.lowerBound, hit.t < range.upperBound else { continue }
+                t = midpoint ? middle : hit.t
                 limit = hit.distance
                 position = Cubic(origin, a, b, end).split(at: t).0.end
             }
@@ -217,7 +223,7 @@ public enum PathEditing {
         CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)
     }
 
-    private struct Cubic {
+    struct Cubic {
         let start, a, b, end: CGPoint
 
         init(_ start: CGPoint, _ a: CGPoint, _ b: CGPoint, _ end: CGPoint) {
@@ -286,9 +292,13 @@ public enum PathEditing {
         guard !path.commands.isEmpty, hasOpenSubpath(path) else { throw PathEditingError.invalidSequence }
         var result = path
         result.commands.append(.close)
-        if let seam = explicitClosure(at: result.commands.count - 2, in: result),
-           let type = result.pointTypes.removeValue(forKey: seam.last), result.pointTypes[seam.first] == nil {
-            result.pointTypes[seam.first] = type
+        if let seam = explicitClosure(at: result.commands.count - 2, in: result) {
+            if let type = result.pointTypes.removeValue(forKey: seam.last), result.pointTypes[seam.first] == nil {
+                result.pointTypes[seam.first] = type
+            }
+            if let radius = result.cornerRadii.removeValue(forKey: seam.last), result.cornerRadii[seam.first] == nil {
+                result.cornerRadii[seam.first] = radius
+            }
         }
         return result
     }
@@ -303,6 +313,7 @@ public enum PathEditing {
         }
         var result = path
         result.commands[index] = .cubic(control1: control1, control2: control2, to: destination)
+        result.pruneCorners(onEdge: index)
         try validate(result)
         return result
     }
@@ -390,6 +401,7 @@ public enum PathEditing {
                 result.pointTypes[i] = nil
             }
         }
+        result.pruneOpenEndpoints()
         try validate(result)
         return result
     }
@@ -409,7 +421,7 @@ public enum PathEditing {
                     throw PathEditingError.invalidSequence
                 }
                 let key = index == start && seam ? start : result.commands.count
-                if let type = path.pointTypes[index] { result.pointTypes[key] = type }
+                result.copyAnchorProperties(from: path, at: index, to: key)
                 if index == last {
                     result.commands.append(.move(to: p))
                 } else if case let .cubic(a, b, _) = path.commands[index + 1] {
@@ -435,7 +447,7 @@ public enum PathEditing {
         guard !indices.contains(0) else { throw PathEditingError.cannotRemoveMove }
         var result = VectorPath()
         for (index, command) in path.commands.enumerated() where !indices.contains(index) {
-            if let type = path.pointTypes[index] { result.pointTypes[result.commands.count] = type }
+            result.copyAnchorProperties(from: path, at: index, to: result.commands.count)
             result.commands.append(command)
         }
         try validate(result)
@@ -444,6 +456,7 @@ public enum PathEditing {
 
     public static func validate(_ path: VectorPath) throws {
         guard !path.commands.isEmpty else { throw PathEditingError.emptyPath }
+        guard path.hasValidCornerRadii else { throw PathEditingError.invalidGeometry }
         var open = false
         for command in path.commands {
             switch command {

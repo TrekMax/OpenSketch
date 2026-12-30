@@ -178,6 +178,11 @@ import OpenSketchCore
             guard let url = session.url, let protection else { return false }
             return FileManager.default.fileExists(atPath: protection.backupURL(for: url).path)
         }
+        if menuItem.action == #selector(performPathCommand(_:)) {
+            guard let command = menuItem.representedObject as? PathToolAction else { return false }
+            if command == .scissors { menuItem.state = session.pathInspector?.scissors == true ? .on : .off }
+            return canPerformPathCommand(command, focusedWindow: focusedWindow)
+        }
         if menuItem.action == #selector(performLayerCommand(_:)) {
             guard activeTextEditor == nil, let command = menuItem.representedObject as? LayerCommand else { return false }
             return session.canPerform(command)

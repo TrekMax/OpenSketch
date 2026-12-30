@@ -55,8 +55,14 @@ struct InspectorView: View {
                 PathPointInspector(session: session)
                 EditorDivider()
             } else if session.canEditSelectedPaths {
-                Button(L10n.text("编辑节点")) { session.editSelectedPaths() }
-                    .accessibilityIdentifier("inspector.pathEdit")
+                HStack {
+                    Button(L10n.text("编辑节点")) { session.editSelectedPaths() }
+                        .accessibilityIdentifier("inspector.pathEdit")
+                    if session.canPerformPathAction(.join) {
+                        Button(L10n.text("连接端点")) { session.performPathAction?(.join) }
+                            .accessibilityIdentifier("inspector.pathJoin")
+                    }
+                }.controlSize(.small)
             }
             if let node = session.selected {
                 TextField(L10n.text("图层名称"), text: textBinding(node, \.name))

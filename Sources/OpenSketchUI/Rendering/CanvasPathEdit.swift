@@ -68,6 +68,7 @@ struct CanvasPathEdit {
         enum Kind {
             case points([Layer], Point)
             case bend(Layer, PathEditing.SegmentHit)
+            case radius(CornerGrip)
             case extend(Layer, Int, CGPoint)
         }
         let origin: CGPoint
@@ -86,6 +87,7 @@ struct CanvasPathEdit {
         let position: CGPoint
         var segment: CGPath?
         var closing = false
+        var cutting = false
         var bounds: CGRect { segment?.boundingBoxOfPath ?? CGRect(origin: position, size: .zero) }
     }
 
@@ -96,6 +98,8 @@ struct CanvasPathEdit {
     var preview: Preview?
     var showAllHandles = false
     var selectionOnly = false
+    var scissors = false
+    var trackingRadius = false
 
     func anchorIndices(in layer: Layer) -> Set<Int> {
         Set(selected.compactMap { point in

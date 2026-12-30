@@ -41,19 +41,6 @@ struct CanvasPen {
         return CGVector(dx: delta.dx < 0 ? -d : d, dy: delta.dy < 0 ? -d : d)
     }
 
-    func target(at point: CGPoint, zoom: CGFloat, shift: Bool) -> Target {
-        if canFinish, let first = anchors.first,
-           hypot(point.x - first.point.x, point.y - first.point.y) * zoom <= 8 {
-            return Target(anchor: first, closes: true)
-        }
-        var position = point
-        if shift, let last = anchors.last?.point {
-            let delta = Self.constrained(CGVector(dx: point.x - last.x, dy: point.y - last.y))
-            position = CGPoint(x: last.x + delta.dx, y: last.y + delta.dy)
-        }
-        return Target(anchor: Anchor(point: position), closes: false)
-    }
-
     mutating func append(_ anchor: Anchor, at pointer: CGPoint) {
         preview = nil
         press = pointer
@@ -154,8 +141,24 @@ extension CanvasView {
         }
     }
 
+    func penTarget(at point: CGPoint, flags: NSEvent.ModifierFlags) -> CanvasPen.Target {
+        if let pen, pen.canFinish, let first = pen.anchors.first,
+           hypot(point.x - first.point.x, point.y - first.point.y) * session.zoom <= 8 {
+            clearPenSnapping()
+            return .init(anchor: first, closes: true)
+        }
+        let position = snappedPenPoint(point, from: pen?.anchors.last?.point, flags: flags)
+        return .init(anchor: .init(point: position), closes: false)
+    }
+
     func updatePenPreview(_ event: NSEvent?) {
-        guard let pen, pen.press == nil else { return }
+        guard pen?.press == nil else { return }
+        guard let pen else {
+            if let event, session.tool == .pen {
+                _ = snappedPenPoint(world(event), from: nil, flags: event.modifierFlags)
+            } else { clearPenSnapping() }
+            return
+        }
         func invalidate(_ path: CGPath?) {
             guard let path else { return }
             setNeedsDisplay(path.boundingBoxOfPath.applying(screenTransform).insetBy(dx: -12, dy: -12))
@@ -163,8 +166,10 @@ extension CanvasView {
         let closing = pen.preview?.closes == true
         invalidate(pen.previewPath)
         if let event, session.tool == .pen {
-            self.pen?.preview = pen.target(at: world(event), zoom: session.zoom, shift: event.modifierFlags.contains(.shift))
+            let target = penTarget(at: world(event), flags: event.modifierFlags)
+            self.pen?.preview = target
         } else {
+            clearPenSnapping()
             self.pen?.preview = nil
         }
         invalidate(self.pen?.previewPath)
@@ -177,10 +182,14 @@ extension CanvasView {
     }
 
     func drawPenOverlay(in context: CGContext) {
-        guard let pen, !pen.anchors.isEmpty else { return }
+        guard session.tool == .pen else { return }
         context.saveGState()
         defer { context.restoreGState() }
         let overlay = PathOverlay(context: context, zoom: session.zoom)
+        guard let pen, !pen.anchors.isEmpty else {
+            if let indicator = penSnapping.indicator { overlay.dot(at: indicator, radius: 3) }
+            return
+        }
         let closing = pen.preview?.closes == true
         if let path = pen.previewPath, let end = pen.preview?.anchor.point {
             overlay.curve(path)

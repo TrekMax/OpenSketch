@@ -177,7 +177,7 @@ import OpenSketchCore
     }
 
     private static func path(_ path: VectorPath) -> String {
-        path.commands.map { command in
+        PathEditing.rounded(path).commands.map { command in
             switch command {
             case .move(let p): "M \(number(p.x)) \(number(p.y))"
             case .line(let p): "L \(number(p.x)) \(number(p.y))"

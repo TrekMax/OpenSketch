@@ -59,7 +59,7 @@ extension PathEditing {
             defer { start = next }
             let first = result.commands.count
             for index in start..<end {
-                if let saved = path.pointTypes[index] { result.pointTypes[first + index - start] = saved }
+                result.copyAnchorProperties(from: path, at: index, to: first + index - start)
             }
             result.commands.append(contentsOf: path.commands[start..<end])
             guard end > start + 1, (start..<end).contains(where: selected.contains) else {
@@ -115,6 +115,7 @@ extension PathEditing {
         }
         if before != nil { setControl(left, to: a, in: &path) }
         if after != nil { setControl(right, to: b, in: &path) }
+        if type != .straight { path.cornerRadii[key] = nil }
         path.pointTypes[key] = (a != p || b != p) && (type == .independent || type == .aligned) ? type : nil
     }
 }
@@ -122,13 +123,22 @@ extension PathEditing {
 extension VectorPath {
     mutating func insertCommand(_ command: PathCommand, at index: Int) {
         commands.insert(command, at: index)
-        shiftTypes(startingAt: index, by: 1)
+        shiftProperties(startingAt: index, by: 1)
     }
 
-    mutating func shiftTypes(startingAt index: Int, by delta: Int) {
-        guard !pointTypes.isEmpty else { return }
-        pointTypes = pointTypes.reduce(into: [:]) { result, pair in
-            result[pair.key >= index ? pair.key + delta : pair.key] = pair.value
+    mutating func copyAnchorProperties(from path: VectorPath, at index: Int, to target: Int) {
+        if let type = path.pointTypes[index] { pointTypes[target] = type }
+        if let radius = path.cornerRadii[index] { cornerRadii[target] = radius }
+    }
+
+    mutating func shiftProperties(startingAt index: Int, by delta: Int) {
+        func shifted<Value>(_ values: [Int: Value]) -> [Int: Value] {
+            guard !values.isEmpty else { return values }
+            return values.reduce(into: [:]) { result, pair in
+                result[pair.key >= index ? pair.key + delta : pair.key] = pair.value
+            }
         }
+        pointTypes = shifted(pointTypes)
+        cornerRadii = shifted(cornerRadii)
     }
 }

@@ -97,7 +97,7 @@ public enum SceneGeometry {
 
     public static func cgPath(for path: VectorPath) -> CGPath {
         let result = CGMutablePath()
-        for command in path.commands {
+        for command in PathEditing.rounded(path).commands {
             switch command {
             case .move(let point): result.move(to: point)
             case .line(let point): result.addLine(to: point)

@@ -3,6 +3,9 @@ import OpenSketchCore
 
 extension CanvasView {
     func bindPathEditing() {
+        session.performPathAction = { [weak self] in self?.performPathAction($0) }
+        session.setPointRadius = { [weak self] in self?.setPointRadius($0) }
+        session.trackPointRadius = { [weak self] in self?.trackPointRadius($0) }
         session.togglePathClosed = { [weak self] id in self?.togglePathClosed(id: id) }
         session.reversePath = { [weak self] id in self?.reversePath(id: id) }
         session.setPathPointType = { [weak self] type in self?.setPointType(type) }
@@ -19,22 +22,37 @@ extension CanvasView {
     func syncPathInspector() {
         needsDisplay = true
         defer { updatePenCursor() }
+        clearPenSnapping(reset: pathEdit == nil)
         guard let edit = pathEdit else {
             session.pathInspector = nil
             return
         }
         var count = 0
         var types = Set<PathPointType>()
-        for layer in pathLayers {
+        var radii = Set<CGFloat>()
+        let layers = pathLayers
+        for layer in layers {
             let indices = edit.anchorIndices(in: layer)
             count += indices.count
+            for index in indices where radii.count < 2 && PathEditing.canRound(at: index, in: layer.path) {
+                radii.insert(layer.path.cornerRadii[index] ?? 0)
+            }
             for index in indices where types.count < 2 {
                 if let type = PathEditing.pointType(at: index, in: layer.path) { types.insert(type) }
             }
         }
-        let state = PathInspectorState(pathCount: edit.ids.count, pointCount: count,
+        var state = PathInspectorState(pathCount: edit.ids.count, pointCount: count,
                                        type: types.count == 1 ? types.first : nil,
-                                       canContinue: selectedEndpoint != nil, selectionOnly: edit.selectionOnly)
+                                       canContinue: !edit.scissors && selectedEndpoint != nil, selectionOnly: edit.selectionOnly)
+        state.scissors = edit.scissors
+        state.canJoin = !edit.scissors && canJoin(edit.selected, layers: layers)
+        if !edit.scissors, edit.selected.count == 1, let point = edit.selected.first,
+           point.ref.role == .destination, let layer = layers.first(where: { $0.id == point.id }),
+           session.effectDraftRoot(of: point.id) == nil {
+            state.canBreak = PathEditing.canBreak(at: point.ref.commandIndex, in: layer.path)
+        }
+        state.canRound = !edit.scissors && !radii.isEmpty
+        state.radius = radii.count == 1 ? radii.first : nil
         if session.pathInspector != state { session.pathInspector = state }
     }
 
@@ -87,6 +105,7 @@ extension CanvasView {
 
     func finishPathEditing(commit: Bool) {
         guard pathEdit != nil else { return }
+        trackPointRadius(false, commit: commit)
         finishPathDrag(commit: commit)
         pathEdit = nil
         session.hidePathEditingHint()
@@ -95,6 +114,7 @@ extension CanvasView {
 
     private func togglePathSelection() {
         guard let edit = pathEdit, edit.drag == nil, edit.marquee == nil else { return }
+        pathEdit?.scissors = false
         pathEdit?.selectionOnly.toggle()
         pathEdit?.preview = nil
         window?.makeFirstResponder(self)
@@ -127,8 +147,19 @@ extension CanvasView {
     }
 
     func handlePathKey(_ event: NSEvent) -> Bool {
-        guard pathEdit != nil else { return false }
         let key = event.charactersIgnoringModifiers?.lowercased()
+        if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+           let action = PathToolAction.allCases.first(where: { $0.key == key }),
+           pathEdit != nil || (pen == nil && session.tool == .select && session.canPerformPathAction(action)) {
+            if !event.isARepeat { performPathAction(action) }
+            return true
+        }
+        guard let edit = pathEdit else { return false }
+        if edit.scissors {
+            if event.keyCode == 36 || event.keyCode == 76 { performPathAction(.scissors) }
+            return true
+        }
+        if edit.trackingRadius { return true }
         if event.keyCode == 51 || event.keyCode == 117 {
             deletePathPoints()
             return true
@@ -139,6 +170,9 @@ extension CanvasView {
         switch event.keyCode {
         case 36, 76: finishPathEditing(commit: true)
         case 48: stepPathSelection(backwards: shift)
+        case 30, 33:
+            let step: CGFloat = shift ? 10 : 1
+            setPointRadius(max(0, (session.pathInspector?.radius ?? 0) + (event.keyCode == 30 ? step : -step)))
         case 123...126:
             let step: CGFloat = shift ? 10 : 1
             let delta = CGVector(dx: event.keyCode == 123 ? -step : event.keyCode == 124 ? step : 0,
@@ -171,7 +205,15 @@ extension CanvasView {
             var transform = layer.transform
             if let path = SceneGeometry.cgPath(for: layer.path).copy(using: &transform) { overlay.curve(path) }
         }
-        if let preview = edit.preview, let path = preview.segment { overlay.curve(path) }
+        if let preview = edit.preview, let path = preview.segment {
+            if preview.cutting {
+                context.setStrokeColor(NSColor.systemRed.cgColor)
+                context.setLineWidth(3 / session.zoom)
+                context.addPath(path)
+                context.strokePath()
+            } else { overlay.curve(path) }
+        }
+        if edit.scissors { return }
         for layer in layers {
             for ref in layer.handles(for: edit) {
                 guard let p = layer.world(ref), let anchor = PathEditing.anchor(for: ref, in: layer.path) else { continue }
@@ -181,6 +223,10 @@ extension CanvasView {
                 guard let p = layer.world(ref) else { continue }
                 overlay.dot(at: p, selected: edit.selected.contains(.init(layer.id, ref)))
             }
+        }
+        if let grip = cornerGrip {
+            overlay.dot(at: grip.position, radius: 4)
+            overlay.dot(at: grip.position, radius: 1.8, selected: true)
         }
         if let preview = edit.preview {
             overlay.dot(at: preview.position, radius: preview.closing ? 4 : 3,

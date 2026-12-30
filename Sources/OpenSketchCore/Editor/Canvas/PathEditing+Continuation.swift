@@ -34,16 +34,16 @@ extension PathEditing {
                 let first = min(index, edge.opposite), last = max(index, edge.opposite)
                 let type = result.pointTypes.removeValue(forKey: last)
                 if type == .independent || result.pointTypes[first] == nil { result.pointTypes[first] = type }
+                if let radius = result.cornerRadii.removeValue(forKey: last), result.cornerRadii[first] == nil {
+                    result.cornerRadii[first] = radius
+                }
                 return (result, first)
             }
             return (result, edge.opposite)
         }
         if prepend {
             result.commands.replaceSubrange(index...index, with: [.move(to: point), segment])
-            result.pointTypes = Dictionary(uniqueKeysWithValues: path.pointTypes.compactMap { key, type in
-                guard path.commands.indices.contains(key) else { return nil }
-                return (key < index ? key : key + 1, type)
-            })
+            result.shiftProperties(startingAt: index, by: 1)
             return (result, index)
         }
         result.commands.append(segment)

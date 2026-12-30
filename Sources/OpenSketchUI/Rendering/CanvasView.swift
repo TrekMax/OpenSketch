@@ -34,10 +34,11 @@ struct CanvasHost: NSViewRepresentable {
     let zoomWorker = CanvasZoomWorker()
     private(set) var lastArtworkKey: CanvasArtwork.Key?
     var guides: [SnapGuide] = []
+    var penSnapping = PenSnapping()
     var containerDrag: ContainerDrag?
     private var penCursorActive = false
     var usesPenCursor: Bool {
-        session.tool == .pen || (session.pathInspector?.canContinue == true && session.pathInspector?.selectionOnly == false)
+        session.tool == .pen || session.pathInspector?.scissors == true || (session.pathInspector?.canContinue == true && session.pathInspector?.selectionOnly == false)
     }
     func updatePenCursor() {
         guard penCursorActive != usesPenCursor else { return }
@@ -522,6 +523,7 @@ struct CanvasHost: NSViewRepresentable {
         if let tool, session.tool == tool { session.tool = .select }
     }
     func finishGesture(beginTextEditing: Bool = false, cancelPen: Bool = false) {
+        clearPenSnapping(reset: true)
         let id = creation, tool = creationTool
         if creationTool == .pen {
             session.penHistory = nil
@@ -568,8 +570,13 @@ struct CanvasHost: NSViewRepresentable {
             if event.keyCode == 53 { return }
         }
         if event.keyCode == 53 {
+            clearPenSnapping(reset: true)
             finishText(commit: false)
             finishPrecision(cancel: true)
+            if pathEdit?.scissors == true {
+                performPathAction(.scissors)
+                return
+            }
             if pathEdit?.marquee != nil {
                 finishPathMarquee(cancel: true)
                 return
@@ -612,14 +619,15 @@ struct CanvasHost: NSViewRepresentable {
         if event.keyCode == 51 || event.keyCode == 117 { session.deleteSelection(); return }
         let tools: [String: EditorTool] = ["v": .select, "f": .frame, "r": .rectangle, "o": .ellipse, "p": .pen, "t": .text]
         if let tool = tools[event.charactersIgnoringModifiers ?? ""] {
-            if pen != nil || pathEdit != nil { session.finishInput?() }
+            if session.tool == .pen || pen != nil || pathEdit != nil { session.finishInput?() }
             session.tool = tool
         } else { super.keyDown(with: event) }
     }
 
     private func placePenPoint(at point: CGPoint, event: NSEvent) {
         if let pen {
-            let target = pen.target(at: point, zoom: session.zoom, shift: event.modifierFlags.contains(.shift))
+            let target = penTarget(at: point, flags: event.modifierFlags)
+            clearPenSnapping()
             if target.closes || (event.clickCount > 1 && pen.canFinish) {
                 updatePenNode(closed: true)
                 finishGesture()
@@ -631,18 +639,19 @@ struct CanvasHost: NSViewRepresentable {
             }
             return
         }
+        let anchor = snappedPenPoint(point, from: nil, flags: event.modifierFlags)
         session.finishInput?()
         window?.makeFirstResponder(self)
         do {
             let style = NodeStyle(fill: nil, stroke: RGBAColor(red: 0.27, green: 0.48, blue: 0.95), strokeWidth: 2)
-            let node = try PathEditing.makeNode(name: session.tool.title, points: [point], style: style)
+            let node = try PathEditing.makeNode(name: session.tool.title, points: [anchor], style: style)
             let previousSelection = session.selection
             session.beginGesture()
             guard session.create(node) else { session.cancelGesture(); return }
             creation = node.id
             creationTool = .pen
             pen = CanvasPen(seed: node, previousSelection: previousSelection)
-            pen?.append(.init(point: point), at: point)
+            pen?.append(.init(point: anchor), at: point)
             updatePenHistory()
             needsDisplay = true
         } catch {
@@ -660,6 +669,7 @@ struct CanvasHost: NSViewRepresentable {
     private func stepPen(forward: Bool) {
         guard let draft = pen else { return }
         if forward, draft.anchors.isEmpty, !session.create(draft.seed) { return }
+        clearPenSnapping()
         pen?.step(forward: forward)
         if pen?.anchors.isEmpty == true {
             session.document.removeNode(id: draft.seed.id)

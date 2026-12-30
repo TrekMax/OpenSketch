@@ -267,17 +267,28 @@ public struct VectorPath: Codable, Equatable, Sendable {
     /// Older paths and unedited shapes infer the type from their coordinates.
     public var pointTypes: [Int: PathPointType]
 
-    public init(commands: [PathCommand] = [], pointTypes: [Int: PathPointType] = [:]) {
+    /// Requested radii in local path units. Only the rendered outline is
+    /// clamped to available edge lengths, leaving the original anchors intact.
+    public var cornerRadii: [Int: CGFloat]
+
+    public init(commands: [PathCommand] = [], pointTypes: [Int: PathPointType] = [:],
+                cornerRadii: [Int: CGFloat] = [:]) {
         self.commands = commands
         self.pointTypes = pointTypes
+        self.cornerRadii = cornerRadii
     }
 
-    private enum CodingKeys: String, CodingKey { case commands, pointTypes }
+    private enum CodingKeys: String, CodingKey { case commands, pointTypes, cornerRadii }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         commands = try container.decode([PathCommand].self, forKey: .commands)
         pointTypes = try container.decodeIfPresent([Int: PathPointType].self, forKey: .pointTypes) ?? [:]
+        cornerRadii = try container.decodeIfPresent([Int: CGFloat].self, forKey: .cornerRadii) ?? [:]
+        guard hasValidCornerRadii else {
+            throw DecodingError.dataCorruptedError(forKey: .cornerRadii, in: container,
+                                                   debugDescription: "Invalid path corner radius or anchor")
+        }
         guard pointTypes.keys.allSatisfy({ commands.indices.contains($0) && commands[$0] != .close }) else {
             throw DecodingError.dataCorruptedError(forKey: .pointTypes, in: container,
                                                    debugDescription: "Point type refers to a missing anchor")
@@ -288,6 +299,13 @@ public struct VectorPath: Codable, Equatable, Sendable {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(commands, forKey: .commands)
         if !pointTypes.isEmpty { try container.encode(pointTypes, forKey: .pointTypes) }
+        if !cornerRadii.isEmpty { try container.encode(cornerRadii, forKey: .cornerRadii) }
+    }
+
+    var hasValidCornerRadii: Bool {
+        cornerRadii.allSatisfy { index, radius in
+            commands.indices.contains(index) && commands[index] != .close && radius.isFinite && radius >= 0
+        }
     }
 }
 

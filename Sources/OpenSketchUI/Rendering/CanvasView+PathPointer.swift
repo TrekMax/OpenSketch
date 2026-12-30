@@ -88,11 +88,7 @@ extension CanvasView {
         let closing = !shift && !flags.contains(.command) && hypot(opposite.x - point.x, opposite.y - point.y) * session.zoom <= 8
         if let hit, !closing || hit.id != endpoint.layer.id || hit.ref.role != .destination
             || hit.ref.commandIndex != endpoint.opposite { return nil }
-        var target = closing ? opposite : point
-        if shift {
-            let delta = CanvasPen.constrained(CGVector(dx: point.x - start.x, dy: point.y - start.y))
-            target = CGPoint(x: start.x + delta.dx, y: start.y + delta.dy)
-        }
+        let target = closing ? opposite : snappedPenPoint(point, from: start, flags: flags)
         var layer = endpoint.layer
         // Command breaks the outgoing tangent on a private copy. Preview,
         // click and drag use this same baseline until the gesture commits.
@@ -124,7 +120,21 @@ extension CanvasView {
         defer { syncPathInspector() }
         let shift = event.modifierFlags.contains(.shift)
         let command = event.modifierFlags.contains(.command)
+        if edit.scissors {
+            if let segment = nearestSegment(at: point, layers: layers) {
+                cutPath(segment.layer, at: segment.hit.index, removingSegment: true)
+            } else { performPathAction(.scissors) }
+            return true
+        }
         let hit = nearestPathPoint(at: point, layers: layers)
+        if hit == nil, let grip = cornerGrip, grip.contains(point, zoom: session.zoom) {
+            startPathDrag(.radius(grip), at: point)
+            return true
+        }
+        if let pair = connectingEndpoints(to: hit, flags: event.modifierFlags) {
+            joinPathEndpoints(pair)
+            return true
+        }
         let target = extensionTarget(at: point, hit: hit, flags: event.modifierFlags)
         if let target, target.closing, event.clickCount == 1 {
             extendPath(target, at: point)
@@ -185,6 +195,10 @@ extension CanvasView {
         pathEdit?.drag?.deselectOnClick = false
         var delta = CGVector(dx: point.x - drag.origin.x, dy: point.y - drag.origin.y)
         switch drag.kind {
+        case let .radius(grip):
+            let value = grip.adjustedRadius(by: delta)
+            guard let path = try? PathEditing.settingCornerRadius(value, at: [grip.index], in: grip.layer.path) else { return }
+            if applyPathChanges([(grip.layer, path)], continuous: true) { syncPathInspector() }
         case let .extend(layer, from, anchor):
             if hypot(delta.dx, delta.dy) * session.zoom < 2 { delta = .zero }
             if flags.contains(.shift) { delta = CanvasPen.constrained(delta) }
@@ -242,13 +256,27 @@ extension CanvasView {
     }
 
     private func pathPreview(for event: NSEvent) -> CanvasPathEdit.Preview? {
-        guard pathEdit?.selectionOnly == false else { return nil }
         let p = world(event)
         let layers = pathLayers
+        if pathEdit?.scissors == true {
+            guard let segment = nearestSegment(at: p, layers: layers) else { return nil }
+            return scissorsPreview(segment.layer, at: segment.hit.index, pointer: p)
+        }
+        guard pathEdit?.selectionOnly == false else { return nil }
         let shift = event.modifierFlags.contains(.shift)
+        if cornerGrip?.contains(p, zoom: session.zoom) == true { return nil }
         let hit = nearestPathPoint(at: p, layers: layers)
+        if let hit, connectingEndpoints(to: hit, flags: event.modifierFlags) != nil,
+           let source = selectedEndpoint, let start = source.layer.world(.init(commandIndex: source.index)),
+           let target = pathLayer(hit.id)?.world(hit.ref) {
+            let segment = CGMutablePath()
+            segment.move(to: start)
+            segment.addLine(to: target)
+            return .init(position: target, segment: segment, closing: true)
+        }
         let target = extensionTarget(at: p, hit: hit, flags: event.modifierFlags)
         if hit == nil, target?.closing != true, let segment = nearestSegment(at: p, layers: layers) {
+            clearPenSnapping()
             guard !event.modifierFlags.contains(.command) else { return nil }
             let layer = segment.layer
             let position = shift ? PathEditing.segment(near: p, tolerance: 6 / session.zoom, midpoint: true,
@@ -271,6 +299,7 @@ extension CanvasView {
             pathEdit?.showAllHandles = all
             needsDisplay = true
         }
+        clearPenSnapping()
         let next = event.flatMap { pathPreview(for: $0) }
         pathEdit?.preview = next
         for preview in [edit.preview, next].compactMap({ $0 }) {
