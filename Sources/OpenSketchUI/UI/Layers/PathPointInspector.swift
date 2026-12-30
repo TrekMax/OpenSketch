@@ -83,7 +83,9 @@ struct PathPointInspector: View {
                     .accessibilityIdentifier("inspector.pointSelection")
                     .help(L10n.text("拖动框选节点，单击线段不加点"))
                 }
-                if let bounds = state.pointBounds {
+                if let handle = state.handle {
+                    HandlePrecisionRow(session: session, handle: handle)
+                } else if let bounds = state.pointBounds {
                     PathCoordinateRow(session: session, bounds: bounds)
                 }
                 if state.pointCount >= 2 {
@@ -93,7 +95,7 @@ struct PathPointInspector: View {
                     PathCornerControl(session: session, radius: state.radius)
                 }
                 HStack(spacing: 4) {
-                    ForEach(PathToolAction.allCases, id: \.rawValue) { action in
+                    ForEach(PathToolAction.allCases.filter { $0 != .offset }, id: \.rawValue) { action in
                         let active = action == .scissors && state.scissors
                         let enabled = session.canPerformPathAction(action)
                         Button { session.performPathAction?(action) } label: {
@@ -109,7 +111,7 @@ struct PathPointInspector: View {
                         }
                         .buttonStyle(.plain)
                         .disabled(!enabled)
-                        .help("\(action.title)  (\(action.key.uppercased()))")
+                        .help(action.key.map { "\(action.title)  (\($0.uppercased()))" } ?? action.title)
                         .accessibilityLabel(action.title)
                         .accessibilityIdentifier("inspector.path.\(action.rawValue)")
                         .accessibilityAddTraits(active ? .isSelected : [])
@@ -134,7 +136,31 @@ private extension PathToolAction {
         case .join: L10n.text("接合")
         case .split: L10n.text("拆分")
         case .scissors: L10n.text("剪刀")
+        case .offset: L10n.text("偏移路径…")
         }
+    }
+}
+
+private struct HandlePrecisionRow: View {
+    let session: EditorSession
+    let handle: HandleMetrics
+
+    var body: some View {
+        HStack(spacing: 8) {
+            entry(.length, icon: "ruler", value: handle.length)
+            entry(.angle, icon: "angle", value: handle.angle)
+        }
+    }
+
+    private func entry(_ property: PathNumber, icon: String, value: CGFloat) -> some View {
+        HStack(spacing: 3) {
+            Image(systemName: icon).foregroundStyle(.secondary)
+            PathNumberField(session: session, property: property, value: value)
+            if property == .angle { Text("°").foregroundStyle(.secondary) }
+        }
+        .padding(.horizontal, 7).frame(maxWidth: .infinity, minHeight: 26)
+        .background(Color(nsColor: EditorPalette.inspectorControl), in: RoundedRectangle(cornerRadius: 6))
+        .help(property.title)
     }
 }
 
@@ -145,6 +171,21 @@ private struct PathCornerControl: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(L10n.text("节点圆角")).fixedSize()
+            let active = session.pathInspector?.maximumRadius == true
+            let title = active ? L10n.text("恢复圆角") : L10n.text("最大圆角")
+            Button { session.toggleMaximumRadius?() } label: {
+                Image(systemName: active ? "arrow.uturn.backward.circle.fill" : "circle.dashed")
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(width: 20, height: 22)
+                    .foregroundStyle(active ? Color(nsColor: EditorPalette.accent) : Color.primary)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(session.pathInspector?.canMaximizeRadius != true)
+            .help(title)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(active ? .isSelected : [])
+            .accessibilityIdentifier("inspector.pointRadius.maximum")
             Slider(value: Binding(
                 get: { Double(radius ?? 0) },
                 set: { session.setPointRadius?(CGFloat(($0 * 2).rounded() / 2)) }

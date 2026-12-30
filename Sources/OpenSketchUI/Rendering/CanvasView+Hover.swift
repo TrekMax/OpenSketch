@@ -107,6 +107,7 @@ extension CanvasView {
     }
 
     override func mouseMoved(with event: NSEvent) {
+        guard session.pathOffset == nil, zoomTool == nil else { return }
         let location = convert(event.locationInWindow, from: nil)
         let overMap = overview.map { !$0.isHidden && $0.frame.contains(location) } ?? false
         guard bounds.contains(location), !overMap else { mouseExited(with: event); return }

@@ -147,8 +147,80 @@ extension PathEditing {
         return (step, c.limit / tan(c.angle / 2))
     }
 
-    private static func corner(at key: Int, in path: VectorPath)
-        -> (angle: CGFloat, limit: CGFloat, u: CGVector, v: CGVector)? {
+    /// A maximum consumes the available tangent distance in each corner's
+    /// original metric. Preserve existing requests at unselected vertices.
+    package static func maximumCornerRadii(at indices: Set<Int>, in path: VectorPath) -> [Int: CGFloat] {
+        var turns: [Int: CornerTurn] = [:]
+        for index in indices {
+            guard let key = anchorIndex(for: .init(commandIndex: index), in: path),
+                  let turn = corner(at: key, in: path) else { continue }
+            turns[key] = turn
+        }
+
+        // A shared edge may have different lengths in the two corners'
+        // metrics. Reserve the same *fraction* at either end, handing back
+        // space that one endpoint cannot use because of its other leg.
+        func available(_ edge: CornerSide, incoming: Bool, trims: [Int: CGFloat], share: Bool) -> CGFloat {
+            let neighbor: CornerTurn
+            let taken: CGFloat
+            if let other = turns[edge.index] {
+                guard let trim = trims[edge.index] else { return edge.length }
+                neighbor = other
+                taken = trim
+            } else {
+                guard let r = path.cornerRadii[edge.index], r > 0,
+                      let other = corner(at: edge.index, in: path) else { return edge.length }
+                neighbor = other
+                taken = min(other.limit, r * tan(other.angle / 2))
+            }
+            let length = incoming ? neighbor.after.length : neighbor.before.length
+            let free = 1 - taken / length
+            if share, turns[edge.index] != nil { return edge.length * max(0.5, free) }
+            return free > 1e-14 ? edge.length * free : 0
+        }
+        func capacity(_ turn: CornerTurn, trims: [Int: CGFloat], share: Bool = false) -> CGFloat {
+            min(turn.limit, available(turn.before, incoming: true, trims: trims, share: share),
+                available(turn.after, incoming: false, trims: trims, share: share))
+        }
+        // A blocked corner keeps its original radius. It now acts as a
+        // fixed neighbor on the other side, possibly blocking that end too.
+        var limits = turns.mapValues { capacity($0, trims: [:]) }
+        var blocked = limits.compactMap { $1 == 0 ? $0 : nil }
+        while let index = blocked.popLast() {
+            guard let fixed = turns.removeValue(forKey: index) else { continue }
+            for edge in [fixed.before, fixed.after] {
+                guard let other = turns[edge.index] else { continue }
+                let available = capacity(other, trims: [:])
+                limits[edge.index] = available
+                if available == 0 { blocked.append(edge.index) }
+            }
+        }
+        var trims = turns.mapValues { capacity($0, trims: limits, share: true) }
+        var radii: [Int: CGFloat] = [:]
+        // Reclaim any remaining slack in path order, never in dictionary
+        // iteration order, so repeating the toggle gives identical radii.
+        for index in turns.keys.sorted() {
+            guard let turn = turns[index] else { continue }
+            let trim = capacity(turn, trims: trims)
+            trims[index] = trim
+            let radius = trim / tan(turn.angle / 2)
+            if radius > 0, radius.isFinite { radii[index] = radius }
+        }
+        return radii
+    }
+
+    private struct CornerSide {
+        let index: Int
+        let length: CGFloat
+    }
+
+    private struct CornerTurn {
+        let angle, limit: CGFloat
+        let u, v: CGVector
+        let before, after: CornerSide
+    }
+
+    private static func corner(at key: Int, in path: VectorPath) -> CornerTurn? {
         let commands = path.commands
         guard commands.indices.contains(key + 1), pointType(at: key, in: path) == .straight,
               let vertex = point(for: .init(commandIndex: key), in: path) else { return nil }
@@ -174,10 +246,14 @@ extension PathEditing {
         let u = CGVector(dx: vertex.x - previous.x, dy: vertex.y - previous.y).mapped(by: inverse)
         let v = CGVector(dx: next.x - vertex.x, dy: next.y - vertex.y).mapped(by: inverse)
         let turn = atan2(abs(u.dx * v.dy - u.dy * v.dx), u.dx * v.dx + u.dy * v.dy)
-        let limit = min(u.magnitude, v.magnitude, CGVector(between: vertex, and: a).mapped(by: inverse).magnitude,
-                        CGVector(between: vertex, and: b).mapped(by: inverse).magnitude)
+        let leftLength = CGVector(between: vertex, and: a).mapped(by: inverse).magnitude
+        let rightLength = CGVector(between: vertex, and: b).mapped(by: inverse).magnitude
+        let limit = min(u.magnitude, v.magnitude, leftLength, rightLength)
         guard limit > 0, turn > 1e-8, turn < .pi - 1e-8 else { return nil }
-        return (turn, limit, u, v)
+        let nextKey = explicitClosure(at: after, in: path)?.first ?? after
+        return CornerTurn(angle: turn, limit: limit, u: u, v: v,
+                          before: .init(index: incoming - 1, length: leftLength),
+                          after: .init(index: nextKey, length: rightLength))
     }
 
     private struct CornerEdge {

@@ -24,27 +24,32 @@ struct InspectorView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                properties
-                    .disabled(session.selected.map { !session.editable($0.id) } ?? false)
-                if session.clipEditingPath != nil {
-                    HStack {
-                        Button(L10n.text("应用裁剪")){session.finishClipEditing(apply:true)}
-                        Button(L10n.text("取消")){session.finishClipEditing(apply:false)}
-                    }.controlSize(.small)
+            if let preview = session.pathOffset {
+                PathOffsetInspector(session: session, state: preview)
+                    .padding(.horizontal, 16).padding(.vertical, 14)
+            } else {
+                VStack(alignment: .leading, spacing: 14) {
+                    properties
+                        .disabled(session.selected.map { !session.editable($0.id) } ?? false)
+                    if session.clipEditingPath != nil {
+                        HStack {
+                            Button(L10n.text("应用裁剪")){session.finishClipEditing(apply:true)}
+                            Button(L10n.text("取消")){session.finishClipEditing(apply:false)}
+                        }.controlSize(.small)
+                    }
+                    if session.maskEditingGroup != nil {
+                        HStack {
+                            Button(L10n.text("应用蒙版")){session.finishMaskEditing(apply:true)}
+                            Button(L10n.text("取消")){session.finishMaskEditing(apply:false)}
+                        }.controlSize(.small)
+                    }
+                    EditorDivider()
+                    DesignSystemInspector(session: session)
+                    EditorDivider()
+                    InspectorExportView(session: session, export: export)
                 }
-                if session.maskEditingGroup != nil {
-                    HStack {
-                        Button(L10n.text("应用蒙版")){session.finishMaskEditing(apply:true)}
-                        Button(L10n.text("取消")){session.finishMaskEditing(apply:false)}
-                    }.controlSize(.small)
-                }
-                EditorDivider()
-                DesignSystemInspector(session: session)
-                EditorDivider()
-                InspectorExportView(session: session, export: export)
+                .padding(.horizontal, 16).padding(.vertical, 14)
             }
-            .padding(.horizontal, 16).padding(.vertical, 14)
         }
         .onDisappear { session.finishInspectorInput() }
     }
@@ -66,6 +71,14 @@ struct InspectorView: View {
                             .accessibilityIdentifier("inspector.pathJoin")
                     }
                 }.controlSize(.small)
+            }
+            if session.canPerformPathAction(.offset) {
+                Button { session.performPathAction?(.offset) } label: {
+                    Label(PathToolAction.offset.title, systemImage: PathToolAction.offset.symbol)
+                        .frame(maxWidth: .infinity)
+                }
+                .controlSize(.small)
+                .accessibilityIdentifier("inspector.path.offset")
             }
             if let node = session.selected {
                 TextField(L10n.text("图层名称"), text: textBinding(node, \.name))

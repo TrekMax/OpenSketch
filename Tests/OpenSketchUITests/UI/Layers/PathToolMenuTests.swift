@@ -22,7 +22,7 @@ import Testing
         controller.makeMenus()
         let layers = try #require(app.mainMenu?.item(withTitle: L10n.text("图层"))?.submenu)
         let menu = try #require(layers.item(withTitle: L10n.text("路径"))?.submenu)
-        #expect(menu.items.map { $0.identifier?.rawValue } == ["path.join", "path.split", "path.scissors"])
+        #expect(menu.items.map { $0.identifier?.rawValue } == ["path.join", "path.split", "path.scissors", "path.offset"])
         #expect(menu.items.map(\.title) == PathToolAction.allCases.map(\.title))
         #expect(menu.items.allSatisfy { $0.keyEquivalent.isEmpty && $0.target === controller })
         let join = try #require(menu.item(at: 0))

@@ -3,12 +3,13 @@ import OpenSketchCore
 
 extension EditorSession {
     func canPerform(_ command: LayerCommand) -> Bool {
+        guard pathOffset == nil else { return false }
         if let enabled = pathInspector?.canArrange(command) { return enabled }
         return canPerform(command, selection: selection)
     }
 
     func canPerform(_ command: LayerCommand, selection: Set<UUID>) -> Bool {
-        guard !selection.isEmpty, canChangeEffectStructure(selection) else { return false }
+        guard pathOffset == nil, !selection.isEmpty, canChangeEffectStructure(selection) else { return false }
         switch command {
         case .align, .group, .boolean: if selection.count < 2 { return false }
         case .distribute: if selection.count < 3 { return false }
@@ -26,6 +27,7 @@ extension EditorSession {
     }
 
     func perform(_ command: LayerCommand) {
+        guard pathOffset == nil else { return }
         if let enabled = pathInspector?.canArrange(command) {
             guard enabled else { return }
             finishInspectorInput()

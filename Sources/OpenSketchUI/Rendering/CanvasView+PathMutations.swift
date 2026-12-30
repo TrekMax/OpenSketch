@@ -136,31 +136,59 @@ extension CanvasView {
         for layer in layers {
             let indices = edit.anchorIndices(in: layer)
             guard !indices.isEmpty else { continue }
-            let local = layer.localDelta(delta)
             if first.ref.role == .destination {
+                let local = layer.localDelta(delta)
                 let path = layer.path.translatingAnchors { indices.contains($0) ? local : nil }
                 changes.append((layer, path))
             } else {
-                guard let path = moveControl(first.ref, in: layer.path, delta: local, flags: flags) else { return false }
+                guard let path = moveControl(first.ref, in: layer, delta: delta, flags: flags) else { return false }
                 changes.append((layer, path))
             }
         }
-        return applyPathChanges(changes, continuous: continuous)
+        guard applyPathChanges(changes, continuous: continuous) else { return false }
+        if continuous, first.ref.role != .destination, let change = changes.first {
+            var node = change.layer.node
+            node.path = change.path
+            session.pathInspector?.handle = HandleMetrics(first.ref, in: .init(node: node, transform: change.layer.transform))
+        }
+        return true
     }
 
-    private func moveControl(_ ref: PathPointReference, in path: VectorPath, delta: CGVector,
+    func setHandleMetrics(length: CGFloat?, angle: CGFloat?) {
+        guard let edit = pathEdit, edit.drag == nil, !edit.scissors, session.pathOffset == nil,
+              edit.selected.count == 1, let point = edit.selected.first, let layer = pathLayer(point.id),
+              let metrics = HandleMetrics(point.ref, in: layer) else { return }
+        let radius = length ?? metrics.length
+        let degrees = angle ?? metrics.angle
+        guard radius.isFinite, radius >= 0, degrees.isFinite else { return }
+        let radians = degrees.truncatingRemainder(dividingBy: 360) * .pi / 180
+        let delta = CGVector(dx: radius * cos(radians) - metrics.vector.dx,
+                             dy: radius * sin(radians) - metrics.vector.dy)
+        guard hypot(delta.dx, delta.dy) > 1e-10 else { return }
+        if movePathPoints(in: [layer], delta: delta, flags: [], continuous: false) {
+            if radius == 0, let index = PathEditing.anchorIndex(for: point.ref, in: layer.path) {
+                pathEdit?.selected = [.init(point.id, .init(commandIndex: index))]
+            }
+            syncPathInspector()
+        }
+    }
+
+    private func moveControl(_ ref: PathPointReference, in layer: CanvasPathEdit.Layer, delta: CGVector,
                              flags: NSEvent.ModifierFlags) -> VectorPath? {
+        let path = layer.path
         guard let p = PathEditing.point(for: ref, in: path),
               let index = PathEditing.anchorIndex(for: ref, in: path),
               let anchor = PathEditing.anchor(for: ref, in: path) else { return nil }
-        var target = CGPoint(x: p.x + delta.dx, y: p.y + delta.dy)
+        var offset = layer.localDelta(delta)
         if flags.contains(.shift) {
-            let vx = p.x - anchor.x, vy = p.y - anchor.y
-            let length = vx * vx + vy * vy
-            guard length > 0 else { return nil }
-            let scale = max(0, 1 + (delta.dx * vx + delta.dy * vy) / length)
-            target = CGPoint(x: anchor.x + vx * scale, y: anchor.y + vy * scale)
+            // Project on the visible ray. Local and page projections differ
+            // when a parent is stretched or sheared.
+            guard let metrics = HandleMetrics(ref, in: layer), metrics.length > 0 else { return nil }
+            let v = metrics.vector
+            let scale = max(-1, (delta.dx * v.dx + delta.dy * v.dy) / (v.dx * v.dx + v.dy * v.dy))
+            offset = CGVector(dx: (p.x - anchor.x) * scale, dy: (p.y - anchor.y) * scale)
         }
+        let target = CGPoint(x: p.x + offset.dx, y: p.y + offset.dy)
         let mode: PathHandleMode
         if flags.contains(.command) { mode = .free }
         else if flags.contains(.option) { mode = .mirrored }
@@ -171,7 +199,7 @@ extension CanvasView {
             default: mode = .free
             }
         }
-        return try? PathEditing.moveHandle(ref, to: target, mode: mode, in: path)
+        return try? PathEditing.moveHandle(ref, to: target, mode: mode, in: path, transform: layer.transform)
     }
 }
 

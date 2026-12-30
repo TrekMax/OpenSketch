@@ -427,8 +427,11 @@ public enum PathEditing {
     /// Moves a Bézier handle and optionally updates its opposite handle at the
     /// same anchor. `aligned` preserves the opposite handle length while
     /// making both handles collinear; `mirrored` reflects the dragged handle.
+    /// Measure lengths in the supplied coordinate system, even when a
+    /// nonuniform parent transform changes the scale with direction.
     public static func moveHandle(_ reference: PathPointReference, to draggedPoint: CGPoint,
-                                  mode: PathHandleMode, in path: VectorPath) throws -> VectorPath {
+                                  mode: PathHandleMode, in path: VectorPath,
+                                  transform: CGAffineTransform = .identity) throws -> VectorPath {
         guard reference.role != .destination else {
             return try movePoint(reference, to: draggedPoint, in: path)
         }
@@ -450,9 +453,11 @@ public enum PathEditing {
             oppositePoint = CGPoint(x: 2 * anchor.x - draggedPoint.x, y: 2 * anchor.y - draggedPoint.y)
         case .aligned:
             let dx = anchor.x - draggedPoint.x, dy = anchor.y - draggedPoint.y
-            let length = hypot(oldOpposite.x - anchor.x, oldOpposite.y - anchor.y)
-            let distance = hypot(dx, dy)
-            guard distance > 0, length.isFinite else { return result }
+            let old = CGSize(width: oldOpposite.x - anchor.x, height: oldOpposite.y - anchor.y).applying(transform)
+            let ray = CGSize(width: dx, height: dy).applying(transform)
+            let length = hypot(old.width, old.height)
+            let distance = hypot(ray.width, ray.height)
+            guard distance > 0, distance.isFinite, length.isFinite else { return result }
             oppositePoint = CGPoint(x: anchor.x + dx / distance * length,
                                     y: anchor.y + dy / distance * length)
         }

@@ -6,7 +6,23 @@ enum VectorPixelSnap: String, CaseIterable {
     case off, full, half, quarter
 }
 
+struct PathOffsetState: Equatable {
+    var distance: CGFloat = 8
+    var duplicate = false
+    var invalid = false
+    var canApply: Bool { distance != 0 && !invalid }
+}
+
+struct HandleMetrics: Equatable {
+    let vector: CGVector
+    var length: CGFloat { hypot(vector.dx, vector.dy) }
+    var angle: CGFloat { atan2(vector.dy, vector.dx) * 180 / .pi }
+}
+
 struct PathInspectorState: Equatable {
+    var handle: HandleMetrics?
+    var canMaximizeRadius = false
+    var maximumRadius = false
     let pathCount: Int
     let pointCount: Int
     let type: PathPointType?
@@ -35,11 +51,11 @@ struct PathInspectorState: Equatable {
     @ObservationIgnored var editValidation: DocumentCodec.EditValidation?
     var history: DocumentHistory
     var pageID: UUID {
-        willSet { if newValue != pageID { sidebarLayerDrag = nil; finishInspectorInput(); discardEffectDrafts() } }
+        willSet { if newValue != pageID { finishPathOffset?(false); sidebarLayerDrag = nil; finishInspectorInput(); discardEffectDrafts() } }
         didSet { if oldValue != pageID { selectedPageIDs = [pageID] } }
     }
     private(set) var selectedPageIDs: Set<UUID>
-    var selection: Set<UUID> = [] { willSet { if newValue != selection { finishInspectorInput() } } }
+    var selection: Set<UUID> = [] { willSet { if newValue != selection { finishPathOffset?(false); finishInspectorInput() } } }
     var exportOptions = ExportOptions()
     var sketchReport = ""
     var svgImportDiagnostics: [SVGImportDiagnostic] = []
@@ -47,7 +63,7 @@ struct PathInspectorState: Equatable {
     var exportDiagnostics: [PluginDiagnostic] = []
     var tool: EditorTool = .select {
         didSet {
-            if oldValue != tool { pathHint = tool == .pen ? .drawing : nil }
+            if oldValue != tool { finishPathOffset?(false); pathHint = tool == .pen ? .drawing : nil }
         }
     }
     var zoom: CGFloat = 1
@@ -60,6 +76,8 @@ struct PathInspectorState: Equatable {
     var grid = true
     var snapping = true
     private enum PathHint: String {
+        case offset = "虚线为原路径 · Return 应用偏移 · Esc 取消"
+        case handle = "Shift 锁定方向 · ⌘ 单侧调整 · Option 镜像 · Option + 方向键微调"
         case drawing = "单击加点 · 拖出曲线 · ⌘ 落点转折 · Shift 每 45° 吸附 · 点击起点闭合 · Delete 撤回 · Return 完成 · Esc 取消"
         case editing = "单击线段加点 · X 只选点 · Shift 框选增减 · 1–4 节点类型 · ⌘ 拖动线段或手柄 · Return 完成"
         case scissors = "单击移除线段 · Esc 或 Return 退出剪刀"
@@ -68,8 +86,10 @@ struct PathInspectorState: Equatable {
     }
     private var pathHint: PathHint?
     private var activePathHint: PathHint? {
+        if pathOffset != nil { return .offset }
         guard pathHint == .editing, let state = pathInspector else { return pathHint }
         if state.scissors { return .scissors }
+        if state.handle != nil { return .handle }
         if state.selectionOnly { return .selection }
         return state.canContinue ? .continuation : .editing
     }
@@ -79,6 +99,8 @@ struct PathInspectorState: Equatable {
     }
     var compactPathHint: String? {
         switch activePathHint {
+        case .offset: L10n.text(PathHint.offset.rawValue)
+        case .handle: L10n.text("Shift 锁定方向 · ⌘ 单侧调整")
         case .drawing: L10n.text("单击加点 · 拖出曲线 · 点击起点闭合 · Return 完成")
         case .editing: L10n.text("单击线段加点 · X 只选点 · 1–4 节点类型 · Return 完成")
         case .scissors: L10n.text(PathHint.scissors.rawValue)
@@ -139,6 +161,11 @@ struct PathInspectorState: Equatable {
     @ObservationIgnored var activateZoomTool: (() -> Void)?
     var pathEditingRequest: UUID?
     var pathInspector: PathInspectorState?
+    var pathOffset: PathOffsetState?
+    @ObservationIgnored var updatePathOffset: ((CGFloat) -> Void)?
+    @ObservationIgnored var finishPathOffset: ((Bool) -> Void)?
+    @ObservationIgnored var toggleMaximumRadius: (() -> Void)?
+    @ObservationIgnored var setHandleMetrics: ((CGFloat?, CGFloat?) -> Void)?
     var vectorPixelSnap: VectorPixelSnap = .off
     @ObservationIgnored var focusPathCanvas: (() -> Void)?
     @ObservationIgnored var setPathCoordinate: ((LayerAxis, CGFloat) -> Void)?

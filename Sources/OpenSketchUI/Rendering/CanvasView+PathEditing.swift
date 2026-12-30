@@ -3,6 +3,10 @@ import OpenSketchCore
 
 extension CanvasView {
     func bindPathEditing() {
+        session.updatePathOffset = { [weak self] in self?.updatePathOffset($0) }
+        session.finishPathOffset = { [weak self] in self?.finishPathOffset(apply: $0) }
+        session.toggleMaximumRadius = { [weak self] in self?.toggleMaximumCornerRadius() }
+        session.setHandleMetrics = { [weak self] in self?.setHandleMetrics(length: $0, angle: $1) }
         session.focusPathCanvas = { [weak self] in self?.window?.makeFirstResponder(self) }
         session.setPathCoordinate = { [weak self] axis, value in self?.setPathCoordinate(axis, to: value) }
         session.arrangePathPoints = { [weak self] in self?.arrangePathPoints($0) }
@@ -23,6 +27,7 @@ extension CanvasView {
     }
 
     func syncPathInspector() {
+        pathHover = nil
         needsDisplay = true
         defer { updatePenCursor() }
         clearPenSnapping(reset: pathEdit == nil)
@@ -57,6 +62,15 @@ extension CanvasView {
         }
         state.canRound = !edit.scissors && !radii.isEmpty
         state.radius = radii.count == 1 ? radii.first : nil
+        if state.canRound {
+            let maximum = maximumRadiusState(in: layers)
+            state.canMaximizeRadius = maximum.canToggle
+            state.maximumRadius = maximum.isMaximum
+        }
+        if !edit.scissors, let point = edit.selected.first, point.ref.role != .destination,
+           let layer = layers.first(where: { $0.id == point.id }) {
+            state.handle = HandleMetrics(point.ref, in: layer)
+        }
         if session.pathInspector != state { session.pathInspector = state }
     }
 
@@ -133,6 +147,7 @@ extension CanvasView {
     }
 
     override func selectAll(_ sender: Any?) {
+        guard session.pathOffset == nil else { return }
         guard pathEdit != nil else { super.selectAll(sender); return }
         finishPathDrag(commit: true)
         let anchors = Set(allPathAnchors())
@@ -156,7 +171,7 @@ extension CanvasView {
     func handlePathKey(_ event: NSEvent) -> Bool {
         let key = event.charactersIgnoringModifiers?.lowercased()
         if event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-           let action = PathToolAction.allCases.first(where: { $0.key == key }),
+           let key, let action = PathToolAction.allCases.first(where: { $0.key == key }),
            pathEdit != nil || (pen == nil && session.tool == .select && session.canPerformPathAction(action)) {
             if !event.isARepeat { performPathAction(action) }
             return true
@@ -167,6 +182,12 @@ extension CanvasView {
             return true
         }
         if edit.trackingRadius { return true }
+        if (123...126).contains(event.keyCode), session.pathInspector?.handle != nil,
+           event.modifierFlags.intersection([.command, .control, .option, .shift]) == [.option] {
+            nudgePathPoints(by: CGVector(dx: event.keyCode == 123 ? -0.1 : event.keyCode == 124 ? 0.1 : 0,
+                                        dy: event.keyCode == 126 ? -0.1 : event.keyCode == 125 ? 0.1 : 0))
+            return true
+        }
         if event.keyCode == 51 || event.keyCode == 117 {
             deletePathPoints()
             return true
@@ -235,6 +256,7 @@ extension CanvasView {
             overlay.dot(at: grip.position, radius: 4)
             overlay.dot(at: grip.position, radius: 1.8, selected: true)
         }
+        drawPathHover(in: context)
         if let preview = edit.preview {
             overlay.dot(at: preview.position, radius: preview.closing ? 4 : 3,
                         selected: preview.closing, closing: preview.closing)

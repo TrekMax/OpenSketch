@@ -138,7 +138,11 @@ struct CanvasPen {
 extension CanvasView {
     // Moving the viewport between clicks must not finalize a one-point path.
     func prepareForNavigation() {
-        if let pen, pen.press == nil {
+        if offsetPreview != nil {
+            // The outlines are stored in page coordinates. Navigation should
+            // not dismiss a preview opened outside of node editing.
+            endLiveZoom()
+        } else if let pen, pen.press == nil {
             endLiveZoom()
             updatePenPreview(nil)
         } else if let pathEdit, pathEdit.drag == nil {
@@ -165,11 +169,18 @@ extension CanvasView {
     func updatePenPreview(_ event: NSEvent?) {
         guard pen?.press == nil else { return }
         guard let pen else {
-            if let event, session.tool == .pen {
-                _ = snappedPenPoint(world(event), from: nil, flags: event.modifierFlags)
-            } else { clearPenSnapping() }
+            guard session.tool == .pen else { clearPenSnapping(); return }
+            if let event, let endpoint = penEndpoint(at: world(event)) {
+                clearPenSnapping()
+                showPathHover(.init(cursor: .resume, position: endpoint.position))
+            } else {
+                showPathHover(nil)
+                if let event { _ = snappedPenPoint(world(event), from: nil, flags: event.modifierFlags) }
+                else { clearPenSnapping() }
+            }
             return
         }
+        defer { updatePenCursor() }
         func invalidate(_ path: CGPath?) {
             guard let path else { return }
             setNeedsDisplay(path.boundingBoxOfPath.applying(screenTransform).insetBy(dx: -12, dy: -12))
@@ -206,6 +217,7 @@ extension CanvasView {
         defer { context.restoreGState() }
         let overlay = PathOverlay(context: context, zoom: session.zoom)
         guard let pen, !pen.anchors.isEmpty else {
+            drawPathHover(in: context)
             if let indicator = penSnapping.indicator { overlay.dot(at: indicator, radius: 3) }
             return
         }

@@ -58,9 +58,9 @@ extension CanvasView {
         return true
     }
 
-    func resumePenOnEndpoint(at point: CGPoint) -> Bool {
-        guard pen == nil, session.canEditSelectedPaths else { return false }
-        var best: CanvasPathEdit.Point?
+    func penEndpoint(at point: CGPoint) -> (point: CanvasPathEdit.Point, position: CGPoint)? {
+        guard pen == nil, session.canEditSelectedPaths else { return nil }
+        var best: (CanvasPathEdit.Point, CGPoint)?
         var distance = 8 / session.zoom
         for id in session.selection {
             guard let layer = pathLayer(id), let last = layer.path.commands.indices.last,
@@ -69,10 +69,14 @@ extension CanvasView {
                 let ref = PathPointReference(commandIndex: index)
                 guard let p = layer.world(ref) else { continue }
                 let d = hypot(p.x - point.x, p.y - point.y)
-                if d < distance { best = .init(id, ref); distance = d }
+                if d < distance { best = (.init(id, ref), p); distance = d }
             }
         }
-        guard let best else { return false }
+        return best
+    }
+
+    func resumePenOnEndpoint(at point: CGPoint) -> Bool {
+        guard let best = penEndpoint(at: point)?.point else { return false }
         beginPathEditing(best.id)
         guard pathEdit != nil else { return false }
         pathEdit?.selected = [best]
@@ -285,29 +289,47 @@ extension CanvasView {
         syncPathInspector()
     }
 
-    private func pathPreview(for event: NSEvent) -> CanvasPathEdit.Preview? {
+    private func pathPreview(for event: NSEvent, hover: inout CanvasPathHover?) -> CanvasPathEdit.Preview? {
         let p = world(event)
         let layers = pathLayers
         if pathEdit?.scissors == true {
             guard let segment = nearestSegment(at: p, layers: layers) else { return nil }
             return scissorsPreview(segment.layer, hit: segment.hit, pointer: p)
         }
-        guard pathEdit?.selectionOnly == false else { return nil }
         let shift = event.modifierFlags.contains(.shift)
-        if cornerGrip?.contains(p, zoom: session.zoom) == true { return nil }
         let hit = nearestPathPoint(at: p, layers: layers)
+        if hit == nil, let grip = cornerGrip, grip.contains(p, zoom: session.zoom) {
+            hover = .init(cursor: .radius, position: grip.position)
+            return nil
+        }
         if let hit, connectingEndpoints(to: hit, flags: event.modifierFlags) != nil,
            let source = selectedEndpoint, let start = source.layer.world(.init(commandIndex: source.index)),
            let target = pathLayer(hit.id)?.world(hit.ref) {
             let segment = CGMutablePath()
             segment.move(to: start)
             segment.addLine(to: target)
+            hover = .init(cursor: .join)
             return .init(position: target, segment: segment, closing: true)
         }
         let target = extensionTarget(at: p, hit: hit, flags: event.modifierFlags)
+        if let hit, target?.closing != true, let layer = layers.first(where: { $0.id == hit.id }) {
+            let cursor: CanvasPathCursor
+            if hit.ref.role != .destination { cursor = .handle }
+            else if pathEdit?.selectionOnly == false, !shift,
+                    PathEditing.oppositeEndpoint(of: hit.ref.commandIndex, in: layer.path) != nil {
+                cursor = .resume
+            } else { cursor = .anchor }
+            hover = .init(cursor: cursor, position: layer.world(hit.ref))
+            return nil
+        }
+        guard pathEdit?.selectionOnly == false else { return nil }
         if hit == nil, target?.closing != true, let segment = nearestSegment(at: p, layers: layers) {
             clearPenSnapping()
-            guard !event.modifierFlags.contains(.command) else { return nil }
+            if event.modifierFlags.contains(.command) {
+                hover = .init(cursor: .bend)
+                return nil
+            }
+            hover = .init(cursor: .insert)
             let hit = shift ? segment.hit.atMidpoint : segment.hit
             return .init(position: hit.position.applying(segment.layer.transform))
         }
@@ -317,6 +339,7 @@ extension CanvasView {
         else { return nil }
         var transform = target.layer.transform
         let path = SceneGeometry.cgPath(for: .init(commands: [.move(to: start), command])).copy(using: &transform)
+        hover = .init(cursor: target.closing ? .close : .extend)
         return .init(position: target.local.applying(transform), segment: path, closing: target.closing)
     }
 
@@ -328,8 +351,10 @@ extension CanvasView {
             needsDisplay = true
         }
         clearPenSnapping()
-        let next = event.flatMap { pathPreview(for: $0) }
+        var hover: CanvasPathHover?
+        let next = event.flatMap { pathPreview(for: $0, hover: &hover) }
         pathEdit?.preview = next
+        showPathHover(hover)
         for preview in [edit.preview, next].compactMap({ $0 }) {
             setNeedsDisplay(preview.bounds.applying(screenTransform).insetBy(dx: -12, dy: -12))
         }

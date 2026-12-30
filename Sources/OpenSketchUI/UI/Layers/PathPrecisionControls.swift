@@ -71,18 +71,51 @@ struct PathCoordinateRow: View {
     private func coordinate(_ axis: LayerAxis, value: CGFloat, name: String) -> some View {
         HStack(spacing: 4) {
             Text(name).foregroundStyle(.secondary)
-            PointCoordinateField(session: session, axis: axis, value: value)
+            PathNumberField(session: session, property: axis == .horizontal ? .x : .y, value: value)
         }
         .padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 26)
         .background(Color(nsColor: EditorPalette.inspectorControl), in: RoundedRectangle(cornerRadius: 6))
     }
 }
 
-/// Commit only the edited axis. The other coordinate keeps its full precision,
-/// including after a rotation or an affine join.
-private struct PointCoordinateField: NSViewRepresentable {
+enum PathNumber: String {
+    case x, y, length, angle, offset
+
+    @MainActor var title: String {
+        switch self {
+        case .x: L10n.text("节点 X 坐标")
+        case .y: L10n.text("节点 Y 坐标")
+        case .length: L10n.text("手柄长度")
+        case .angle: L10n.text("手柄角度")
+        case .offset: L10n.text("偏移距离")
+        }
+    }
+
+    @MainActor func current(in session: EditorSession) -> CGFloat? {
+        switch self {
+        case .x: session.pathInspector?.pointBounds?.minX
+        case .y: session.pathInspector?.pointBounds?.minY
+        case .length: session.pathInspector?.handle?.length
+        case .angle: session.pathInspector?.handle?.angle
+        case .offset: session.pathOffset?.distance
+        }
+    }
+
+    @MainActor func set(_ value: CGFloat, in session: EditorSession) {
+        switch self {
+        case .x: session.setPathCoordinate?(.horizontal, value)
+        case .y: session.setPathCoordinate?(.vertical, value)
+        case .length: session.setHandleMetrics?(value, nil)
+        case .angle: session.setHandleMetrics?(nil, value)
+        case .offset: session.updatePathOffset?(value)
+        }
+    }
+}
+
+/// Only write the edited number, preserving full precision on the other axis.
+struct PathNumberField: NSViewRepresentable {
     let session: EditorSession
-    let axis: LayerAxis
+    let property: PathNumber
     let value: CGFloat
 
     func makeNSView(context: Context) -> NSTextField {
@@ -100,19 +133,19 @@ private struct PointCoordinateField: NSViewRepresentable {
 
     func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.session = session
-        field.setAccessibilityIdentifier(axis == .horizontal ? "inspector.point.x" : "inspector.point.y")
-        field.setAccessibilityLabel(axis == .horizontal ? L10n.text("节点 X 坐标") : L10n.text("节点 Y 坐标"))
+        field.setAccessibilityIdentifier("inspector.point.\(property.rawValue)")
+        field.setAccessibilityLabel(property.title)
         if field.currentEditor() == nil { field.stringValue = Coordinator.display(value) }
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(axis: axis) }
+    func makeCoordinator() -> Coordinator { Coordinator(property: property) }
 
     @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
         weak var session: EditorSession?
-        private let axis: LayerAxis
+        private let property: PathNumber
         private var initial: String?
 
-        init(axis: LayerAxis) { self.axis = axis }
+        init(property: PathNumber) { self.property = property }
 
         static func display(_ value: CGFloat) -> String {
             Double(value).formatted(.number.grouping(.never).precision(.fractionLength(0...4)))
@@ -147,12 +180,16 @@ private struct PointCoordinateField: NSViewRepresentable {
             session.finishInspectorText = nil
             let text = (field.currentEditor()?.string ?? field.stringValue).trimmingCharacters(in: .whitespacesAndNewlines)
             let decimal = Locale.current.decimalSeparator ?? "."
-            if !cancel, text != initial, let number = Double(text.replacingOccurrences(of: decimal, with: ".")), number.isFinite {
-                session.setPathCoordinate?(axis, CGFloat(number))
+            if !cancel, text != initial {
+                if let number = Double(text.replacingOccurrences(of: decimal, with: ".")), number.isFinite {
+                    property.set(CGFloat(number), in: session)
+                } else if property == .offset {
+                    // Apply also ends text editing. Never apply an earlier
+                    // valid distance when the new input cannot be parsed.
+                    session.updatePathOffset?(.nan)
+                }
             }
-            if let bounds = session.pathInspector?.pointBounds {
-                field.stringValue = Self.display(axis == .horizontal ? bounds.minX : bounds.minY)
-            }
+            if let value = property.current(in: session) { field.stringValue = Self.display(value) }
         }
     }
 }

@@ -14,10 +14,12 @@ extension CanvasView {
 
     func performPathAction(_ action: PathToolAction) {
         guard session.canPerformPathAction(action) else { return }
+        if action == .offset { beginPathOffset(); return }
         if pathEdit == nil, !editSelectedPaths(includingGroups: false) { return }
         guard let edit = pathEdit, edit.marquee == nil, edit.drag == nil, !edit.trackingRadius else { return }
         window?.makeFirstResponder(self)
         switch action {
+        case .offset: return
         case .join: joinPathEndpoints(edit.selected)
         case .split:
             guard let point = edit.selected.first, let layer = pathLayer(point.id) else { return }

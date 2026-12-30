@@ -36,17 +36,21 @@ struct CanvasHost: NSViewRepresentable {
     var guides: [SnapGuide] = []
     var penSnapping = PenSnapping()
     var containerDrag: ContainerDrag?
-    private var penCursorActive = false
+    var pathHover: CanvasPathHover?
+    private var activePathCursor: CanvasPathCursor?
     var usesPenCursor: Bool {
         session.tool == .pen || session.pathInspector?.scissors == true || (session.pathInspector?.canContinue == true && session.pathInspector?.selectionOnly == false)
     }
     func updatePenCursor() {
-        guard penCursorActive != usesPenCursor else { return }
-        penCursorActive = usesPenCursor
+        let next = pathCursor
+        if next == nil, pathHover != nil { pathHover = nil; needsDisplay = true }
+        guard activePathCursor != next else { return }
+        activePathCursor = next
         window?.invalidateCursorRects(for: self)
     }
     var pen: CanvasPen?
     var pathEdit: CanvasPathEdit?
+    var offsetPreview: PathOffsetPreview?
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
@@ -81,6 +85,7 @@ struct CanvasHost: NSViewRepresentable {
             self?.cancelZoomTool()
             self?.finishText(commit: true)
             self?.finishPrecision()
+            self?.finishPathOffset(apply: false)
             self?.finishPathEditing(commit: true)
             self?.finishGesture()
         }
@@ -208,7 +213,7 @@ struct CanvasHost: NSViewRepresentable {
     var measurementHit: UUID?
     var hoveringFromSidebar = false
     var canHover: Bool {
-        session.tool == .select && zoomTool == nil && start == nil && precision == nil && pathEdit == nil && textID == nil
+        offsetPreview == nil && session.tool == .select && zoomTool == nil && start == nil && precision == nil && pathEdit == nil && textID == nil
     }
     private var lastViewport: Viewport?
     private struct Viewport: Equatable {
@@ -220,6 +225,7 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     func refreshCanvas() {
+        if let offsetPreview, !offsetPreview.matches(session) { finishPathOffset(apply: false) }
         overview?.update()
         let state = Viewport(pan: session.pan, zoom: session.zoom, grid: session.grid,
                              selection: session.selection, language: L10n.locale.identifier)
@@ -377,7 +383,7 @@ struct CanvasHost: NSViewRepresentable {
         if showsPixelGrid { drawPixelGrid(in: c) }
         if canHover { hover?.draw(in: c, zoom: session.zoom) }
         for id in session.selection {
-            if pathEdit?.ids.contains(id) == true || (pen != nil && id == creation) { continue }
+            if offsetPreview != nil || pathEdit?.ids.contains(id) == true || (pen != nil && id == creation) { continue }
             guard let n = session.node(id), let geometry = CanvasRenderer.selectionGeometry(id: id, page: textPreview ?? key.page) else { continue }
             c.saveGState()
             for clip in geometry.clips { c.addPath(clip); c.clip() }
@@ -401,7 +407,8 @@ struct CanvasHost: NSViewRepresentable {
         drawContainerDrag(in: c)
         drawPrecision(in: c)
         drawPenOverlay(in: c)
-        drawPathEditingOverlay(in: c)
+        if let offsetPreview { offsetPreview.draw(in: c, zoom: session.zoom) }
+        else { drawPathEditingOverlay(in: c) }
         c.restoreGState()
         titles.draw(in: self, dirty: dirtyRect)
         if canHover { measurement?.draw(in: self, context: c) }
@@ -425,6 +432,7 @@ struct CanvasHost: NSViewRepresentable {
         return session.layerMenu(target: target, hit: pair?.0, owner: self)
     }
     override func mouseDown(with event: NSEvent) {
+        if offsetPreview != nil { window?.makeFirstResponder(self); return }
         clearHover()
         if zoomTool != nil {
             let origin = convert(event.locationInWindow, from: nil)
@@ -561,6 +569,11 @@ struct CanvasHost: NSViewRepresentable {
         finishPrecision(); finishGesture(beginTextEditing: true); needsDisplay = true
     }
     override func keyDown(with event: NSEvent) {
+        if offsetPreview != nil {
+            if event.keyCode == 53 { finishPathOffset(apply: false) }
+            if event.keyCode == 36 || event.keyCode == 76 { finishPathOffset(apply: true) }
+            return
+        }
         if textID == nil, event.charactersIgnoringModifiers?.lowercased() == "z",
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
             if !event.isARepeat { activateZoomTool() }
@@ -630,6 +643,7 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     private func placePenPoint(at point: CGPoint, event: NSEvent) {
+        defer { showPathHover(nil) }
         if let pen {
             let target = penTarget(at: point, flags: event.modifierFlags, doubleClick: event.clickCount > 1)
             clearPenSnapping()
@@ -665,6 +679,7 @@ struct CanvasHost: NSViewRepresentable {
     }
 
     private func updatePenHistory() {
+        updatePenCursor()
         guard let pen else { return }
         session.penHistory = .init(canUndo: !pen.anchors.isEmpty, canRedo: !pen.undone.isEmpty) { [weak self] in
             self?.stepPen(forward: $0)

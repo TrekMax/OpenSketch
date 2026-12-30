@@ -71,3 +71,71 @@ extension CanvasView {
         return .init(layer: layer, index: point.ref.commandIndex, position: position, step: step, maximum: axis.maximum)
     }
 }
+
+extension CanvasPathEdit {
+    struct MaximumRadiusRestore {
+        let selection: Set<Point>
+        let before: [UUID: VectorPath]
+        let maximized: [UUID: VectorPath]
+    }
+}
+
+extension CanvasView {
+    private struct RadiusTarget {
+        let layer: CanvasPathEdit.Layer
+        let radii: [Int: CGFloat]
+
+        var isMaximum: Bool {
+            radii.allSatisfy { key, limit in
+                guard let value = layer.path.cornerRadii[key] else { return false }
+                return value >= limit * (1 - 1e-12)
+            }
+        }
+    }
+
+    private func radiusTargets(in layers: [CanvasPathEdit.Layer]) -> [RadiusTarget] {
+        guard let edit = pathEdit, !edit.scissors, !edit.selected.isEmpty,
+              edit.ids.count == layers.count else { return [] }
+        return layers.compactMap { layer in
+            let radii = PathEditing.maximumCornerRadii(at: edit.anchorIndices(in: layer), in: layer.path)
+            return radii.isEmpty ? nil : RadiusTarget(layer: layer, radii: radii)
+        }
+    }
+
+    func maximumRadiusState(in layers: [CanvasPathEdit.Layer]) -> (canToggle: Bool, isMaximum: Bool) {
+        let targets = radiusTargets(in: layers)
+        guard !targets.isEmpty else { return (false, false) }
+        return (true, targets.allSatisfy(\.isMaximum))
+    }
+
+    var hasMaximumCornerRadius: Bool { maximumRadiusState(in: pathLayers).isMaximum }
+
+    func toggleMaximumCornerRadius() {
+        guard let edit = pathEdit, !edit.trackingRadius, edit.drag == nil, edit.marquee == nil else { return }
+        let targets = radiusTargets(in: pathLayers)
+        guard !targets.isEmpty else { return }
+        let resetting = targets.allSatisfy(\.isMaximum)
+        // Only restore a snapshot of these exact paths. An edit or a change
+        // to the selection must never roll another node or control back.
+        let restore = edit.maximumRadiusRestore
+        let canRestore = restore?.selection == edit.selected &&
+            targets.allSatisfy { restore?.maximized[$0.layer.id] == $0.layer.path }
+        let changes: [PathChange] = targets.map { target in
+            let layer = target.layer
+            if resetting, canRestore, let prior = restore?.before[layer.id] { return (layer, prior) }
+            var path = layer.path
+            for (index, radius) in target.radii {
+                if resetting { path.clearCorner(at: index) }
+                else { path.cornerRadii[index] = radius }
+            }
+            return (layer, path)
+        }
+        guard applyPathChanges(changes) else { return }
+        pathEdit?.maximumRadiusRestore = resetting ? nil : .init(
+            selection: edit.selected,
+            before: Dictionary(uniqueKeysWithValues: changes.map { ($0.layer.id, $0.layer.path) }),
+            maximized: Dictionary(uniqueKeysWithValues: changes.map { ($0.layer.id, $0.path) }))
+        session.showPathEditingHint()
+        syncPathInspector()
+    }
+}

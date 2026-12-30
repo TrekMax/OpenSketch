@@ -102,6 +102,7 @@ struct CanvasPathEdit {
     var selectionOnly = false
     var scissors = false
     var trackingRadius = false
+    var maximumRadiusRestore: MaximumRadiusRestore?
 
     func anchorIndices(in layer: Layer) -> Set<Int> {
         Set(selected.compactMap { point in
@@ -133,5 +134,14 @@ extension CanvasView {
               point.ref.role == .destination, let layer = pathLayer(point.id),
               let opposite = PathEditing.oppositeEndpoint(of: point.ref.commandIndex, in: layer.path) else { return nil }
         return (layer, point.ref.commandIndex, opposite)
+    }
+}
+
+extension HandleMetrics {
+    init?(_ ref: PathPointReference, in layer: CanvasPathEdit.Layer) {
+        guard ref.role != .destination, let point = layer.world(ref),
+              let local = PathEditing.anchor(for: ref, in: layer.path) else { return nil }
+        let anchor = local.applying(layer.transform)
+        self.init(vector: CGVector(dx: point.x - anchor.x, dy: point.y - anchor.y))
     }
 }
