@@ -21,8 +21,9 @@ struct MultiPaintControls: View {
         }
         if solid {
             let toggle = Toggle(isOn: Binding(get: { active }, set: { on in
+                let snapshot = session.document
                 session.updateStyleSelection(ids) {
-                    session.paintMemory.setEnabled(on, stroke: stroke, on: &$0)
+                    session.paintMemory.setEnabled(on, stroke: stroke, on: &$0, document: snapshot)
                 }
             })) { EmptyView() }
                 .toggleStyle(InspectorPaintSwitch()).accessibilityLabel(title)

@@ -37,11 +37,14 @@ import OpenSketchCore
         """.utf8)
     }
 
-    static func assets(page: DesignPage) throws -> Data {
+    static func assets(page: DesignPage, colorVariables: [ColorVariable]? = nil) throws -> Data {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("OpenSketch-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let package = try delivery(document: DesignDocument(pages: [page]), pageID: page.id, selection: [], scales: [1, 2, 3])
+        var document = DesignDocument(pages: [page])
+        if let colorVariables { document.colorVariables = colorVariables }
+        else { document = DesignDocument.snapshot(of: page) }
+        let package = try delivery(document: document, pageID: page.id, selection: [], scales: [1, 2, 3])
         let directory = root.appendingPathComponent("Assets")
         try package.write(to: directory, options: .atomic, originalContentsURL: nil)
         let archive = root.appendingPathComponent("Assets.zip")

@@ -6,6 +6,7 @@ import OpenSketchCore
     let snapshot: ExportSnapshot
     let options: ExportOptions
     let dimensions: CGSize
+    let colorVariables: [ColorVariable]
     var filename: String { Exporter.filename(name: snapshot.name, format: options.format, scale: options.scale) }
 
     func data() throws -> Data {
@@ -15,7 +16,8 @@ import OpenSketchCore
     }
 
     func result() throws -> PluginExportResult {
-        let document = DesignDocument(name: snapshot.page.name, pages: [snapshot.page])
+        var document = DesignDocument(name: snapshot.page.name, pages: [snapshot.page])
+        document.colorVariables = colorVariables
         let request = PluginExportRequest(snapshot: PluginDocumentSnapshot(document: document, pageID: snapshot.page.id),
                                           options: ["quality": String(options.jpegQuality)], outputExtension: options.format.rawValue)
         return try BuiltInPluginExecutor.export(request, format: options.format, bounds: snapshot.bounds, scale: options.scale)
@@ -36,6 +38,6 @@ extension EditorSession {
         let snapshot = try ExportSnapshot.make(page: page, selection: selection, scope: options.scope)
         let pixels = try Exporter.pixelSize(bounds: snapshot.bounds, scale: options.scale)
         let dimensions = options.format == .png || options.format == .jpg ? pixels : snapshot.bounds.size
-        return PreparedExport(snapshot: snapshot, options: options, dimensions: dimensions)
+        return PreparedExport(snapshot: snapshot, options: options, dimensions: dimensions, colorVariables: published.colorVariables)
     }
 }

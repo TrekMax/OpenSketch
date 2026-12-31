@@ -165,7 +165,7 @@ final class CanvasPreviewJob: Sendable {
     private let stopped = Mutex(false)
     private var cancelled: Bool { stopped.withLock { $0 } }
 
-    init(encode: @escaping @Sendable (DesignDocument) throws -> Data = DocumentCodec.encode) {
+    init(encode: @escaping @Sendable (DesignDocument) throws -> Data = DocumentCodec.encodeRenderSnapshot) {
         self.encode = encode
     }
 

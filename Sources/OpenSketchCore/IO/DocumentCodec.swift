@@ -1,6 +1,10 @@
 import Foundation
 import Synchronization
 
+extension CodingUserInfoKey {
+    static let renderSnapshot = CodingUserInfoKey(rawValue: "org.opensketch.renderSnapshot")!
+}
+
 public enum DocumentCodecError: Error, Equatable {
     case unsupportedFormat, unsupportedVersion(Int), invalidContent(String), limitExceeded(String)
 }
@@ -19,17 +23,25 @@ public enum DocumentCodec {
         try encoded(document, images: validate(document))
     }
 
-    private static func encoded(_ document: DesignDocument, images: ImageTable) throws -> Data {
+    /// A worker receives a single page without the owning palette. Omit links
+    /// during the normal encoding pass, without copying or walking the tree again.
+    package static func encodeRenderSnapshot(_ document: DesignDocument) throws -> Data {
+        try encoded(document, images: validate(document, renderSnapshot: true), renderSnapshot: true)
+    }
+
+    private static func encoded(_ document: DesignDocument, images: ImageTable, renderSnapshot: Bool = false) throws -> Data {
         let data: Data
         if images.hasDuplicates {
             var pooled = document
             pooled.version = 2
             let encoder = pooledEncoder(images)
             encoder.outputFormatting.insert(.sortedKeys)
+            if renderSnapshot { encoder.userInfo[.renderSnapshot] = true }
             data = try encoder.encode(PooledDocument(document: pooled, imageResources: images.resources.map { $0.base64EncodedString() }))
         } else {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            if renderSnapshot { encoder.userInfo[.renderSnapshot] = true }
             data = try encoder.encode(document)
         }
         guard data.count <= maximumDataBytes else { throw DocumentCodecError.limitExceeded("dataBytes") }
@@ -223,7 +235,7 @@ public enum DocumentCodec {
         }
     }
 
-    private static func validate(_ document: DesignDocument) throws -> ImageTable {
+    private static func validate(_ document: DesignDocument, renderSnapshot: Bool = false) throws -> ImageTable {
         guard document.format == DesignDocument.formatIdentifier else { throw DocumentCodecError.unsupportedFormat }
         guard document.version == DesignDocument.currentVersion else {
             throw DocumentCodecError.unsupportedVersion(document.version)
@@ -231,6 +243,7 @@ public enum DocumentCodec {
         guard !document.pages.isEmpty else { throw DocumentCodecError.invalidContent("emptyPages") }
         guard document.pages.count <= maximumPageCount else { throw DocumentCodecError.limitExceeded("pageCount") }
         var ids = Set<UUID>()
+        var variables: [UUID: RGBAColor] = [:]
         var nodeCount = 0
         var commandCount = 0
         var images = ImageTable()
@@ -250,6 +263,9 @@ public enum DocumentCodec {
         }
         func color(_ color: RGBAColor?) throws {
             guard let color else { return }
+            if !renderSnapshot, let id = color.variableID, variables[id] != color.detached {
+                throw DocumentCodecError.invalidContent("colorVariableReference")
+            }
             for value in [color.red, color.green, color.blue, color.alpha] {
                 try number(value, in: 0...1, field: "color")
             }
@@ -323,6 +339,8 @@ public enum DocumentCodec {
             try validateImage(pattern.image)
         }
         func validatePaints(_ style: NodeStyle) throws {
+            try color(style.fill); try color(style.stroke)
+            try gradient(style.linearGradient); try gradient(style.strokeGradient)
             if let radii = style.cornerRadii {
                 guard radii.count == 4 else { throw DocumentCodecError.invalidContent("cornerRadii") }
                 for radius in radii { try number(radius, in: 0...1e7, field: "cornerRadii") }
@@ -361,12 +379,22 @@ public enum DocumentCodec {
         func validateNodes(_ nodes: [DesignNode], depth: Int) throws {
             // A DesignNode can hold multiple paints and effects. Keep tree depth
             // off the thread stack, including mask subtrees, even in debug builds.
-            var pending = [(nodes, 0, depth)]
-            while let (siblings, index, level) = pending.popLast() {
+            var pending = [(nodes, 0, depth, false)]
+            while let (siblings, index, level, storedOperand) = pending.popLast() {
                 guard level <= maximumDepth else { throw DocumentCodecError.limitExceeded("nodeDepth") }
                 guard index < siblings.count else { continue }
                 let node = siblings[index]
-                if index + 1 < siblings.count { pending.append((siblings, index + 1, level)) }
+                if index + 1 < siblings.count { pending.append((siblings, index + 1, level, storedOperand)) }
+                if !node.children.isEmpty { pending.append((node.children, 0, level + 1, storedOperand)) }
+                if let mask = node.mask { pending.append((mask.nodes, 0, level + 1, storedOperand)) }
+                if let source = node.booleanSource { pending.append((source.operands, 0, level + 1, true)) }
+                try validatePaints(node.style)
+                if let filter = node.filter {
+                    for primitive in filter.primitives where primitive.color.variableID != nil { try color(primitive.color) }
+                }
+                // Boolean restoration uses the original paint. Its stored IDs
+                // are outside the live tree and may repeat across copies.
+                if storedOperand { continue }
                 nodeCount += 1
                 guard nodeCount <= maximumNodeCount else { throw DocumentCodecError.limitExceeded("nodeCount") }
                 try unique(node.id)
@@ -392,10 +420,6 @@ public enum DocumentCodec {
                 if let weight = node.fontWeight, !(1...1000).contains(weight) {
                     throw DocumentCodecError.invalidContent("fontWeight")
                 }
-                try validatePaints(node.style)
-                try color(node.style.fill); try color(node.style.stroke)
-                try gradient(node.style.linearGradient)
-                try gradient(node.style.strokeGradient)
                 try number(node.style.strokeWidth, in: 0...1e5, field: "strokeWidth")
                 try number(node.style.cornerRadius, in: 0...1e7, field: "cornerRadius")
                 try number(node.style.miterLimit, in: 1...1e5, field: "miterLimit")
@@ -428,14 +452,25 @@ public enum DocumentCodec {
                 guard node.children.isEmpty || node.kind == .frame || node.kind == .group else {
                     throw DocumentCodecError.invalidContent("leafChildren")
                 }
-                if !node.children.isEmpty { pending.append((node.children, 0, level + 1)) }
-                if let mask = node.mask { pending.append((mask.nodes, 0, level + 1)) }
             }
         }
         try unique(document.id)
         try string(document.name)
         guard document.componentDefinitions.count <= maximumNodeCount, document.sharedStyles.count <= maximumNodeCount else {
             throw DocumentCodecError.limitExceeded("designSystem")
+        }
+        guard document.colorVariables.count <= maximumNodeCount else {
+            throw DocumentCodecError.limitExceeded("colorVariables")
+        }
+        var variableNames = Set<String>()
+        for variable in document.colorVariables {
+            try unique(variable.id)
+            try string(variable.name)
+            let name = variable.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, variableNames.insert(name.lowercased()).inserted,
+                  variable.color.variableID == nil else { throw DocumentCodecError.invalidContent("colorVariable") }
+            try color(variable.color)
+            variables[variable.id] = variable.color
         }
         for definition in document.componentDefinitions {
             try unique(definition.id); try string(definition.name)
@@ -444,8 +479,6 @@ public enum DocumentCodec {
         for shared in document.sharedStyles {
             try unique(shared.id); try string(shared.name)
             try validatePaints(shared.style)
-            try color(shared.style.fill); try color(shared.style.stroke); try gradient(shared.style.linearGradient)
-            try gradient(shared.style.strokeGradient)
             try number(shared.style.opacity, in: 0...1, field: "opacity")
             try number(shared.style.strokeWidth, in: 0...1e5, field: "strokeWidth")
             try number(shared.style.cornerRadius, in: 0...1e7, field: "cornerRadius")

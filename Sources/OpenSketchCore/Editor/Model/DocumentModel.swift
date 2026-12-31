@@ -65,13 +65,34 @@ public struct NodeConstraints: Codable, Equatable, Sendable {
 }
 
 public struct RGBAColor: Codable, Equatable, Sendable {
-    public var red: Double
-    public var green: Double
-    public var blue: Double
-    public var alpha: Double
+    public var red: Double { didSet { if oldValue != red { variableID = nil } } }
+    public var green: Double { didSet { if oldValue != green { variableID = nil } } }
+    public var blue: Double { didSet { if oldValue != blue { variableID = nil } } }
+    public var alpha: Double { didSet { if oldValue != alpha { variableID = nil } } }
+    // Keep concrete channels for renderers and older readers. A direct channel
+    // edit overrides this paint only, leaving the document variable intact.
+    public var variableID: UUID?
     public init(red: Double, green: Double, blue: Double, alpha: Double = 1) {
         self.red = red; self.green = green; self.blue = blue; self.alpha = alpha
     }
+    public var detached: Self {
+        var result = self
+        result.variableID = nil
+        return result
+    }
+
+    private enum CodingKeys: String, CodingKey { case red, green, blue, alpha, variableID }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(red, forKey: .red)
+        try c.encode(green, forKey: .green)
+        try c.encode(blue, forKey: .blue)
+        try c.encode(alpha, forKey: .alpha)
+        if let variableID, encoder.userInfo[.renderSnapshot] == nil {
+            try c.encode(variableID, forKey: .variableID)
+        }
+    }
+
     public static let black = RGBAColor(red: 0, green: 0, blue: 0)
     public static let white = RGBAColor(red: 1, green: 1, blue: 1)
 }
@@ -563,6 +584,7 @@ public struct DesignDocument: Codable, Equatable, Identifiable, Sendable {
     public var pages: [DesignPage]
     public var componentDefinitions: [ComponentDefinition]
     public var sharedStyles: [SharedStyle]
+    public var colorVariables: [ColorVariable] = []
     public init(id: UUID = UUID(), name: String = "未命名", pages: [DesignPage] = [DesignPage()],
                 format: String = Self.formatIdentifier, version: Int = Self.currentVersion) {
         self.id = id; self.name = name; self.pages = pages; self.format = format; self.version = version
@@ -570,7 +592,7 @@ public struct DesignDocument: Codable, Equatable, Identifiable, Sendable {
     }
     public static func blank() -> Self { Self() }
 
-    private enum CodingKeys: String, CodingKey { case format, version, id, name, pages, componentDefinitions, sharedStyles }
+    private enum CodingKeys: String, CodingKey { case format, version, id, name, pages, componentDefinitions, sharedStyles, colorVariables }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         format = try c.decode(String.self, forKey: .format); version = try c.decode(Int.self, forKey: .version)
@@ -578,5 +600,18 @@ public struct DesignDocument: Codable, Equatable, Identifiable, Sendable {
         pages = try c.decode([DesignPage].self, forKey: .pages)
         componentDefinitions = try c.decodeIfPresent([ComponentDefinition].self, forKey: .componentDefinitions) ?? []
         sharedStyles = try c.decodeIfPresent([SharedStyle].self, forKey: .sharedStyles) ?? []
+        colorVariables = try c.decodeIfPresent([ColorVariable].self, forKey: .colorVariables) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(format, forKey: .format)
+        try c.encode(version, forKey: .version)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(pages, forKey: .pages)
+        try c.encode(componentDefinitions, forKey: .componentDefinitions)
+        try c.encode(sharedStyles, forKey: .sharedStyles)
+        if !colorVariables.isEmpty { try c.encode(colorVariables, forKey: .colorVariables) }
     }
 }

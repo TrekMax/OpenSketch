@@ -59,46 +59,30 @@ struct SVGEffectsInspector: View {
     private func paint(stroke:Bool) -> some View {
         let key: WritableKeyPath<NodeStyle,OpenSketchCore.LinearGradient?> = stroke ? \.strokeGradient : \.linearGradient
         let gradient=node.style[keyPath:key]
-        return VStack(alignment:.leading,spacing:6) {
-            Picker(L10n.text(stroke ? "描边类型" : "填充类型"),selection:Binding(get:{gradient == nil ? 0 : gradient?.radial == nil ? 1 : 2},set:{session.editSVGEffect(.paint(stroke:stroke,kind:$0),nodeID:node.id)})) {
-                Text(L10n.text("纯色")).tag(0);Text(L10n.text("线性渐变")).tag(1);Text(L10n.text("径向渐变")).tag(2)
-            }
-            .accessibilityIdentifier(stroke ? "inspector.strokeType" : "inspector.fillType")
+        return Group {
             if let gradient {
-                if let radial=gradient.radial {
-                    HStack {
-                        Text("r")
-                        InspectorExpressionField("r", session: session, value: radial.radius) { value in
-                            session.update(node.id) { $0.style[keyPath: key]?.radial?.radius = max(0, value) }
-                        }
-                        Text("fr")
-                        InspectorExpressionField("fr", session: session, value: radial.focusRadius) { value in
-                            session.update(node.id) { $0.style[keyPath: key]?.radial?.focusRadius = min(radial.radius, max(0, value)) }
-                        }
-                    }
-                    pointFields("C",radial.center) { point in session.update(node.id){$0.style[keyPath:key]?.radial?.center=point} }
-                    pointFields("F",radial.focus) { point in session.update(node.id){$0.style[keyPath:key]?.radial?.focus=point} }
-                } else {
-                    pointFields("Start",gradient.start) { point in session.update(node.id){$0.style[keyPath:key]?.start=point} }
-                    pointFields("End",gradient.end) { point in session.update(node.id){$0.style[keyPath:key]?.end=point} }
-                }
-                Picker(L10n.text("延展"),selection:Binding(get:{gradient.spread ?? .pad},set:{value in session.update(node.id){$0.style[keyPath:key]?.spread=value}})) {
-                    Text("Pad").tag(GradientSpread.pad);Text("Repeat").tag(GradientSpread.repeatPattern);Text("Reflect").tag(GradientSpread.reflect)
-                }
-                ForEach(Array(gradient.stops.enumerated()),id:\.offset) { index, stop in
-                    HStack {
-                        ColorPicker("",selection:Binding(get:{Color(nsColor:stop.color.nsColor)},set:{color in session.update(node.id){$0.style[keyPath:key]?.stops[index].color=RGBAColor(NSColor(color))}})).labelsHidden()
-                        InspectorExpressionField("0", session: session, value: stop.position, percentBase: 1) { value in
-                            session.update(node.id) { n in
-                                guard n.style[keyPath: key]?.stops.indices.contains(index) == true else { return }
-                                n.style[keyPath: key]?.stops[index].position = min(1, max(0, value))
-                                n.style[keyPath: key]?.stops.sort { $0.position < $1.position }
+                DisclosureGroup(L10n.text(stroke ? "描边渐变参数" : "填充渐变参数")) {
+                    if let radial=gradient.radial {
+                        HStack {
+                            Text("r")
+                            InspectorExpressionField("r", session: session, value: radial.radius) { value in
+                                session.update(node.id) { $0.style[keyPath: key]?.radial?.radius = max(0, value) }
+                            }
+                            Text("fr")
+                            InspectorExpressionField("fr", session: session, value: radial.focusRadius) { value in
+                                session.update(node.id) { $0.style[keyPath: key]?.radial?.focusRadius = min(radial.radius, max(0, value)) }
                             }
                         }
-                        if gradient.stops.count>2 { Button {session.update(node.id){$0.style[keyPath:key]?.stops.remove(at:index)}} label:{Image(systemName:"minus.circle")} }
+                        pointFields("C",radial.center) { point in session.update(node.id){$0.style[keyPath:key]?.radial?.center=point} }
+                        pointFields("F",radial.focus) { point in session.update(node.id){$0.style[keyPath:key]?.radial?.focus=point} }
+                    } else {
+                        pointFields("Start",gradient.start) { point in session.update(node.id){$0.style[keyPath:key]?.start=point} }
+                        pointFields("End",gradient.end) { point in session.update(node.id){$0.style[keyPath:key]?.end=point} }
+                    }
+                    Picker(L10n.text("延展"),selection:Binding(get:{gradient.spread ?? .pad},set:{value in session.update(node.id){$0.style[keyPath:key]?.spread=value}})) {
+                        Text("Pad").tag(GradientSpread.pad);Text("Repeat").tag(GradientSpread.repeatPattern);Text("Reflect").tag(GradientSpread.reflect)
                     }
                 }
-                Button(L10n.text("添加渐变停止点")){ session.update(node.id){ n in n.style[keyPath:key]?.stops.append(.init(position:0.5,color:.white));n.style[keyPath:key]?.stops.sort{$0.position<$1.position} } }
             }
         }
     }

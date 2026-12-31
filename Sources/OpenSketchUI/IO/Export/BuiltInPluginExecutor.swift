@@ -17,7 +17,10 @@ import OpenSketchCore
         case .pdf: data = try Exporter.pdf(page: request.snapshot.document.pages.first { $0.id == request.snapshot.pageID } ?? request.snapshot.document.pages[0], bounds: bounds)
         case .svg: data = try SVGExporter.data(page: request.snapshot.document.pages.first { $0.id == request.snapshot.pageID } ?? request.snapshot.document.pages[0], bounds: bounds)
         case .html: data = try M3PackageExporter.html(page: request.snapshot.document.pages.first { $0.id == request.snapshot.pageID } ?? request.snapshot.document.pages[0], bounds: bounds)
-        case .assets: data = try M3PackageExporter.assets(page: request.snapshot.document.pages.first { $0.id == request.snapshot.pageID } ?? request.snapshot.document.pages[0])
+        case .assets:
+            let document = request.snapshot.document
+            let page = document.pages.first { $0.id == request.snapshot.pageID } ?? document.pages[0]
+            data = try M3PackageExporter.assets(page: page, colorVariables: document.colorVariables)
         }
         let page = request.snapshot.document.pages.first { $0.id == request.snapshot.pageID } ?? request.snapshot.document.pages[0]
         var diagnostics = format == .svg || format == .html ? SVGExportDiagnostics.inspect(page) : []

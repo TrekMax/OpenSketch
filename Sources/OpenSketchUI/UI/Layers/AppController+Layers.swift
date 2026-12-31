@@ -37,6 +37,11 @@ extension AppController {
         grid.target = self
         grid.identifier = .init("layer.grid")
         grid.image = NSImage(systemSymbolName: "square.grid.3x3", accessibilityDescription: nil)
+        let pipette = menu.addItem(withTitle: L10n.text("屏幕取色"), action: #selector(performEyedropper(_:)), keyEquivalent: "c")
+        pipette.target = self
+        pipette.identifier = .init("layer.eyedropper")
+        pipette.keyEquivalentModifierMask = .control
+        pipette.image = NSImage(systemSymbolName: "eyedropper", accessibilityDescription: nil)
         let transforms = NSMenu(title: L10n.text("变换"))
         for command in InspectorTransformAction.allCases {
             let item = transforms.addItem(withTitle: command.title, action: #selector(performLayerCommand(_:)), keyEquivalent: "")
@@ -76,6 +81,11 @@ extension AppController {
     @objc func performGrid(_ sender: NSMenuItem) {
         guard validateMenuItem(sender) else { return }
         session.makeGrid()
+    }
+
+    @objc func performEyedropper(_ sender: NSMenuItem) {
+        guard validateMenuItem(sender) else { return }
+        session.eyedropperSource?.sample()
     }
 
     @objc func performTidy(_ sender: NSMenuItem) {

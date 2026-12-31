@@ -53,6 +53,8 @@ struct PathInspectorState: Equatable {
     var pageID: UUID {
         willSet {
             if newValue != pageID {
+                finishGradientEdit(cancel: true)
+                gradientSelection = nil
                 finishArrangementInput()
                 duplicateStep = nil
                 finishPathOffset?(false)
@@ -69,6 +71,8 @@ struct PathInspectorState: Equatable {
     @ObservationIgnored var gridCache: (page: DesignPage, ids: Set<UUID>, grid: LayerGrid?)?
     @ObservationIgnored var gridCopies = Set<UUID>()
     @ObservationIgnored var gridSelectionChanges: [(before: Set<UUID>, after: Set<UUID>)] = []
+    var gradientSelection: GradientSelection?
+    @ObservationIgnored var gradientEdit: GradientEdit?
     @ObservationIgnored var paintMemory = InspectorPaintMemory()
     @ObservationIgnored var reorderEdit: ReorderEdit?
     var gridEdit: GridEdit?
@@ -78,6 +82,8 @@ struct PathInspectorState: Equatable {
     var selection: Set<UUID> = [] {
         willSet {
             if newValue != selection {
+                finishGradientEdit(cancel: true)
+                gradientSelection = nil
                 finishArrangementInput(cancel: true)
                 gridCache = nil
                 arrangementCache = nil
@@ -194,6 +200,7 @@ struct PathInspectorState: Equatable {
                 self?.finishSidebarRename()
                 self?.finishInspectorInput()
                 self?.canvasFinishInput?()
+                self?.finishGradientEdit()
                 self?.finishArrangementInput()
             }
         }
@@ -526,13 +533,23 @@ struct PathInspectorState: Equatable {
             repeatDuplicate(by: delta)
         }
     }
-    func insert(_ nodes: [DesignNode]) {
+    func insert(_ nodes: [DesignNode], preservingBindings: Bool = true) {
         finishInput?(); reconcilePage(); var candidate = document
         do {
-            for var node in nodes { node.frame.origin.x += 20; node.frame.origin.y += 20; try candidate.insertNode(node, into: pageID) }
+            for var node in document.resolvingColorVariables(in: nodes, preservingBindings: preservingBindings) {
+                node.frame.origin.x += 20; node.frame.origin.y += 20
+                try candidate.insertNode(node, into: pageID)
+            }
             _ = try DocumentCodec.encode(candidate)
             change { $0 = candidate }; selection = Set(nodes.map(\.id))
         } catch { setMessage(.format("无法插入图层：%@", [.error(error)])) }
+    }
+    // Two windows can contain separate copies of the same native file, down
+    // to the document and variable UUIDs. Only this session owns the binding.
+    @ObservationIgnored private var clipboardScope = UUID()
+    private struct LinkedLayers: Codable {
+        var scope: UUID
+        var nodes: [DesignNode]
     }
     static let layerPasteboardType = NSPasteboard.PasteboardType("org.opensketch.nodes")
     private static func writeLayers(_ data: Data) -> Bool {
@@ -542,8 +559,11 @@ struct PathInspectorState: Equatable {
     @discardableResult func copy(write: @MainActor (Data) -> Bool = EditorSession.writeLayers) -> Bool {
         guard !selection.isEmpty, selection.allSatisfy({ editable($0) && effectDraftRoot(of: $0) == nil }) else { return false }
         let nodes = detachedSelection()
-        guard !nodes.isEmpty, nodes.count == roots.count, let data = try? JSONEncoder().encode(nodes),
-              data.count <= DocumentCodec.maximumInputBytes else { return false }
+        guard !nodes.isEmpty, nodes.count == roots.count else { return false }
+        let data = document.colorVariables.isEmpty
+            ? try? JSONEncoder().encode(nodes)
+            : try? JSONEncoder().encode(LinkedLayers(scope: clipboardScope, nodes: nodes))
+        guard let data, data.count <= DocumentCodec.maximumInputBytes else { return false }
         return write(data)
     }
 
@@ -552,11 +572,19 @@ struct PathInspectorState: Equatable {
         if copy(write: write) { deleteSelection() }
     }
     func paste() {
-        guard let data = NSPasteboard.general.data(forType: Self.layerPasteboardType), data.count <= DocumentCodec.maximumInputBytes,
-              let nodes = try? JSONDecoder().decode([DesignNode].self, from: data) else { return }
+        guard let data = NSPasteboard.general.data(forType: Self.layerPasteboardType) else { return }
+        pasteLayers(data)
+    }
+    func pasteLayers(_ data: Data) {
+        guard (try? DocumentCodec.checkJSONEnvelope(data, maximumBytes: DocumentCodec.maximumInputBytes)) != nil else { return }
+        let decoder = JSONDecoder()
+        let linked = try? decoder.decode(LinkedLayers.self, from: data)
+        guard let nodes = linked?.nodes ?? (try? decoder.decode([DesignNode].self, from: data)),
+              !nodes.isEmpty else { return }
         let cloned = nodes.map { $0.cloned() }
         let probe = DesignDocument(pages: [DesignPage(nodes: cloned)])
-        guard (try? DocumentCodec.encode(probe)) != nil else { message = "剪贴板内容无效"; return }; insert(cloned)
+        guard (try? DocumentCodec.encodeRenderSnapshot(probe)) != nil else { message = "剪贴板内容无效"; return }
+        insert(cloned, preservingBindings: linked?.scope == clipboardScope)
     }
     func selectPage(_ id: UUID, extending: Bool = false) {
         guard document.pages.contains(where: { $0.id == id }) else { return }
@@ -587,6 +615,8 @@ struct PathInspectorState: Equatable {
         gridSelectionChanges = []
         gridCache = nil
         paintMemory = InspectorPaintMemory()
+        clipboardScope = UUID()
+        gradientSelection = nil
         editValidation = nil; sketchReport = ""; svgImportDiagnostics = []; svgImportPluginDiagnostics = []; exportDiagnostics = []; document = d; history = DocumentHistory(document: d); pageID = d.pages[0].id; selectedPageIDs = [pageID]; selection = []; self.url = url; importedSourceURL = nil; pan = CGPoint(x: 60, y: 60); zoom = 1 }
     static func exampleDocument() throws -> DesignDocument {
         guard let url = L10n.resourceBundle.url(forResource: "AppIcon", withExtension: "svg") else {

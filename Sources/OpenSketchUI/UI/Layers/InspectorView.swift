@@ -266,21 +266,13 @@ struct InspectorView: View {
         let layers = node.style.lowerFills ?? []
         ForEach(layers.indices.reversed(), id: \.self) { i in
             HStack {
-                if layers[i].color != nil {
-                    let source = InspectorColorSource(session: session, nodeID: node.id, paint: .lower(i),
-                                                      title: L10n.format("下层填充 %d", i + 1))
-                    InspectorColorWell(source: source)
-                    Text("#" + source.color.inspectorHex).monospacedDigit()
-                } else if let pattern = layers[i].pattern {
-                    patternControls(pattern) { value in
-                        session.update(node.id) { current in
-                            guard current.style.lowerFills?.indices.contains(i) == true else { return }
-                            current.style.lowerFills?[i].pattern = value
-                        }
-                    }
-                } else { Text(L10n.text("线性渐变")) }
+                let source = InspectorColorSource(session: session, nodeID: node.id, paint: .lower(i),
+                                                  title: L10n.format("下层填充 %d", i + 1))
+                InspectorColorWell(source: source)
+                Text(source.caption).monospacedDigit()
                 Spacer()
                 Button {
+                    session.resetPaintOrder(node.id)
                     session.update(node.id) { current in
                         guard var paints = current.style.lowerFills, paints.indices.contains(i) else { return }
                         let layer = paints.remove(at: i)
@@ -299,6 +291,7 @@ struct InspectorView: View {
                     }
                 } label: { Image(systemName: "arrow.up") }.help(L10n.text("上移一层"))
                 Button {
+                    session.resetPaintOrder(node.id)
                     session.update(node.id) { current in
                         guard var paints = current.style.lowerFills, paints.indices.contains(i) else { return }
                         paints.remove(at: i)
@@ -306,36 +299,6 @@ struct InspectorView: View {
                     }
                 } label: { Image(systemName: "minus") }.help(L10n.text("移除填充"))
             }
-        }
-    }
-
-    private func patternControls(_ pattern: ImagePattern, update: @escaping (ImagePattern) -> Void) -> some View {
-        VStack(alignment: .leading) {
-            Picker(L10n.text("图案"), selection: Binding(get: { pattern.mode }, set: { mode in
-                var value = pattern
-                value.mode = mode
-                update(value)
-            })) {
-                Text(L10n.text("平铺")).tag(ImagePattern.Mode.tile)
-                Text(L10n.text("填满")).tag(ImagePattern.Mode.fill)
-                Text(L10n.text("拉伸")).tag(ImagePattern.Mode.stretch)
-                Text(L10n.text("适应")).tag(ImagePattern.Mode.fit)
-            }
-            if pattern.mode == .tile {
-                HStack {
-                    Text(L10n.text("平铺比例"))
-                    InspectorExpressionField("1", session: session, value: pattern.scale, percentBase: 1) { scale in
-                        var value = pattern
-                        value.scale = min(10000, max(0.0001, scale))
-                        update(value)
-                    }.textFieldStyle(.roundedBorder)
-                }
-            }
-            Slider(value: Binding(get: { pattern.opacity }, set: { opacity in
-                var value = pattern
-                value.opacity = opacity
-                update(value)
-            }), in: 0...1) { Text(L10n.text("不透明度")) }
         }
     }
 
@@ -386,19 +349,17 @@ struct InspectorView: View {
             if active {
                 HStack(spacing: 6) {
                     toggle
-                    if pattern != nil { Text(L10n.text("图案")) }
-                    else if gradient != nil { Text(L10n.text("线性渐变")) }
-                    else {
-                        InspectorColorWell(source: source)
-                        if !stroke { PaintColorFields(source: source) }
+                    InspectorColorWell(source: source)
+                    if !stroke {
+                        if gradient != nil || pattern != nil {
+                            Text(source.caption)
+                            Spacer()
+                        } else { PaintColorFields(source: source) }
                     }
                     if stroke {
                         positionControl(node)
                         number(.strokeWidth, node: node).frame(width: 74)
                     }
-                }
-                if let pattern {
-                    patternControls(pattern) { value in session.update(node.id) { $0.style.fillPattern = value } }
                 }
             }
         }

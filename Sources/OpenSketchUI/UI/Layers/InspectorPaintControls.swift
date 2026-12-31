@@ -37,18 +37,49 @@ struct PaintFieldSurface: ViewModifier {
 @MainActor struct InspectorColorSource {
     let session: EditorSession
     let nodeID: UUID
-    let paint: InspectorPaint
+    var paint: InspectorPaint
     let title: String
 
     var ids: Set<UUID>? = nil
 
+    var draft: ColorVariableDraft?
+
+    var layer: FillLayer? {
+        guard ids == nil, let node = session.node(nodeID) else { return nil }
+        return paint.layer(in: node.style)
+    }
+
+    var mode: InspectorFillMode { layer?.inspectorMode ?? .solid }
+    var caption: String {
+        if mode == .gradient { return L10n.text(layer?.gradient?.radial == nil ? "线性渐变" : "径向渐变") }
+        if mode == .image { return mode.title }
+        return boundVariable?.name ?? "#" + color.inspectorHex
+    }
+
+    var activeColor: Self {
+        guard mode == .gradient else { return self }
+        var result = self
+        result.paint = .stop(paint, session.gradientIndex(nodeID, paint: paint))
+        return result
+    }
+
     var color: RGBAColor {
+        if let draft { return draft.color }
         guard let style = session.node(nodeID)?.style else { return .clearPaint }
         return paint.color(in: style) ?? .clearPaint
     }
 
+    func setBlend(_ mode: FillBlend) {
+        guard session.selection == [nodeID], layer != nil, paint != .stroke else { return }
+        session.update(nodeID) { node in
+            guard var value = paint.layer(in: node.style) else { return }
+            value.blend = mode
+            paint.writeLayer(value, to: &node.style)
+        }
+    }
+
     func mixed(_ channel: WritableKeyPath<RGBAColor, Double>) -> Bool {
-        guard let ids else { return false }
+        guard draft == nil, let ids else { return false }
         let component = color[keyPath: channel]
         return ids.contains { id in
             guard let node = session.node(id), let value = paint.color(in: node.style) else { return true }
@@ -61,6 +92,7 @@ struct PaintFieldSurface: ViewModifier {
 
     func set(_ newColor: RGBAColor, preservingAlpha: Bool = false,
              channel: WritableKeyPath<RGBAColor, Double>? = nil, token: UUID? = nil) {
+        if let draft { draft.color = newColor.detached; return }
         guard let ids else {
             if let token { session.previewPaint(newColor, paint: paint, nodeID: nodeID, token: token) }
             else { session.setPaintColor(newColor, paint: paint, nodeID: nodeID) }
@@ -92,10 +124,27 @@ struct InspectorColorWell: View {
     @State private var presented = false
 
     var body: some View {
-        Button { presented.toggle() } label: {
+        Button {
+            if !presented && source.mode == .gradient {
+                let index = source.session.gradientIndex(source.nodeID, paint: source.paint)
+                source.session.selectGradientStop(index, nodeID: source.nodeID, paint: source.paint)
+            }
+            presented.toggle()
+        } label: {
             ZStack {
                 Checkerboard().clipShape(Circle())
-                if source.mixedRGB {
+                if let pattern = source.layer?.pattern {
+                    FillPreview(pattern: pattern).clipShape(Circle())
+                } else if let gradient = source.layer?.gradient {
+                    let stops = gradient.stops.map {
+                        Gradient.Stop(color: Color(nsColor: $0.color.nsColor), location: $0.position)
+                    }
+                    if gradient.radial == nil {
+                        Circle().fill(SwiftUI.LinearGradient(stops: stops, startPoint: .leading, endPoint: .trailing))
+                    } else {
+                        Circle().fill(RadialGradient(stops: stops, center: .center, startRadius: 0, endRadius: 10))
+                    }
+                } else if source.mixedRGB {
                     Circle().fill(AngularGradient(colors: [.red, .yellow, .green, .blue, .purple, .red], center: .center))
                 } else {
                     Circle().fill(Color(nsColor: source.color.nsColor))
@@ -111,6 +160,12 @@ struct InspectorColorWell: View {
                     Circle().stroke(Color(nsColor: EditorPalette.accent), lineWidth: 1.5).padding(-2)
                 }
             }
+            .overlay(alignment: .bottomTrailing) {
+                if source.mode == .solid, source.boundVariable != nil {
+                    Image(systemName: "link").font(.system(size: 8, weight: .bold))
+                        .padding(2).background(Color(nsColor: EditorPalette.panel), in: Circle())
+                }
+            }
             .frame(width: 24, height: 26)
             .contentShape(Rectangle())
         }
@@ -118,7 +173,7 @@ struct InspectorColorWell: View {
         .help(source.title)
         .accessibilityIdentifier(source.paint.identifier)
         .accessibilityLabel(source.title)
-        .accessibilityValue("#" + source.color.inspectorHex)
+        .accessibilityValue(source.caption)
         .popover(isPresented: $presented, arrowEdge: .leading) {
             InspectorColorPopover(source: source)
         }

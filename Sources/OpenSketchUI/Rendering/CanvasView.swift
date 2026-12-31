@@ -452,6 +452,7 @@ struct CanvasHost: NSViewRepresentable {
         else { drawPathEditingOverlay(in: c) }
         c.restoreGState()
         drawArrangement(in: c, draftBounds: draftBounds)
+        drawGradientAxis(in: c)
         titles.draw(in: self, dirty: dirtyRect)
         if canHover { (measurement ?? hover?.offsets)?.draw(in: self, context: c) }
         moveMeasurement?.draw(in: self, context: c)
@@ -524,6 +525,11 @@ struct CanvasHost: NSViewRepresentable {
         session.finishInput?(); window?.makeFirstResponder(self)
         let p = point; start = p; creation = nil; creationTool = nil; resizing = nil
         if session.tool == .select {
+            if event.clickCount == 1, let axis = CanvasGradient(session: session),
+               let handle = axis.hit(p, zoom: session.zoom, modifiers: event.modifierFlags) {
+                beginGradientDrag(axis, handle: handle, at: p)
+                return
+            }
             if event.clickCount < 2, var drag = transformHit(at: p, flags: event.modifierFlags) {
                 if drag.box.roots.count > 1 {
                     drag.selection = CanvasSelectionTransform(roots: drag.box.roots, session: session)
@@ -588,6 +594,7 @@ struct CanvasHost: NSViewRepresentable {
             dragPath(to: p, flags: event.modifierFlags)
             return
         }
+        if updateGradientDrag(to: p, flags: event.modifierFlags) { return }
         if updateSpacingDrag(to: p) || updateArrangementDrag(to: p) || updateMarquee(to: p) { return }
         guard let start else { return }
         if let id = creation { session.document.updateNode(id: id) { $0.frame = CGRect(x: min(start.x,p.x), y: min(start.y,p.y), width: max(1,abs(p.x-start.x)), height: max(1,abs(p.y-start.y))) } }

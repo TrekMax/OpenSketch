@@ -129,6 +129,12 @@ extension CanvasView {
         let compare = event.modifierFlags.contains(.option) && !session.selection.isEmpty
         // A one-point gap can be smaller than the edge's resize hit area.
         // Prefer artwork for measuring, while retaining mouse-down hit rules.
+        if let axis = CanvasGradient(session: session),
+           axis.hit(point, zoom: session.zoom, modifiers: event.modifierFlags) != nil {
+            if transformCursor == nil { clearHover() }
+            transformCursor = .crosshair
+            return
+        }
         if !compare, let drag = transformHit(at: point, flags: event.modifierFlags) {
             if transformCursor == nil { clearHover() }
             transformCursor = drag.cursor

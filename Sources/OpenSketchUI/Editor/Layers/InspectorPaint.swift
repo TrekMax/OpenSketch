@@ -6,9 +6,27 @@ import OpenSketchCore
 struct InspectorPaintMemory {
     private var fills: [UUID: FillLayer] = [:]
     private var borders: [UUID: FillLayer] = [:]
+    var modes: [UUID: [InspectorPaint: FillLayer]] = [:]
     var gesture: UUID?
 
-    mutating func setEnabled(_ enabled: Bool, stroke: Bool, on node: inout DesignNode) {
+    mutating func refreshVariable(_ variable: ColorVariable) {
+        func refresh(_ layer: inout FillLayer) {
+            if layer.color?.variableID == variable.id { layer.color = variable.boundColor }
+            if var gradient = layer.gradient {
+                for i in gradient.stops.indices where gradient.stops[i].color.variableID == variable.id {
+                    gradient.stops[i].color = variable.boundColor
+                }
+                layer.gradient = gradient
+            }
+        }
+        for key in fills.keys { refresh(&fills[key]!) }
+        for key in borders.keys { refresh(&borders[key]!) }
+        for key in modes.keys {
+            for paint in modes[key]!.keys { refresh(&modes[key]![paint]!) }
+        }
+    }
+
+    mutating func setEnabled(_ enabled: Bool, stroke: Bool, on node: inout DesignNode, document: DesignDocument? = nil) {
         let active = stroke ? node.style.stroke != nil || node.style.strokeGradient != nil
             : node.style.fill != nil || node.style.linearGradient != nil || node.style.fillPattern != nil
         guard enabled != active else { return }
@@ -16,7 +34,8 @@ struct InspectorPaintMemory {
             if !enabled {
                 borders[node.id] = FillLayer(color: node.style.stroke, gradient: node.style.strokeGradient)
             }
-            let restored = enabled ? borders[node.id] ?? FillLayer(color: .black) : nil
+            var restored = enabled ? borders[node.id] ?? FillLayer(color: .black) : nil
+            if let document { restored = restored?.resolved(in: document) }
             node.style.stroke = restored?.color
             node.style.strokeGradient = restored?.gradient
         } else {
@@ -24,7 +43,8 @@ struct InspectorPaintMemory {
                 fills[node.id] = FillLayer(color: node.style.fill, gradient: node.style.linearGradient,
                                            pattern: node.style.fillPattern, blend: node.style.fillBlend ?? .normal)
             }
-            let restored = enabled ? fills[node.id] ?? FillLayer(color: .white) : nil
+            var restored = enabled ? fills[node.id] ?? FillLayer(color: .white) : nil
+            if let document { restored = restored?.resolved(in: document) }
             node.style.fill = restored?.color
             node.style.linearGradient = restored?.gradient
             node.style.fillPattern = restored?.pattern
@@ -35,9 +55,11 @@ struct InspectorPaintMemory {
 
 enum InspectorPaint: Hashable {
     case fill, stroke, lower(Int), shadow(Int)
+    indirect case stop(InspectorPaint, Int)
 
     var identifier: String {
         switch self {
+        case .stop(let paint, let i): "\(paint.identifier).stop.\(i)"
         case .fill: "inspector.fill"
         case .stroke: "inspector.stroke"
         case .lower(let i): "inspector.lowerFill.\(i)"
@@ -45,8 +67,21 @@ enum InspectorPaint: Hashable {
         }
     }
 
+    func gradient(in style: NodeStyle) -> LinearGradient? {
+        layer(in: style)?.gradient
+    }
+
+    func writeGradient(_ gradient: LinearGradient, to style: inout NodeStyle) {
+        guard var value = layer(in: style), value.gradient != nil else { return }
+        value.gradient = gradient
+        writeLayer(value, to: &style)
+    }
+
     func color(in style: NodeStyle) -> RGBAColor? {
         switch self {
+        case .stop(let paint, let i):
+            guard let value = paint.gradient(in: style), value.stops.indices.contains(i) else { return nil }
+            return value.stops[i].color
         case .fill: return style.fill
         case .stroke: return style.stroke
         case .lower(let i):
@@ -61,6 +96,10 @@ enum InspectorPaint: Hashable {
     func write(_ color: RGBAColor, to style: inout NodeStyle) {
         guard self.color(in: style) != nil else { return }
         switch self {
+        case .stop(let paint, let i):
+            guard var value = paint.gradient(in: style), value.stops.indices.contains(i) else { return }
+            value.stops[i].color = color
+            paint.writeGradient(value, to: &style)
         case .fill: style.fill = color
         case .stroke: style.stroke = color
         case .lower(let i): style.lowerFills?[i].color = color
@@ -91,7 +130,8 @@ extension RGBAColor {
 extension EditorSession {
     func setPaintEnabled(_ enabled: Bool, stroke: Bool, nodeID: UUID) {
         guard selection == [nodeID] else { return }
-        update(nodeID) { self.paintMemory.setEnabled(enabled, stroke: stroke, on: &$0) }
+        let snapshot = document
+        update(nodeID) { self.paintMemory.setEnabled(enabled, stroke: stroke, on: &$0, document: snapshot) }
     }
 
     func setPaintColor(_ color: RGBAColor, paint: InspectorPaint, nodeID: UUID) {

@@ -28,6 +28,10 @@ extension CanvasView {
     }
 
     func invalidateArrangement() {
+        if draggingGradient, session.gradientEdit == nil {
+            precision = nil
+            window?.invalidateCursorRects(for: self)
+        }
         if case .spacing = precision, !session.spacingDragActive {
             precision = nil
             window?.invalidateCursorRects(for: self)

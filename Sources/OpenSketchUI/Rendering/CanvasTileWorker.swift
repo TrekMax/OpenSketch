@@ -302,7 +302,7 @@ final class CanvasTileWorker: Sendable {
     var isClosed: Bool { channel.state.withLock { $0.closed } }
 
     init(page: DesignPage, executable: URL, purpose: Purpose = .pan,
-         encode: @escaping @Sendable (DesignDocument) throws -> Data = DocumentCodec.encode) {
+         encode: @escaping @Sendable (DesignDocument) throws -> Data = DocumentCodec.encodeRenderSnapshot) {
         channel = Channel(encode: encode)
         let viewport = purpose == .viewport
         self.viewport = viewport
