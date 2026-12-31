@@ -142,6 +142,7 @@ struct InspectorView: View {
                     blendControl(node)
                     number(.opacity, node: node).frame(width: 82)
                 }
+                if let nodes = session.opacityTargets { LayerOpacitySlider(session: session, nodes: nodes) }
                 if node.kind == .rectangle || node.kind == .frame || node.kind == .group {
                     InspectorCornerControls(session: session, node: node)
                         .id(node.id)
@@ -176,6 +177,7 @@ struct InspectorView: View {
                 if session.selection.isEmpty || !session.typographyTargets.isEmpty {
                     TextStyleInspector(session: session)
                 }
+                if let nodes = session.opacityTargets { LayerOpacitySlider(session: session, nodes: nodes) }
                 if let nodes = session.styleSelection {
                     MultiStyleMetrics(session: session, nodes: nodes)
                     MultiPaintControls(session: session, nodes: nodes, stroke: false)

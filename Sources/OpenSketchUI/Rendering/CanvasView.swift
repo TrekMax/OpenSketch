@@ -772,6 +772,7 @@ struct CanvasHost: NSViewRepresentable {
         finishPrecision(); finishGesture(beginTextEditing: true); needsDisplay = true
     }
     override func keyDown(with event: NSEvent) {
+        if handleOpacityKey(event) { return }
         if event.keyCode == 53, rulerDrag != nil { rulerDrag = nil; needsDisplay = true; return }
         if event.keyCode == 37, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .control {
             if !event.isARepeat { session.showsLayouts.toggle(); needsDisplay = true }
@@ -949,6 +950,7 @@ struct CanvasHost: NSViewRepresentable {
     }
     override func resignFirstResponder() -> Bool {
         cancelZoomTool()
+        if let edit = session.opacityEdit, edit.digit != nil { session.endOpacity(edit.token) }
         // beginText already owns the shared history when AppKit resigns Canvas.
         finishPrecision()
         if textID == nil { finishGesture() }

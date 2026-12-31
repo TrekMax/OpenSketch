@@ -50,6 +50,7 @@ struct PathInspectorState: Equatable {
     var document: DesignDocument
     @ObservationIgnored var editValidation: DocumentCodec.EditValidation?
     var history: DocumentHistory
+    var opacityEdit: LayerOpacityEdit?
     var pageID: UUID {
         willSet {
             if newValue != pageID {
@@ -320,7 +321,7 @@ struct PathInspectorState: Equatable {
     var penHistory: PenHistory?
     var canUndo: Bool {
         let arranging = spacingDragActive || gridDragActive || reorderDragActive || styleDrag != nil
-        return penHistory?.canUndo == true || history.canUndo || (arranging && gestureStart != document)
+        return penHistory?.canUndo == true || history.canUndo || ((arranging || opacityEdit != nil) && gestureStart != document)
             || canUndoInspectorEdit || (canUndoPendingNudge?() ?? false)
     }
     var canRedo: Bool { penHistory?.canRedo ?? history.canRedo }
