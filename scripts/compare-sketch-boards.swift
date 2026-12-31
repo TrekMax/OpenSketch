@@ -2,46 +2,110 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-// Decode to premultiplied sRGB and compare alpha too. Never rescale a reference.
+// Premultiplied sRGB including alpha. Never rescale a reference or silently
+// ignore an unpaired board. Keep stdout machine-readable even on failure.
+func log(_ message: String) {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+}
+
 func pixels(_ url: URL) throws -> CGContext {
     guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+          let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+          let width = props[kCGImagePropertyPixelWidth] as? Int,
+          let height = props[kCGImagePropertyPixelHeight] as? Int,
+          width > 0, height > 0, width <= 16_000_000 / height,
           let image = CGImageSourceCreateImageAtIndex(src, 0, nil),
-          image.width * image.height <= 16_000_000,
+          image.width == width, image.height == height,
           let space = CGColorSpace(name: CGColorSpace.sRGB),
-          let bitmap = CGContext(data: nil, width: image.width, height: image.height,
-                                 bitsPerComponent: 8, bytesPerRow: image.width * 4, space: space,
+          let bitmap = CGContext(data: nil, width: width, height: height,
+                                 bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
         throw CocoaError(.fileReadCorruptFile)
     }
-    bitmap.draw(image, in: CGRect(x: 0,y: 0,width: image.width,height: image.height))
+    bitmap.setBlendMode(.copy)
+    bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
     return bitmap
 }
 
-let reference = URL(fileURLWithPath: CommandLine.arguments[1])
-let actual = URL(fileURLWithPath: CommandLine.arguments[2])
-print("objectID,referenceSize,renderSize,pixels,absoluteError,over8,MAE,over8Percent")
-for file in try FileManager.default.contentsOfDirectory(at: reference, includingPropertiesForKeys: nil)
-    .filter({ $0.pathExtension == "png" }).sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-    try autoreleasepool {
-        let a = try pixels(file), b = try pixels(actual.appendingPathComponent(file.lastPathComponent))
-        let id = file.deletingPathExtension().lastPathComponent
-        let name = "\(id),\(a.width)x\(a.height),\(b.width)x\(b.height)"
-        guard a.width == b.width && a.height == b.height else { print("\(name),,,,,"); return }
+struct Metrics {
+    var count = 0
+    var error = 0
+    var changed = 0
+    var mean: Double { Double(error) / (4 * Double(count)) }
+    var percent: Double { 100 * Double(changed) / Double(count) }
+
+    mutating func add(_ a: CGContext, _ b: CGContext) {
         let n = a.width * a.height
-        var sum = 0, changed = 0
-        withExtendedLifetime((a,b)) {
+        count += n
+        withExtendedLifetime((a, b)) {
             let x = a.data!.assumingMemoryBound(to: UInt8.self)
             let y = b.data!.assumingMemoryBound(to: UInt8.self)
-            for i in stride(from: 0, to: 4*n, by: 4) {
+            for i in stride(from: 0, to: 4 * n, by: 4) {
                 var peak = 0
-                for c in 0..<4 {
-                    let delta = abs(Int(x[i+c]) - Int(y[i+c]))
-                    sum += delta
+                for c in i..<(i + 4) {
+                    let delta = abs(Int(x[c]) - Int(y[c]))
+                    error += delta
                     peak = max(delta, peak)
                 }
                 if peak > 8 { changed += 1 }
             }
         }
-        print("\(name),\(n),\(sum),\(changed),\(Double(sum)/Double(4*n)),\(100*Double(changed)/Double(n))")
     }
+}
+
+func files(_ path: String) throws -> [String: URL] {
+    let urls = try FileManager.default.contentsOfDirectory(at: URL(fileURLWithPath: path),
+                                                           includingPropertiesForKeys: nil)
+    var result: [String: URL] = [:]
+    for url in urls where url.pathExtension.lowercased() == "png" {
+        let name = url.deletingPathExtension().lastPathComponent
+        guard result.updateValue(url, forKey: name) == nil else { throw CocoaError(.fileReadInvalidFileName) }
+    }
+    return result
+}
+
+func compare(_ reference: [String: URL], _ actual: [String: URL], limit: Double) -> Bool {
+    print("objectID,referenceSize,renderSize,pixels,absoluteError,over8,MAE,over8Percent,status")
+    var total = Metrics()
+    var failures = 0, compared = 0
+    let names = Set(reference.keys).union(actual.keys).sorted()
+    for name in names {
+        autoreleasepool {
+            let id = "\"" + name.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+            func failure(_ status: String, _ sizes: String = ",") {
+                print("\(id),\(sizes),,,,,,\(status)")
+                failures += 1
+            }
+            guard let source = reference[name] else { return failure("extra") }
+            guard let render = actual[name] else { return failure("missing") }
+            guard let a = try? pixels(source), let b = try? pixels(render) else { return failure("unreadable") }
+            let sizes = "\(a.width)x\(a.height),\(b.width)x\(b.height)"
+            guard a.width == b.width && a.height == b.height else { return failure("size", sizes) }
+            var stats = Metrics()
+            stats.add(a, b)
+            total.count += stats.count
+            total.error += stats.error
+            total.changed += stats.changed
+            compared += 1
+            let status = stats.mean > limit ? "threshold" : "ok"
+            if status != "ok" { failures += 1 }
+            print("\(id),\(sizes),\(stats.count),\(stats.error),\(stats.changed),\(stats.mean),\(stats.percent),\(status)")
+        }
+    }
+    log("compared=\(compared) failures=\(failures) pixels=\(total.count)" +
+        (total.count == 0 ? "" : " MAE=\(total.mean) over8Percent=\(total.percent)"))
+    return compared > 0 && failures == 0
+}
+
+let args = CommandLine.arguments
+guard args.count == 3 || (args.count == 5 && args[3] == "--max-mae"),
+      let limit = Double(args.count == 5 ? args[4] : "255"), (0...255).contains(limit) else {
+    log("Usage: compare-boards <reference> <actual> [--max-mae 0...255]")
+    exit(2)
+}
+do {
+    if try !compare(files(args[1]), files(args[2]), limit: limit) { exit(1) }
+} catch {
+    log(error.localizedDescription)
+    exit(2)
 }

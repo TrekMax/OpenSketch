@@ -9,7 +9,8 @@ import OpenSketchCore
     @Test(.enabled(if: ProcessInfo.processInfo.environment["OPENSKETCH_BOARD_OUTPUT"] != nil))
     func renderLibrary() throws {
         let env = ProcessInfo.processInfo.environment
-        let kit = URL(fileURLWithPath: try #require(env["OPENSKETCH_IOS26_KIT"]))
+        let source = env["OPENSKETCH_BOARD_INPUT"] ?? env["OPENSKETCH_IOS26_KIT"]
+        let kit = URL(fileURLWithPath: try #require(source))
         let output = URL(fileURLWithPath: try #require(env["OPENSKETCH_BOARD_OUTPUT"]))
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let selection = Set((env["OPENSKETCH_BOARD_IDS"] ?? "").split(separator: ",").map { $0.uppercased() })
