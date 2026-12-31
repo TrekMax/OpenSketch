@@ -121,3 +121,91 @@ extension ImageEditingTests {
         #expect(saved.pages[0].nodes[0].style.fillPattern?.image.data == original)
     }
 }
+
+extension ImageEditingTests {
+    private func whitePhoto(_ width: Int, _ height: Int) throws -> EmbeddedImage {
+        let frame = CGRect(x: 0, y: 0, width: width, height: height)
+        let paper = DesignNode(kind: .rectangle, frame: frame, style: NodeStyle(fill: .white))
+        let data = try Exporter.png(page: DesignPage(nodes: [paper]), bounds: frame)
+        return EmbeddedImage(data: data, mimeType: "image/png", pixelSize: frame.size)
+    }
+
+    @Test func alternatingPhotoEditsReuseOutputsAndMatchFreshPixels() throws {
+        var checker = ImageFillPreset.checker.pattern.image
+        checker.adjustment = PhotoAdjustment(brightness: 0.25)
+        var dots = ImageFillPreset.dots.pattern.image
+        dots.adjustment = checker.adjustment
+        var crop = checker
+        crop.adjustment = PhotoAdjustment(crop: CGRect(x: 0.5, y: 0, width: 0.5, height: 1), brightness: 0.25)
+        let sources = [checker, dots, crop]
+        let cache = FilterRenderer.Cache()
+        let warm = try sources.map { try #require(CanvasRenderer.decoded($0, cache: cache)) }
+        for i in sources.indices {
+            let fresh = try #require(CanvasRenderer.decoded(sources[i], cache: nil))
+            let bytes = try #require(fresh.dataProvider?.data)
+            #expect(warm[i].width == fresh.width && warm[i].height == fresh.height)
+            #expect(CFEqual(warm[i].dataProvider?.data, bytes))
+        }
+        var reused = 0
+        for _ in 0..<8 {
+            cache.finishViewport()
+            for i in sources.indices {
+                if CanvasRenderer.decoded(sources[i], cache: cache) === warm[i] { reused += 1 }
+            }
+        }
+        #expect(reused == 24, "Reused \(reused) out of 24 warmed outputs")
+    }
+
+    @Test func smallAdjustmentsRespectEntryLimitWithoutEvictingTheHotVariant() throws {
+        let cache = FilterRenderer.Cache()
+        let original = ImageFillPreset.checker.pattern.image
+        func render(_ step: Int) throws -> CGImage {
+            var photo = original
+            photo.adjustment = PhotoAdjustment(saturation: Double(step) / 128)
+            return try #require(CanvasRenderer.decoded(photo, cache: cache))
+        }
+        let hot = try render(0)
+        let cold = try render(1)
+        for i in 2..<64 { _ = try render(i) }
+        #expect(try render(0) === hot)
+        _ = try render(64)
+        #expect(try render(0) === hot)
+        #expect(try render(1) !== cold)
+    }
+
+    @Test func adjustedPhotoBudgetCountsKeysAndRefreshesOnlyTheHit() throws {
+        let cache = FilterRenderer.Cache()
+        let original = try whitePhoto(1024, 1024)
+        func render(_ brightness: Double) throws -> CGImage {
+            var photo = original
+            photo.adjustment = PhotoAdjustment(brightness: brightness)
+            return try #require(CanvasRenderer.decoded(photo, cache: cache))
+        }
+        let hot = try render(-0.25)
+        let cold = try render(-0.50)
+        #expect(try render(-0.25) === hot)
+        // Three 4 MiB adjustments and their encoded source keys exceed 12 MiB.
+        let newest = try render(-0.75)
+        #expect(try render(-0.25) === hot)
+        #expect(try render(-0.75) === newest)
+        #expect(try render(-0.50) !== cold)
+    }
+
+    @Test func largePhotoAndCropOnlyEditsDoNotDisplaceSmallerAdjustments() throws {
+        let cache = FilterRenderer.Cache()
+        var photo = ImageFillPreset.checker.pattern.image
+        photo.adjustment = PhotoAdjustment(contrast: 1.25)
+        let hot = try #require(CanvasRenderer.decoded(photo, cache: cache))
+        var large = try whitePhoto(2048, 1536)
+        large.adjustment = PhotoAdjustment(brightness: -0.1)
+        let output = try #require(CanvasRenderer.decoded(large, cache: cache))
+        #expect(output.bytesPerRow * output.height == 12 * 1024 * 1024)
+        #expect(CanvasRenderer.decoded(photo, cache: cache) === hot)
+        large.adjustment = PhotoAdjustment(crop: .init(x: 0, y: 0, width: 0.5, height: 0.5))
+        let crop = try #require(CanvasRenderer.decoded(large, cache: cache))
+        #expect(crop.width == 1024 && crop.height == 768)
+        #expect(cache.photos.count == 1)
+        #expect(cache.photos[AdjustedPhotoKey(source: large)] == nil)
+        #expect(CanvasRenderer.decoded(photo, cache: cache) === hot)
+    }
+}

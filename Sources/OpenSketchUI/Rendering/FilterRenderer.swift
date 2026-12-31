@@ -43,8 +43,9 @@ import OpenSketchCore
 
         // Instances often share the same PNG. Cache by bytes, never the
         // layer ID, so replacing an image invalidates it immediately.
-        var photo: (source: EmbeddedImage, output: CGImage)?
         let decoded = BitmapCache<Data>(byteLimit: 48 * 1024 * 1024, countLimit: 64)
+
+        let photos = BitmapCache<AdjustedPhotoKey>(byteLimit: 12 * 1024 * 1024, countLimit: 64)
 
         func remember(_ image: CGImage, data: Data) {
             decoded.store(image, for: data, sourceBytes: data.count)

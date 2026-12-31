@@ -2,14 +2,36 @@ import AppKit
 import Accelerate
 import OpenSketchCore
 
+/// Compare the full source, but hash the fields that distinguish edits most often.
+struct AdjustedPhotoKey: Hashable {
+    let source: EmbeddedImage
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(source.data)
+        if let edit = source.adjustment {
+            hasher.combine(edit.crop.origin.x)
+            hasher.combine(edit.crop.origin.y)
+            hasher.combine(edit.crop.width)
+            hasher.combine(edit.crop.height)
+            hasher.combine(edit.brightness)
+            hasher.combine(edit.contrast)
+            hasher.combine(edit.saturation)
+        }
+    }
+}
+
 extension CanvasRenderer {
     static func decoded(_ image: EmbeddedImage, cache: FilterRenderer.Cache?, immediately: Bool = false) -> CGImage? {
         guard let edit = image.adjustment else { return originalBitmap(image, cache: cache, immediately: immediately) }
-        if let hit = cache?.photo, hit.source == image { return hit.output }
-        guard edit.isValid, let original = originalBitmap(image, cache: cache, immediately: immediately) else { return nil }
+        guard edit.isValid else { return nil }
+        let colorChanged = edit.brightness != 0 || edit.contrast != 1 || edit.saturation != 1
+        let key = AdjustedPhotoKey(source: image)
+        if colorChanged, let hit = cache?.photos[key] { return hit }
+        guard let original = originalBitmap(image, cache: cache, immediately: immediately) else { return nil }
         let pixels = edit.crop.applying(CGAffineTransform(scaleX: image.pixelSize.width, y: image.pixelSize.height))
         guard let cropped = original.cropping(to: pixels.integral) else { return nil }
-        if edit.brightness == 0 && edit.contrast == 1 && edit.saturation == 1 { return cropped }
+        // A crop can retain the entire source provider. Cache only independent vImage output.
+        guard colorChanged else { return cropped }
         // Work on straight sRGB channels, then premultiply again. vImage also
         // works in the headless export worker without a Metal context.
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -36,7 +58,7 @@ extension CanvasRenderer {
               vImageMatrixMultiply_ARGB8888(&source, &destination, matrix, 4096, nil, [bias, bias, bias, 0], flags) == kvImageNoError,
               vImagePremultiplyData_RGBA8888(&source, &destination, flags) == kvImageNoError,
               let bitmap = context.makeImage() else { return nil }
-        if bitmap.bytesPerRow * bitmap.height <= 12 * 1024 * 1024 { cache?.photo = (image, bitmap) }
+        cache?.photos.store(bitmap, for: key, sourceBytes: image.data.count)
         return bitmap
     }
 
