@@ -13,7 +13,10 @@ public enum DesignSystemEditingError: Error, Equatable, Sendable {
 public extension DesignDocument {
     @discardableResult
     mutating func makeComponentDefinition(from nodeID: UUID, name: String) throws -> ComponentDefinition {
-        guard let node = node(id: nodeID), !name.isEmpty else { throw DesignSystemEditingError.nodeNotFound }
+        guard let node = node(id: nodeID) else { throw DesignSystemEditingError.nodeNotFound }
+        guard node.componentDefinitionID == nil, let name = validComponentName(name) else {
+            throw DesignSystemEditingError.invalidDefinition
+        }
         var template = node.cloned()
         template.componentDefinitionID = nil
         template.componentSourceID = nil
@@ -40,7 +43,7 @@ public extension DesignDocument {
         return instance
     }
 
-    private static func instantiate(_ template: DesignNode) -> DesignNode {
+    static func instantiate(_ template: DesignNode) -> DesignNode {
         var result = template
         result.id = UUID()
         result.componentSourceID = template.id

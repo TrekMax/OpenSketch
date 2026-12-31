@@ -6,19 +6,8 @@ struct DesignSystemInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.text("组件")).fontWeight(.semibold)
-            Menu(L10n.text("插入组件")) {
-                ForEach(session.document.componentDefinitions) { definition in
-                    Button(definition.name) { session.insertComponent(definition.id) }
-                }
-            }.disabled(session.document.componentDefinitions.isEmpty)
+            ComponentInspector(session: session)
             if let node = session.selected {
-                Button(L10n.text("创建组件")) { session.createComponent() }
-                if node.componentDefinitionID != nil {
-                    Button(L10n.text("发布组件更新")) { session.designSystemEdit { try $0.publishComponent(from: node.id) } }
-                    Button(L10n.text("重置实例覆盖")) { session.designSystemEdit { try $0.resetComponent(node.id) } }
-                    Button(L10n.text("分离组件实例")) { session.designSystemEdit { $0.detachComponent(node.id) } }
-                }
                 Divider()
                 Text(L10n.text("响应式约束")).fontWeight(.semibold)
                 constraint("固定宽度", \.fixedWidth, node)
