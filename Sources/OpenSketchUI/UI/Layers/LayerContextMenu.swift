@@ -107,6 +107,10 @@ extension EditorSession {
         for cmd in LayerCommand.alignment { command(cmd, in: align) }
         let distribute = submenu(L10n.text("等距分布"), "layer.distribute", "distribute.horizontal.center")
         for cmd in LayerCommand.distribution { command(cmd, in: distribute) }
+        _ = add(L10n.text("智能整理"), "layer.tidy", "square.grid.2x2", enabled: selected == selection && smartLayout != nil) {
+            guard $0.selection == selected else { return }
+            $0.tidySelection()
+        }
         let transforms = submenu(L10n.text("变换"), "layer.transform", "crop.rotate")
         let canTransform = canPerformInspectorTransform(selection: selected)
         for action in InspectorTransformAction.allCases {

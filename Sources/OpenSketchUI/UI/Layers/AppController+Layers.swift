@@ -29,6 +29,10 @@ extension AppController {
             item.submenu = submenu
             menu.addItem(item)
         }
+        let tidy = menu.addItem(withTitle: L10n.text("智能整理"), action: #selector(performTidy(_:)), keyEquivalent: "")
+        tidy.target = self
+        tidy.identifier = .init("layer.tidy")
+        tidy.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: nil)
         let transforms = NSMenu(title: L10n.text("变换"))
         for command in InspectorTransformAction.allCases {
             let item = transforms.addItem(withTitle: command.title, action: #selector(performLayerCommand(_:)), keyEquivalent: "")
@@ -63,6 +67,11 @@ extension AppController {
         guard let command = sender.representedObject as? PathToolAction,
               canPerformPathCommand(command, focusedWindow: NSApp.keyWindow) else { return }
         session.performPathAction?(command)
+    }
+
+    @objc func performTidy(_ sender: NSMenuItem) {
+        guard validateMenuItem(sender) else { return }
+        session.tidySelection()
     }
 
     @objc func performLayerCommand(_ sender: NSMenuItem) {

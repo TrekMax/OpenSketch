@@ -120,7 +120,10 @@ extension CanvasView {
 
     func drawTransformBadge() {
         guard let drag = resizing, let start, let text = transformLabel else { return }
-        let p = (drag.pointer ?? start).applying(screenTransform)
+        drawCanvasBadge(text, at: (drag.pointer ?? start).applying(screenTransform), color: EditorPalette.accent)
+    }
+
+    func drawCanvasBadge(_ text: String, at p: CGPoint, color: NSColor, above: Bool = false) {
         let label = text as NSString
         let attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
@@ -128,11 +131,18 @@ extension CanvasView {
         ]
         let size = label.size(withAttributes: attributes)
         let width = ceil(size.width) + 16, height = ceil(size.height) + 8
-        let x = p.x + width + 20 < bounds.maxX ? p.x + 16 : p.x - width - 16
-        let frame = CGRect(x: max(bounds.minX + 4, x),
-                           y: max(bounds.minY + 4, min(bounds.maxY - height - 4, p.y - height / 2)),
+        let x, y: CGFloat
+        if above {
+            x = p.x - width / 2
+            y = p.y - height - 20 > bounds.minY ? p.y - height - 16 : p.y + 16
+        } else {
+            x = p.x + width + 20 < bounds.maxX ? p.x + 16 : p.x - width - 16
+            y = p.y - height / 2
+        }
+        let frame = CGRect(x: max(bounds.minX + 4, min(bounds.maxX - width - 4, x)),
+                           y: max(bounds.minY + 4, min(bounds.maxY - height - 4, y)),
                            width: width, height: height).integral
-        EditorPalette.accent.setFill()
+        color.setFill()
         NSBezierPath(roundedRect: frame, xRadius: 7, yRadius: 7).fill()
         label.draw(at: CGPoint(x: frame.midX - size.width / 2, y: frame.midY - size.height / 2), withAttributes: attributes)
     }

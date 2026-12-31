@@ -51,14 +51,21 @@ struct PathInspectorState: Equatable {
     @ObservationIgnored var editValidation: DocumentCodec.EditValidation?
     var history: DocumentHistory
     var pageID: UUID {
-        willSet { if newValue != pageID { duplicateStep = nil; finishPathOffset?(false); sidebarLayerDrag = nil; finishInspectorInput(); discardEffectDrafts() } }
+        willSet { if newValue != pageID { endSpacingDrag(); previewTidy(false); duplicateStep = nil; finishPathOffset?(false); sidebarLayerDrag = nil; finishInspectorInput(); discardEffectDrafts() } }
         didSet { if oldValue != pageID { selectedPageIDs = [pageID] } }
     }
     private(set) var selectedPageIDs: Set<UUID>
     @ObservationIgnored var duplicateStep: DuplicateStep?
+    @ObservationIgnored var arrangementCache: (page: DesignPage, selection: Set<UUID>, layout: SmartLayout?)?
+    @ObservationIgnored var spacingEdit: SpacingEdit?
+    @ObservationIgnored var invalidateArrangement: (() -> Void)?
+    @ObservationIgnored var tidySnapshot: (page: DesignPage, rects: [CGRect])?
     var selection: Set<UUID> = [] {
         willSet {
             if newValue != selection {
+                endSpacingDrag()
+                previewTidy(false)
+                arrangementCache = nil
                 duplicateStep = nil
                 finishPathOffset?(false)
                 finishInspectorInput()
@@ -75,7 +82,7 @@ struct PathInspectorState: Equatable {
     var exportDiagnostics: [PluginDiagnostic] = []
     var tool: EditorTool = .select {
         didSet {
-            if oldValue != tool { finishPathOffset?(false); pathHint = tool == .pen ? .drawing : nil }
+            if oldValue != tool { endSpacingDrag(); previewTidy(false); finishPathOffset?(false); pathHint = tool == .pen ? .drawing : nil }
         }
     }
     var zoom: CGFloat = 1
@@ -166,7 +173,7 @@ struct PathInspectorState: Equatable {
     @ObservationIgnored var sidebarRenameText: (() -> String?)?
     /// Canvas keeps ownership of its callback; callers finish all input owners.
     var finishInput: (() -> Void)? {
-        get { { [weak self] in self?.sidebarLayerDrag = nil; self?.finishSidebarRename(); self?.finishInspectorInput(); self?.canvasFinishInput?() } }
+        get { { [weak self] in self?.sidebarLayerDrag = nil; self?.finishSidebarRename(); self?.finishInspectorInput(); self?.canvasFinishInput?(); self?.endSpacingDrag() } }
         set { canvasFinishInput = newValue }
     }
     var canUndoPendingNudge: (() -> Bool)?
@@ -237,7 +244,7 @@ struct PathInspectorState: Equatable {
     }
     var penHistory: PenHistory?
     var canUndo: Bool {
-        penHistory?.canUndo == true || history.canUndo || canUndoInspectorEdit || (canUndoPendingNudge?() ?? false)
+        penHistory?.canUndo == true || history.canUndo || (spacingDragActive && gestureStart != document) || canUndoInspectorEdit || (canUndoPendingNudge?() ?? false)
     }
     var canRedo: Bool { penHistory?.canRedo ?? history.canRedo }
     // Selection, menu validation and inspector fields share one page index.

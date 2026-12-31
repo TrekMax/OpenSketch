@@ -37,7 +37,7 @@ public enum LayerEditError: Error, Equatable {
 }
 
 public enum LayerEditing {
-    private struct Entry {
+    struct Entry {
         let node: DesignNode
         let ancestors: [UUID]
         let parentTransform: CGAffineTransform
@@ -68,6 +68,13 @@ public enum LayerEditing {
         }
     }
 
+    package static func smartLayout(in document: DesignDocument, pageID: UUID, selection: Set<UUID>) -> SmartLayout? {
+        guard selection.count >= 2,
+              let prepared = try? prepare(.align(.left), document: document, pageID: pageID,
+                                          selection: selection, validateDocument: false, manualSpacing: true) else { return nil }
+        return SmartLayout(roots: prepared.roots)
+    }
+
     public static func apply(_ command: LayerCommand, to document: DesignDocument,
                              pageID: UUID, selection: Set<UUID>) throws -> LayerEditResult {
         let prepared = try prepare(command, document: document, pageID: pageID, selection: selection)
@@ -88,7 +95,8 @@ public enum LayerEditing {
     }
 
     private static func prepare(_ command: LayerCommand, document: DesignDocument,
-                                pageID: UUID, selection: Set<UUID>, validateDocument: Bool = true) throws -> Preparation {
+                                pageID: UUID, selection: Set<UUID>, validateDocument: Bool = true,
+                                manualSpacing: Bool = false) throws -> Preparation {
         guard !selection.isEmpty, let pageIndex = document.pages.firstIndex(where: { $0.id == pageID }) else {
             throw LayerEditError.invalidSelection
         }
@@ -109,6 +117,12 @@ public enum LayerEditing {
         }
         let roots = entries.filter { selection.contains($0.node.id) && selection.isDisjoint(with: $0.ancestors) }
         guard roots.allSatisfy(\.isEditable) else { throw LayerEditError.lockedOrHidden }
+        if manualSpacing || command == .distribute(.horizontal) || command == .distribute(.vertical) {
+            let parents = Set(roots.compactMap(\.parentID))
+            guard !entries.contains(where: { parents.contains($0.node.id) && $0.node.stackLayout != nil }) else {
+                throw LayerEditError.invalidSelection
+            }
+        }
         let requiredIDs = Set(roots.flatMap { $0.ancestors + [$0.node.id] })
         for entry in entries where requiredIDs.contains(entry.node.id) {
             try validateFrame(entry.node.frame)
@@ -243,8 +257,12 @@ public enum LayerEditing {
                 translatedFrames[entry.node.id] = try translatedFrame(entry, by: delta)
             }
         case .distribute(let axis):
+            if roots.count >= 4, let layout = SmartLayout(roots: roots), layout.isGrid {
+                translatedFrames = try layout.distributed(axis).frames()
+                break
+            }
             let spatial = try roots.enumerated().map { index, entry in
-                (index: index, entry: entry, bounds: try geometricBounds(entry.node, transform: entry.worldTransform))
+                (index: index, entry: entry, bounds: try spacingBounds(entry))
             }.sorted { first, second in
                 let a = axis == .horizontal ? first.bounds.minX : first.bounds.minY
                 let b = axis == .horizontal ? second.bounds.minX : second.bounds.minY
@@ -292,8 +310,22 @@ public enum LayerEditing {
         else { document.pages[pageIndex].nodes = nodes }
     }
 
+    static func spacingBounds(_ entry: Entry) throws -> CGRect {
+        let node = entry.node
+        let size = node.isSVGContainer ? node.svgContainerBaseSize ?? node.frame.size : node.frame.size
+        var local = CGRect(origin: .zero, size: size)
+        if node.kind == .path {
+            let path = SceneGeometry.cgPath(for: node.path).boundingBoxOfPath
+            if !path.isNull { local = path }
+        }
+        return try checkedBounds(local.applying(entry.worldTransform))
+    }
+
     private static func geometricBounds(_ node: DesignNode, transform: CGAffineTransform) throws -> CGRect {
-        let bounds = CGRect(origin: .zero, size: node.frame.size).applying(transform)
+        try checkedBounds(CGRect(origin: .zero, size: node.frame.size).applying(transform))
+    }
+
+    private static func checkedBounds(_ bounds: CGRect) throws -> CGRect {
         guard [bounds.minX, bounds.minY, bounds.maxX, bounds.maxY, bounds.width, bounds.height].allSatisfy(\.isFinite) else {
             throw LayerEditError.invalidGeometry
         }
@@ -320,7 +352,7 @@ public enum LayerEditing {
         guard rotation.isFinite, (-1e9...1e9).contains(rotation) else { throw LayerEditError.invalidGeometry }
     }
 
-    private static func translatedFrame(_ entry: Entry, by delta: CGPoint) throws -> CGRect {
+    static func translatedFrame(_ entry: Entry, by delta: CGPoint) throws -> CGRect {
         guard delta.x.isFinite, delta.y.isFinite else { throw LayerEditError.invalidGeometry }
         guard delta != .zero else { return entry.node.frame }
         let inverse = entry.parentTransform.inverted()

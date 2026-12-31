@@ -4,6 +4,7 @@ import OpenSketchCore
 enum PrecisionInput {
     case marquee(origin: CGPoint, rect: CGRect?, initial: Set<UUID>, extending: Bool)
     case nudge(CanvasNudge)
+    case spacing(origin: CGPoint, handle: SmartLayout.Handle)
 }
 
 extension CanvasView {
@@ -43,6 +44,9 @@ extension CanvasView {
         switch active {
         case let .marquee(_, _, initial, _): if cancel { session.selection = initial }
         case .nudge(let input): input.finish(in: session, cancel: cancel)
+        case .spacing:
+            session.endSpacingDrag(cancel: cancel)
+            window?.invalidateCursorRects(for: self)
         case nil: break
         }
         needsDisplay = true

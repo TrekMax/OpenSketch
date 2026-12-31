@@ -115,6 +115,10 @@ struct LayerActionsView: View {
             }
             if session.pathInspector == nil {
                 AlignmentControls(session: session)
+                if let layout = session.smartLayout {
+                    InspectorSpacingControls(session: session, layout: layout)
+                        .id(session.selection)
+                }
             }
             Menu(L10n.text("布尔运算")) {
                 ForEach(BooleanOperation.allCases, id: \.rawValue) { operation in

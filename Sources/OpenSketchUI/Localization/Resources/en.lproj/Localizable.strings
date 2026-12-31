@@ -324,6 +324,11 @@
 "磁盘空间不足。" = "The disk is full.";
 "示例设计" = "Example Design";
 "等距分布" = "Distribute";
+"智能整理" = "Tidy Up";
+"水平间距" = "Horizontal Spacing";
+"垂直间距" = "Vertical Spacing";
+"悬停预览，点击整理选中图层" = "Hover to preview, click to tidy the selected layers";
+"间距不一致，增减和百分比以平均间距为准" = "Mixed spacing. Relative and percentage edits use the average gap.";
 "粘贴" = "Paste";
 "线宽" = "Stroke Width";
 "编组" = "Group";

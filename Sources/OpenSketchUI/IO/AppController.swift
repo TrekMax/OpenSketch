@@ -192,6 +192,11 @@ import OpenSketchCore
             if command == .scissors { menuItem.state = session.pathInspector?.scissors == true ? .on : .off }
             return canPerformPathCommand(command, focusedWindow: focusedWindow)
         }
+        if menuItem.action == #selector(performTidy(_:)) {
+            let target = focusedWindow ?? window
+            return !isSettingsWindow(target) && (window == nil || target === window)
+                && !(target?.firstResponder is NSTextView) && session.smartLayout != nil
+        }
         if menuItem.action == #selector(performLayerCommand(_:)) {
             let target = focusedWindow ?? window
             guard !(target?.firstResponder is NSTextView) else { return false }

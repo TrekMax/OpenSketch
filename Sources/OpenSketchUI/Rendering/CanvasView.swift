@@ -36,6 +36,7 @@ struct CanvasHost: NSViewRepresentable {
     private var draftBranch = Set<UUID>()
     private(set) var filters = FilterRenderer.Cache()
     var precision: PrecisionInput?
+    var spacingHover: SmartLayout.Handle?
     var zoomTool: CanvasZoomTool?
     let liveZoom = CanvasLiveZoom()
     let zoomPyramid = CanvasZoomPyramid()
@@ -97,6 +98,7 @@ struct CanvasHost: NSViewRepresentable {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow,
             .mouseMoved, .mouseEnteredAndExited], owner: self, userInfo: nil))
         setAccessibilityIdentifier("editor.canvas"); setAccessibilityLabel(L10n.text("设计画布"))
+        session.invalidateArrangement = { [weak self] in self?.invalidateArrangement() }
         session.finishInput = { [weak self] in
             self?.endLiveZoom()
             self?.cancelZoomTool()
@@ -254,8 +256,14 @@ struct CanvasHost: NSViewRepresentable {
            cached.selection != session.selection || cached.page != session.page { transformBoxCache = nil }
         if penOutline != nil, lastViewport != state || damage?.isNull != true { showPathHover(nil) }
         if !canHover || lastViewport != state || damage?.isNull != true { clearHover() }
-        guard lastViewport == state, let damage else { needsDisplay = true; return }
+        guard lastViewport == state, var damage else { needsDisplay = true; return }
         guard !damage.isNull else { return }
+        // A changed layer can add or remove handles in otherwise untouched
+        // gaps. Include the other selected layers to cover both old and new gaps.
+        if canHover, session.selection.count > 1 {
+            guard let box = session.multipleSelectionBox else { needsDisplay = true; return }
+            damage = damage.union(box.rect.applying(box.world))
+        }
         let rect = damage.applying(CGAffineTransform(translationX: state.pan.x, y: state.pan.y)
             .scaledBy(x: state.zoom, y: state.zoom))
         setNeedsDisplay(rect.insetBy(dx: -10, dy: -24))
@@ -435,6 +443,7 @@ struct CanvasHost: NSViewRepresentable {
         if let offsetPreview { offsetPreview.draw(in: c, zoom: session.zoom) }
         else { drawPathEditingOverlay(in: c) }
         c.restoreGState()
+        drawArrangement(in: c)
         titles.draw(in: self, dirty: dirtyRect)
         if canHover { (measurement ?? hover?.offsets)?.draw(in: self, context: c) }
         moveMeasurement?.draw(in: self, context: c)
@@ -516,6 +525,10 @@ struct CanvasHost: NSViewRepresentable {
                 needsDisplay = true
                 return
             }
+            if event.clickCount == 1, let handle = spacingHit(at: p, flags: event.modifierFlags) {
+                beginSpacingDrag(at: p, handle: handle)
+                return
+            }
             if let (hit, target) = canvasHit(at: p, modifiers: event.modifierFlags) {
                 let move = CanvasLayerMove(session: session, hit: hit)
                 if event.modifierFlags.contains(.shift), !event.modifierFlags.contains(.option) {
@@ -563,7 +576,7 @@ struct CanvasHost: NSViewRepresentable {
             dragPath(to: p, flags: event.modifierFlags)
             return
         }
-        if updateMarquee(to: p) { return }
+        if updateSpacingDrag(to: p) || updateMarquee(to: p) { return }
         guard let start else { return }
         if let id = creation { session.document.updateNode(id: id) { $0.frame = CGRect(x: min(start.x,p.x), y: min(start.y,p.y), width: max(1,abs(p.x-start.x)), height: max(1,abs(p.y-start.y))) } }
         else if resizing != nil {
