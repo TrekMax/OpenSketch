@@ -265,3 +265,47 @@ private func temporaryPackage() -> URL {
         try DocumentCodec.decode(Data(json.utf8))
     }
 }
+
+@Test func maximumDepthRoundTripsPooledImagesOnAWorkerStack() async throws {
+    let image = EmbeddedImage(data: Data(repeating: 42, count: 2048), mimeType: "image/png",
+                              pixelSize: CGSize(width: 8, height: 8))
+    var leaf = DesignNode(kind: .rectangle)
+    leaf.image = image
+    var root = leaf
+    for _ in 1..<DocumentCodec.maximumDepth { root = DesignNode(kind: .group, children: [root]) }
+    let document = DesignDocument(pages: [DesignPage(nodes: [root, leaf.cloned()])])
+    // Keep the worker's stack independent of Swift Testing's executor and
+    // exercise the pooled decoder's data strategy all the way to the leaf.
+    let decoded: DesignDocument = try await withCheckedThrowingContinuation { continuation in
+        let worker = Thread {
+            continuation.resume(with: Result { try DocumentCodec.decode(DocumentCodec.encode(document)) })
+        }
+        worker.stackSize = 512 * 1024
+        worker.start()
+    }
+    var node = decoded.pages[0].nodes[0]
+    for _ in 1..<DocumentCodec.maximumDepth { node = try #require(node.children.first) }
+    #expect(node.id == leaf.id)
+    #expect(node.image == image)
+}
+
+@Test func nestedChildrenPreserveOrderAndLegacyEmptyArrays() throws {
+    let leaf = DesignNode(kind: .rectangle)
+    let group = DesignNode(kind: .group, children: [leaf])
+    let root = DesignNode(kind: .group, children: [group, DesignNode(kind: .ellipse)])
+    let data = try JSONEncoder().encode(root)
+    var object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    var children = try #require(object["children"] as? [[String: Any]])
+    children[1]["children"] = NSNull()
+    object["children"] = children
+    let legacy = try JSONSerialization.data(withJSONObject: object)
+    #expect(try JSONDecoder().decode(DesignNode.self, from: legacy) == root)
+    children[1].removeValue(forKey: "children")
+    object["children"] = children
+    let missing = try JSONSerialization.data(withJSONObject: object)
+    #expect(try JSONDecoder().decode(DesignNode.self, from: missing) == root)
+    children[1]["children"] = [NSNull()]
+    object["children"] = children
+    let malformed = try JSONSerialization.data(withJSONObject: object)
+    #expect(throws: DecodingError.self) { try JSONDecoder().decode(DesignNode.self, from: malformed) }
+}

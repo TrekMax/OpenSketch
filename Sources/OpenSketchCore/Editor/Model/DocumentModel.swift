@@ -522,6 +522,22 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(fields: c)
+        // Keep only the container and a child cursor on the recursive path.
+        // Legacy documents may omit children or encode the array as null.
+        if c.contains(.children), try !c.decodeNil(forKey: .children) {
+            var list = try c.nestedUnkeyedContainer(forKey: .children)
+            while !list.isAtEnd {
+                children.append(try DesignNode(from: list.superDecoder()))
+            }
+        }
+        booleanSource = try c.decodeIfPresent(BooleanSource.self, forKey: .booleanSource)
+        mask = try c.decodeIfPresent(NodeMask.self, forKey: .mask)
+    }
+
+    // The temporary values for all the non-recursive fields must leave the
+    // stack before descending, even in a debug build on a small worker stack.
+    private init(fields c: KeyedDecodingContainer<CodingKeys>) throws {
         // Reject over-depth trees before decoding the next style or descendant.
         // Page roots start at nodes[], component roots at root, and masks
         // insert extra container keys that are not themselves design nodes.
@@ -555,11 +571,9 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         paragraphSpacing = try c.decodeIfPresent(Double.self, forKey: .paragraphSpacing)
         textSizing = try c.decodeIfPresent(TextSizing.self, forKey: .textSizing)
         path = try c.decodeIfPresent(VectorPath.self, forKey: .path) ?? .init()
-        children = try c.decodeIfPresent([DesignNode].self, forKey: .children) ?? []
-        booleanSource = try c.decodeIfPresent(BooleanSource.self, forKey: .booleanSource)
+        children = []
         filter = try c.decodeIfPresent(NodeFilter.self, forKey: .filter)
         clip = try c.decodeIfPresent(NodeClip.self, forKey: .clip)
-        mask = try c.decodeIfPresent(NodeMask.self, forKey: .mask)
         image = try c.decodeIfPresent(EmbeddedImage.self, forKey: .image)
         isSVGContainer = try c.decodeIfPresent(Bool.self, forKey: .isSVGContainer) ?? false
         svgContainerBaseSize = try c.decodeIfPresent(CGSize.self, forKey: .svgContainerBaseSize)
@@ -582,6 +596,14 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try encodeFields(to: &c)
+        try c.encodeIfPresent(booleanSource, forKey: .booleanSource)
+        try c.encodeIfPresent(mask, forKey: .mask)
+        var list = c.nestedUnkeyedContainer(forKey: .children)
+        for child in children { try child.encode(to: list.superEncoder()) }
+    }
+
+    private func encodeFields(to c: inout KeyedEncodingContainer<CodingKeys>) throws {
         try c.encode(id, forKey: .id); try c.encode(name, forKey: .name); try c.encode(kind, forKey: .kind)
         try c.encode(frame, forKey: .frame); try c.encode(rotation, forKey: .rotation)
         try c.encodeIfPresent(affineTransform, forKey: .affineTransform)
@@ -596,10 +618,9 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(characterSpacing, forKey: .characterSpacing)
         try c.encodeIfPresent(paragraphSpacing, forKey: .paragraphSpacing)
         try c.encodeIfPresent(textSizing, forKey: .textSizing)
-        try c.encode(path, forKey: .path); try c.encodeIfPresent(booleanSource, forKey: .booleanSource)
+        try c.encode(path, forKey: .path)
         try c.encodeIfPresent(filter, forKey: .filter)
         try c.encodeIfPresent(clip, forKey: .clip)
-        try c.encodeIfPresent(mask, forKey: .mask)
         try c.encodeIfPresent(image, forKey: .image)
         try c.encode(isSVGContainer, forKey: .isSVGContainer)
         try c.encodeIfPresent(svgContainerBaseSize, forKey: .svgContainerBaseSize)
@@ -618,10 +639,6 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(layoutGrid, forKey: .layoutGrid)
         try c.encodeIfPresent(stackLayout, forKey: .stackLayout)
         try c.encodeIfPresent(constraints, forKey: .constraints)
-        // Avoid recursively boxing whole DesignNode arrays in JSONEncoder's
-        // generic encode path. The on-disk children array remains identical.
-        var childrenContainer = c.nestedUnkeyedContainer(forKey: .children)
-        for child in children { try child.encode(to: childrenContainer.superEncoder()) }
     }
 }
 
