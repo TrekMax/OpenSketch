@@ -54,6 +54,11 @@ public struct NodeConstraints: Codable, Equatable, Sendable {
     public var pinBottom: Bool
     public var fixedWidth: Bool
     public var fixedHeight: Bool
+    /// Percent of the available stack line or the containing frame.
+    /// Fixed flags keep an absolute fallback for older readers.
+    public var relativeWidth: Double?
+    public var relativeHeight: Double?
+    public static let percentageRange = 0.1...100.0
     public var minWidth: Double?
     public var maxWidth: Double?
     public var minHeight: Double?

@@ -483,6 +483,9 @@ public enum DocumentCodec {
                     for value in [pins.minWidth, pins.maxWidth, pins.minHeight, pins.maxHeight].compactMap({ $0 }) {
                         try number(value, in: 0.1...1e7, field: "constraintSize")
                     }
+                    for percent in [pins.relativeWidth, pins.relativeHeight].compactMap({ $0 }) {
+                        try number(percent, in: NodeConstraints.percentageRange, field: "relativeSize")
+                    }
                     for value in [pins.pinWidth, pins.pinHeight].compactMap({ $0 }) {
                         try number(value, in: -1e9...1e9, field: "pinnedSize")
                     }

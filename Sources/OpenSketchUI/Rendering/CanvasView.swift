@@ -598,6 +598,18 @@ struct CanvasHost: NSViewRepresentable {
                 beginGradientDrag(axis, handle: handle, at: p)
                 return
             }
+            if event.clickCount == 2, event.modifierFlags.intersection([.command, .control, .shift]).isEmpty,
+               let drag = transformHit(at: p, flags: event.modifierFlags),
+               !drag.rotating, drag.handle.isEdge, let layer = session.selected {
+                let fill = event.modifierFlags.contains(.option)
+                let nested = session.ancestors(of: layer.id).first?.stackLayout != nil && layer.constraints?.ignoresStack != true
+                if fill ? nested : layer.stackLayout != nil {
+                    start = nil
+                    session.setStackSizing(fill ? .fill : .fit, width: drag.handle.x != 0, on: layer.id)
+                    needsDisplay = true
+                    return
+                }
+            }
             if event.clickCount < 2, var drag = transformHit(at: p, flags: event.modifierFlags) {
                 if drag.box.roots.count > 1 {
                     drag.selection = CanvasSelectionTransform(roots: drag.box.roots, session: session)

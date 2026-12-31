@@ -21,11 +21,13 @@ extension EditorSession {
             var pins = node.constraints ?? NodeConstraints()
             if width {
                 pins.pinWidth = nil
+                pins.relativeWidth = nil
                 pins.pinLeft = mode == .start || mode == .stretch
                 pins.pinRight = mode == .end || mode == .stretch
                 pins.fixedWidth = mode != .stretch
             } else {
                 pins.pinHeight = nil
+                pins.relativeHeight = nil
                 pins.pinTop = mode == .start || mode == .stretch
                 pins.pinBottom = mode == .end || mode == .stretch
                 pins.fixedHeight = mode != .stretch

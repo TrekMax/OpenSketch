@@ -36,7 +36,7 @@ struct StackInspector: View {
                 .accessibilityIdentifier("inspector.stackIgnore")
             }
             if node.stackLayout != nil || (nested && !absolute) {
-                HStack(spacing: 6) {
+                HStack(alignment: .top, spacing: 6) {
                     sizeMenu(width: true, nested: nested && !absolute)
                     sizeMenu(width: false, nested: nested && !absolute)
                 }
@@ -52,18 +52,46 @@ struct StackInspector: View {
         }
     }
 
+    private enum SizeChoice: Hashable {
+        case mode(StackSizing)
+        case relative
+    }
+
     private func sizeMenu(width: Bool, nested: Bool) -> some View {
-        HStack(spacing: 2) {
-            Text(width ? "W" : "H").foregroundStyle(.secondary)
-            Picker(width ? "W" : "H", selection: Binding(get: {
-                node.stackSizing(width: width, nested: nested)
-            }, set: { session.setStackSizing($0, width: width, on: node.id) })) {
-                Text(L10n.text("固定")).tag(StackSizing.fixed)
-                if node.stackLayout != nil { Text(L10n.text("适应")).tag(StackSizing.fit) }
-                if nested { Text(L10n.text("填充")).tag(StackSizing.fill) }
+        let parent = session.ancestors(of: node.id).first
+        let canBeRelative = nested || (parent != nil && parent?.stackLayout == nil)
+        let percent = canBeRelative ? node.constraints?.relativePercent(width: width) : nil
+        let axis = width ? "W" : "H"
+        let selection = Binding<SizeChoice>(get: {
+            percent == nil ? .mode(node.stackSizing(width: width, nested: nested)) : .relative
+        }, set: { choice in
+            switch choice {
+            case .relative: session.setStackSizing(.fixed, width: width, on: node.id, percentage: percent ?? 50)
+            case .mode(let mode): session.setStackSizing(mode, width: width, on: node.id)
             }
-            .labelsHidden().frame(minWidth: 0, maxWidth: .infinity)
-            .accessibilityIdentifier(width ? "inspector.stackWidth" : "inspector.stackHeight")
+        })
+        return VStack(spacing: 4) {
+            HStack(spacing: 2) {
+                Text(axis).foregroundStyle(.secondary)
+                Picker(axis, selection: selection) {
+                    Text(L10n.text("固定")).tag(SizeChoice.mode(.fixed))
+                    if node.stackLayout != nil { Text(L10n.text("适应")).tag(SizeChoice.mode(.fit)) }
+                    if nested { Text(L10n.text("填充")).tag(SizeChoice.mode(.fill)) }
+                    if canBeRelative { Text(L10n.text("相对")).tag(SizeChoice.relative) }
+                }
+                .labelsHidden().frame(minWidth: 0, maxWidth: .infinity)
+                .accessibilityIdentifier(width ? "inspector.stackWidth" : "inspector.stackHeight")
+            }
+            if let percent {
+                HStack(spacing: 3) {
+                    InspectorExpressionField("50", session: session, value: percent, percentBase: 100) { value in
+                        session.setStackSizing(.fixed, width: width, on: node.id, percentage: value)
+                    }
+                    .accessibilityLabel(L10n.text(width ? "相对宽度" : "相对高度"))
+                    .accessibilityIdentifier(width ? "inspector.stackRelativeWidth" : "inspector.stackRelativeHeight")
+                    Text("%").foregroundStyle(.secondary)
+                }
+            }
         }
     }
 

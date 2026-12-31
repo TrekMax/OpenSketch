@@ -137,6 +137,6 @@ extension InspectorNumberProperty {
             }
         }
         FontWeights.reflowAfterResize(&result, from: original)
-        return original.adjusted(to: result, keeping: anchor.localPoint(in: original))
+        return original.adjusted(to: result, keeping: anchor.localPoint(in: original), explicitResize: true)
     }
 }

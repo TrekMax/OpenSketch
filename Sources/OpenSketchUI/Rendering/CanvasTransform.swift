@@ -154,7 +154,7 @@ struct CanvasTransformDrag {
             FontWeights.reflowAfterResize(&node, from: original)
             anchor = centered ? center : handle.point(in: rect, opposite: true)
         }
-        return original.adjusted(to: node, keeping: anchor)
+        return original.adjusted(to: node, keeping: anchor, explicitResize: true)
     }
 
     func resized(by motion: CGSize, proportional: Bool) -> CGSize {
@@ -219,12 +219,16 @@ extension DesignNode {
 
     /// The canvas and inspector change the same local dimensions. Reapply
     /// the original anchor after moving the center of rotation on resize.
-    func adjusted(to target: DesignNode, keeping anchor: CGPoint) -> DesignNode {
+    func adjusted(to target: DesignNode, keeping anchor: CGPoint, explicitResize: Bool = false) -> DesignNode {
         var target = target
         target.applySizeLimits()
         var result = target
         var scale = CGAffineTransform.identity
         if target.frame.size != frame.size {
+            if explicitResize {
+                if target.frame.width != frame.width { result.constraints?.relativeWidth = nil }
+                if target.frame.height != frame.height { result.constraints?.relativeHeight = nil }
+            }
             if isSVGContainer {
                 result.syncSVGScale()
             } else {

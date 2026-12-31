@@ -27,12 +27,16 @@ extension EditorSession {
     }
 
     func changeStackNode(_ id: UUID, _ body: (inout DesignNode) -> Void) {
+        editStack(id) { doc in doc.updateNode(id: id, body) }
+    }
+
+    private func editStack(_ id: UUID, _ body: (inout DesignDocument) -> Void) {
         let page = pageID
         guard selection == [id], editable(id) else { return }
         change { doc in
             guard selection == [id], page == pageID, editable(id), pathInspector == nil,
                   effectDraftIDs.isEmpty else { return }
-            doc.updateNode(id: id, body)
+            body(&doc)
         }
     }
 
@@ -44,28 +48,58 @@ extension EditorSession {
         }
     }
 
-    func setStackSizing(_ mode: StackSizing, width: Bool, on id: UUID) {
-        changeStackNode(id) { node in
-            let nested = ancestors(of: id).first?.stackLayout != nil && node.constraints?.ignoresStack != true
-            guard mode != .fill || nested, mode != .fit || node.stackLayout != nil else { return }
-            if var layout = node.stackLayout {
-                if (layout.axis == .horizontal) == width {
-                    layout.sizing = mode
-                    if mode == .fit { layout.wraps = nil }
-                } else {
-                    layout.fitCrossAxis = mode == .fit
-                }
-                node.stackLayout = layout
+    func setStackSizing(_ mode: StackSizing, width: Bool, on id: UUID, percentage: Double? = nil) {
+        if let percentage, !NodeConstraints.percentageRange.contains(percentage) {
+            message = "相对尺寸应为 0.1% 至 100%"
+            return
+        }
+        editStack(id) { doc in
+            guard let node = self.node(id) else { return }
+            let parent = ancestors(of: id).first
+            let nested = parent?.stackLayout != nil && node.constraints?.ignoresStack != true
+            if percentage != nil {
+                guard mode == .fixed, parent != nil, nested || (parent?.stackLayout == nil && node.stackLayout != nil) else { return }
             }
-            guard nested else { return }
-            var pins = node.constraints ?? NodeConstraints()
-            if mode == .fill, pins.wrapBasis == nil { pins.wrapBasis = node.frame.size }
-            if width {
-                pins.fixedWidth = mode != .fill
-                if mode == .fill { pins.fitsTextWidth = nil }
-            } else { pins.fixedHeight = mode != .fill }
-            if pins.fixedWidth && pins.fixedHeight { pins.wrapBasis = nil }
-            node.constraints = pins
+            guard mode != .fill || nested, mode != .fit || node.stackLayout != nil else { return }
+            let flexible = mode == .fill || percentage != nil
+            // A percentage or Fill item needs a definite parent extent.
+            // Freeze only the affected Fit axis in this same undo step.
+            if nested, flexible, let parent, var layout = parent.stackLayout {
+                if (layout.axis == .horizontal) == width {
+                    if layout.sizing == .fit { layout.sizing = .fixed }
+                } else if layout.fitCrossAxis == true && layout.wraps != true {
+                    layout.fitCrossAxis = nil
+                }
+                if layout != parent.stackLayout { doc.updateNode(id: parent.id) { $0.stackLayout = layout } }
+            }
+            doc.updateNode(id: id) { node in
+                if var layout = node.stackLayout {
+                    if (layout.axis == .horizontal) == width {
+                        layout.sizing = mode
+                        if mode == .fit { layout.wraps = nil }
+                    } else {
+                        layout.fitCrossAxis = mode == .fit
+                    }
+                    node.stackLayout = layout
+                }
+                guard nested || percentage != nil || node.constraints?.relativePercent(width: width) != nil else { return }
+                var pins = node.constraints ?? NodeConstraints()
+                if nested, flexible, pins.wrapBasis == nil { pins.wrapBasis = node.frame.size }
+                if width {
+                    pins.relativeWidth = percentage
+                    pins.fixedWidth = mode != .fill
+                    if flexible { pins.fitsTextWidth = nil }
+                    if percentage != nil { pins.pinWidth = nil; pins.pinRight = false }
+                } else {
+                    pins.relativeHeight = percentage
+                    pins.fixedHeight = mode != .fill
+                    if percentage != nil { pins.pinHeight = nil; pins.pinBottom = false }
+                }
+                if pins.fixedWidth && pins.fixedHeight && pins.relativeWidth == nil && pins.relativeHeight == nil {
+                    pins.wrapBasis = nil
+                }
+                node.constraints = pins
+            }
         }
     }
 }

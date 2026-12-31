@@ -1,6 +1,15 @@
 import Foundation
 
 extension NodeConstraints {
+    package func relativePercent(width: Bool) -> Double? {
+        width ? relativeWidth : relativeHeight
+    }
+
+    func relativeLength(in available: Double, width: Bool) -> Double? {
+        guard let percent = relativePercent(width: width) else { return nil }
+        return constrained(max(0.1, available * percent / 100), width: width)
+    }
+
     func constrained(_ length: Double, width: Bool) -> Double {
         let lower = (width ? minWidth : minHeight) ?? 0
         let upper = (width ? maxWidth : maxHeight) ?? .infinity
@@ -9,6 +18,14 @@ extension NodeConstraints {
 }
 
 extension DesignNode {
+    /// A stack directly inside a freeform parent uses the parent’s whole
+    /// size; stack parents use the remaining space in each line instead.
+    mutating func sizeStack(in parent: CGSize) {
+        guard stackLayout != nil, let pins = constraints else { return }
+        if let width = pins.relativeLength(in: parent.width, width: true) { frame.size.width = width }
+        if let height = pins.relativeLength(in: parent.height, width: false) { frame.size.height = height }
+    }
+
     package mutating func applySizeLimits() {
         guard let constraints else { return }
         frame.size.width = constraints.constrained(frame.width, width: true)
@@ -47,6 +64,7 @@ extension StackLayoutEngine {
         for i in node.children.indices where node.children[i].constraints != nil {
             let size = node.children[i].frame.size
             node.children[i].resizePinned(by: delta)
+            node.children[i].sizeStack(in: node.frame.size)
             resizeContents(&node.children[i], from: size)
         }
     }

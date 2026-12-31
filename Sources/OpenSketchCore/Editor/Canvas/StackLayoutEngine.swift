@@ -32,10 +32,14 @@ public enum StackLayoutEngine {
             // pinning or stack layout here would move the children twice.
             guard !transformedRoots.contains(nodes[i].id), old != nodes[i] else { continue }
             nodes[i].applySizeLimits()
-            if nodes[i].stackLayout == nil, let size = old?.frame.size, size != nodes[i].frame.size {
-                let delta = CGSize(width: nodes[i].frame.width - size.width, height: nodes[i].frame.height - size.height)
+            if nodes[i].stackLayout == nil {
+                let size = nodes[i].frame.size, prior = old?.frame.size ?? size
+                let delta = CGSize(width: size.width - prior.width, height: size.height - prior.height)
                 for j in nodes[i].children.indices where nodes[i].children[j].constraints != nil {
-                    nodes[i].children[j].resizePinned(by: delta)
+                    if delta != .zero { nodes[i].children[j].resizePinned(by: delta) }
+                    if nodes[i].children[j].stackLayout != nil {
+                        nodes[i].children[j].sizeStack(in: size)
+                    }
                 }
             }
             let children = old?.children ?? []
@@ -61,6 +65,12 @@ public enum StackLayoutEngine {
 
     private static func solve(nodes: inout [DesignNode]) throws {
         for index in nodes.indices {
+            if nodes[index].stackLayout == nil {
+                let size = nodes[index].frame.size
+                for i in nodes[index].children.indices where nodes[index].children[i].stackLayout != nil {
+                    nodes[index].children[i].sizeStack(in: size)
+                }
+            }
             try solve(nodes: &nodes[index].children)
             arrange(&nodes[index])
         }
@@ -93,11 +103,19 @@ public enum StackLayoutEngine {
             }
             return (axis == .horizontal ? child.constraints?.fixedWidth : child.constraints?.fixedHeight) == false
         }
+        // Fit has no independent size to use as a percentage base. Keep
+        // the measured dimension until this axis is externally sized again.
+        func relativeMain(_ child: DesignNode) -> Bool {
+            layout.sizing != .fit && child.constraints?.relativePercent(width: horizontal) != nil
+        }
         func fills(_ child: DesignNode) -> Bool {
-            layout.sizing != .fit && wantsFill(child, along: layout.axis)
+            layout.sizing != .fit && !relativeMain(child) && wantsFill(child, along: layout.axis)
         }
         func stretches(_ child: DesignNode) -> Bool {
-            layout.alignment == .fill || wantsFill(child, along: horizontal ? .vertical : .horizontal)
+            if child.constraints?.relativePercent(width: !horizontal) != nil {
+                return wrapping || layout.fitCrossAxis != true
+            }
+            return layout.alignment == .fill || wantsFill(child, along: horizontal ? .vertical : .horizontal)
         }
         let indices = node.stackIndices()
 
@@ -119,7 +137,8 @@ public enum StackLayoutEngine {
         if wrapping {
             for (offset, i) in indices.enumerated() {
                 let basis = children[i].constraints?.wrapBasis ?? children[i].frame.size
-                let length = fills(children[i]) ? (horizontal ? basis.width : basis.height) : main(children[i])
+                let flexible = fills(children[i]) || relativeMain(children[i])
+                let length = flexible ? (horizontal ? basis.width : basis.height) : main(children[i])
                 if offset > start && used + layout.spacing + length > available + 1e-8 {
                     lines.append(indices[start..<offset])
                     start = offset
@@ -132,8 +151,13 @@ public enum StackLayoutEngine {
         let lineGap = layout.lineSpacing ?? layout.spacing
         var heights: [Double] = []
         for line in lines {
-            let fixed = line.reduce(0.0) { $0 + (fills(children[$1]) ? 0 : main(children[$1])) }
-            let flexible = line.filter { fills(children[$0]) }
+            var fixed = 0.0
+            var flexible: [Int] = [], relative: [Int] = []
+            for i in line {
+                if relativeMain(children[i]) { relative.append(i) }
+                else if fills(children[i]) { flexible.append(i) }
+                else { fixed += main(children[i]) }
+            }
             let content = fixed + layout.spacing * Double(max(0, line.count - 1))
             if layout.sizing == .fit {
                 let fit = max(0.1, content + before + after)
@@ -142,7 +166,13 @@ public enum StackLayoutEngine {
                 if horizontal { node.frame.origin.x += shift; node.frame.size.width = newSize }
                 else { node.frame.origin.y += shift; node.frame.size.height = newSize }
             }
-            let free = main(node) - before - after - content
+            // Every relative item uses the same base. Only the residual
+            // after each item’s min/max clamp is divided among Fill items.
+            let remaining = main(node) - before - after - content
+            func relativeSize(_ child: DesignNode) -> Double {
+                child.constraints?.relativeLength(in: remaining, width: horizontal) ?? main(child)
+            }
+            let free = remaining - relative.reduce(0.0) { $0 + relativeSize(children[$1]) }
             let share = fillLength(free, indices: flexible, children: children, width: horizontal)
             func allocated(_ child: DesignNode) -> Double {
                 child.constraints?.constrained(share, width: horizontal) ?? share
@@ -152,9 +182,9 @@ public enum StackLayoutEngine {
             var cursor = before + indent, height = 0.0
             for i in line {
                 var child = children[i]
-                let length = fills(child) ? allocated(child) : main(child)
+                let length = relativeMain(child) ? relativeSize(child) : (fills(child) ? allocated(child) : main(child))
                 let stretch = stretches(child)
-                if wrapping && (fills(child) || stretch) && child.constraints?.wrapBasis == nil {
+                if wrapping && (relativeMain(child) || fills(child) || stretch) && child.constraints?.wrapBasis == nil {
                     var pins = child.constraints ?? NodeConstraints()
                     pins.wrapBasis = child.frame.size
                     child.constraints = pins
@@ -186,7 +216,9 @@ public enum StackLayoutEngine {
                 var child = node.children[i]
                 let stretch = stretches(child)
                 let space = max(0.1, crossSpace)
-                let thickness = stretch ? (child.constraints?.constrained(space, width: !horizontal) ?? space) : cross(child)
+                let desired = child.constraints?.relativeLength(in: crossSpace, width: !horizontal)
+                    ?? child.constraints?.constrained(space, width: !horizontal) ?? space
+                let thickness = stretch ? desired : cross(child)
                 var offset = origin
                 if layout.preserveCrossPosition == true && !wrapping { offset = horizontal ? child.frame.minY : child.frame.minX }
                 else if layout.alignment == .center { offset += (crossSpace - thickness) / 2 }
