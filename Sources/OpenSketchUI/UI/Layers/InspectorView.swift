@@ -138,6 +138,7 @@ struct InspectorView: View {
                 materialControls(node)
                 if node.kind == .text {
                     sectionTitle(L10n.text("文字"))
+                    TextStyleInspector(session: session)
                     if let format = session.textSelectionFormat {
                         RichTextControls(session: session, format: format)
                     }
@@ -159,6 +160,9 @@ struct InspectorView: View {
                     StyleSectionHeader(session: session)
                 }
                 SharedStyleInspector(session: session)
+                if session.selection.isEmpty || !session.typographyTargets.isEmpty {
+                    TextStyleInspector(session: session)
+                }
                 if let nodes = session.styleSelection {
                     MultiStyleMetrics(session: session, nodes: nodes)
                     MultiPaintControls(session: session, nodes: nodes, stroke: false)

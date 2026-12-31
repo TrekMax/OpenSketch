@@ -175,33 +175,54 @@ extension EditorSession {
 }
 
 extension EditorSession {
-    func synchronizedLayerIndices(in nodes: [DesignNode]) -> Set<Int>? {
-        guard !document.sharedStyles.isEmpty else { return nil }
+    func synchronizedLayerIndices(in nodes: [DesignNode]) -> (layers: Set<Int>?, text: Set<Int>?) {
+        guard !document.sharedStyles.isEmpty || !document.textStyles.isEmpty else { return (nil, nil) }
         let fragment = DesignDocument(pages: [.init(nodes: nodes)])
         let library = document.styleLookup
+        let textStyles = Dictionary(document.textStyles.map { ($0.id, $0.typography) }, uniquingKeysWith: { a, _ in a })
         var clean = Set<Int>()
+        var text = Set<Int>()
+        var textIndex = 0
         var index = 0
         _ = fragment.editingStyleTree(includingStored: true) { layer in
+            if let id = layer.textStyleID {
+                if textStyles[id] == Typography(layer) { text.insert(textIndex) }
+                textIndex += 1
+            }
             guard let id = layer.sharedStyleID else { return nil }
             if let style = library[id], !style.isModified(layer) { clean.insert(index) }
             index += 1
             return nil
         }
-        return clean
+        return (clean, text)
     }
 
-    func resolvingLayerStyles(in fragment: DesignDocument, local: Bool, synchronized: Set<Int>?) -> [DesignNode] {
+    func resolvingLayerStyles(in fragment: DesignDocument, local: Bool, synchronized: Set<Int>?,
+                              synchronizedText: Set<Int>?) -> [DesignNode] {
         let library = local ? document.styleLookup : [:]
+        let textStyles = local ? Dictionary(document.textStyles.map { ($0.id, $0.typography) }, uniquingKeysWith: { a, _ in a }) : [:]
+        var textIndex = 0
         var index = 0
         return fragment.editingStyleTree(includingStored: true) { layer in
-            guard let id = layer.sharedStyleID else { return nil }
-            defer { index += 1 }
             var result = layer
-            if let style = library[id] {
-                guard synchronized?.contains(index) == true else { return nil }
-                result.style = style.applying(to: layer.style)
-            } else {
-                result.sharedStyleID = nil
+            if let id = layer.textStyleID {
+                defer { textIndex += 1 }
+                if let typography = textStyles[id], layer.kind == .text {
+                    if synchronizedText?.contains(textIndex) == true {
+                        typography.apply(to: &result)
+                        FontWeights.fit(&result)
+                    }
+                } else {
+                    result.textStyleID = nil
+                }
+            }
+            if let id = layer.sharedStyleID {
+                defer { index += 1 }
+                if let style = library[id] {
+                    if synchronized?.contains(index) == true { result.style = style.applying(to: layer.style) }
+                } else {
+                    result.sharedStyleID = nil
+                }
             }
             return result
         }.pages[0].nodes

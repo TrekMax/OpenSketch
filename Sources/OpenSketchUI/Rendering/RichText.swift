@@ -2,6 +2,10 @@ import AppKit
 import OpenSketchCore
 
 extension TextLayout {
+    // A fallback font is a display choice. TextKit keeps this name with the
+    // span through insertions and deletions, until a different face is chosen.
+    fileprivate static let sourceFace = NSAttributedString.Key("org.opensketch.originalFace")
+
     static func attributedString(_ node: DesignNode) -> NSAttributedString {
         let text = NSMutableAttributedString(string: node.text, attributes: attributes(node))
         guard let runs = node.textRuns else { return text }
@@ -9,7 +13,11 @@ extension TextLayout {
             run.range.length <= text.length && run.range.location <= text.length - run.range.length {
             if run.fontName != nil || run.fontSize != nil {
                 var span = node
-                if let name = run.fontName { span.fontName = name; span.fontWeight = nil }
+                if let name = run.fontName {
+                    span.fontName = name
+                    span.fontWeight = nil
+                    text.addAttribute(sourceFace, value: name, range: run.range)
+                }
                 if let size = run.fontSize { span.fontSize = size }
                 text.addAttribute(.font, value: FontWeights.font(span), range: run.range)
             }
@@ -30,7 +38,14 @@ extension TextLayout {
             let font = (attrs[.font] as? NSFont) ?? base
             let ink = (attrs[.foregroundColor] as? NSColor) ?? baseInk
             let marked = composing.location != NSNotFound && NSIntersectionRange(range, composing).length > 0
-            var run = TextRun(range: range, fontName: font.fontName == base.fontName ? nil : font.fontName,
+            var face: String? = font.fontName == base.fontName ? nil : font.fontName
+            if let name = attrs[sourceFace] as? String {
+                var original = node
+                original.fontName = name
+                original.fontWeight = nil
+                if FontWeights.font(original).fontName == font.fontName { face = name }
+            }
+            var run = TextRun(range: range, fontName: face,
                               fontSize: font.pointSize == base.pointSize ? nil : font.pointSize,
                               color: ink == baseInk ? nil : RGBAColor(ink),
                               underline: !marked && (attrs[.underlineStyle] as? Int ?? 0) != 0,
@@ -105,6 +120,7 @@ extension InlineTextView {
                 case .italic: font = selection.italic ? manager.convert(old, toNotHaveTrait: .italicFontMask) : manager.convert(old, toHaveTrait: .italicFontMask)
                 default: return
                 }
+                if case .font = action { replacement.removeAttribute(TextLayout.sourceFace, range: span) }
                 replacement.addAttribute(.font, value: font, range: span)
             }
         }

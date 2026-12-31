@@ -519,6 +519,23 @@ public enum DocumentCodec {
             try unique(definition.id); try string(definition.name)
             try validateNodes([definition.root], depth: 1)
         }
+        guard document.textStyles.count <= maximumNodeCount else { throw DocumentCodecError.limitExceeded("textStyles") }
+        var styleNames = Set<String>()
+        for style in document.textStyles {
+            try unique(style.id)
+            try string(style.name)
+            let name = style.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let type = style.typography
+            guard !name.isEmpty, styleNames.insert(name.lowercased()).inserted,
+                  (1...1000).contains(type.fontWeight ?? 400) else {
+                throw DocumentCodecError.invalidContent("textStyle")
+            }
+            try string(type.fontName)
+            try number(type.fontSize, in: 0.1...1e5, field: "fontSize")
+            if let h = type.lineHeight { try number(h, in: 0.1...1e5, field: "lineHeight") }
+            if let k = type.characterSpacing { try number(k, in: -1e4...1e4, field: "characterSpacing") }
+            if let p = type.paragraphSpacing { try number(p, in: 0...1e5, field: "paragraphSpacing") }
+        }
         for shared in document.sharedStyles {
             try unique(shared.id); try string(shared.name)
             try validatePaints(shared.style)

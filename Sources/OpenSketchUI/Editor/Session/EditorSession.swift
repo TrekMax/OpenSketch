@@ -577,6 +577,7 @@ struct PathInspectorState: Equatable {
         // Stored boolean operands can reuse live IDs. Index references in
         // traversal order so each pasted override remains independent.
         var synchronizedLayers: Set<Int>?
+        var synchronizedText: Set<Int>?
     }
     static let layerPasteboardType = NSPasteboard.PasteboardType("org.opensketch.nodes")
     private static func writeLayers(_ data: Data) -> Bool {
@@ -588,10 +589,12 @@ struct PathInspectorState: Equatable {
         let nodes = detachedSelection()
         guard !nodes.isEmpty, nodes.count == roots.count else { return false }
         let data: Data?
-        if document.colorVariables.isEmpty && document.sharedStyles.isEmpty {
+        if document.colorVariables.isEmpty && document.sharedStyles.isEmpty && document.textStyles.isEmpty {
             data = try? JSONEncoder().encode(nodes)
         } else {
-            let payload = LinkedLayers(scope: clipboardScope, nodes: nodes, synchronizedLayers: synchronizedLayerIndices(in: nodes))
+            let clean = synchronizedLayerIndices(in: nodes)
+            let payload = LinkedLayers(scope: clipboardScope, nodes: nodes, synchronizedLayers: clean.layers,
+                                       synchronizedText: clean.text)
             data = try? JSONEncoder().encode(payload)
         }
         guard let data, data.count <= DocumentCodec.maximumInputBytes else { return false }
@@ -615,7 +618,8 @@ struct PathInspectorState: Equatable {
         let probe = DesignDocument(pages: [DesignPage(nodes: nodes)])
         guard (try? DocumentCodec.encodeRenderSnapshot(probe)) != nil else { message = "剪贴板内容无效"; return }
         let local = linked?.scope == clipboardScope
-        let resolved = resolvingLayerStyles(in: probe, local: local, synchronized: linked?.synchronizedLayers)
+        let resolved = resolvingLayerStyles(in: probe, local: local, synchronized: linked?.synchronizedLayers,
+                                            synchronizedText: linked?.synchronizedText)
         insert(resolved.map { $0.cloned() }, preservingBindings: local)
     }
     func selectPage(_ id: UUID, extending: Bool = false) {
