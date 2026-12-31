@@ -9,13 +9,15 @@ struct InspectorExpressionField: NSViewRepresentable {
     let value: Double?
     let percentBase: Double?
     let commit: (Double) -> Void
+    let accessibility: (id: String, label: String)?
 
     init(_ placeholder: String, session: EditorSession, value: Double?, percentBase: Double? = nil,
-         commit: @escaping (Double) -> Void) {
+         accessibility: (id: String, label: String)? = nil, commit: @escaping (Double) -> Void) {
         self.placeholder = placeholder
         self.session = session
         self.value = value
         self.percentBase = percentBase
+        self.accessibility = accessibility
         self.commit = commit
     }
 
@@ -38,6 +40,10 @@ struct InspectorExpressionField: NSViewRepresentable {
         context.coordinator.secondary = self
         field.isEnabled = context.environment.isEnabled
         field.placeholderString = placeholder
+        if let accessibility {
+            field.setAccessibilityIdentifier(accessibility.id)
+            field.setAccessibilityLabel(accessibility.label)
+        }
         field.toolTip = InspectorNudge.help
         if field.currentEditor() == nil { field.stringValue = display }
     }

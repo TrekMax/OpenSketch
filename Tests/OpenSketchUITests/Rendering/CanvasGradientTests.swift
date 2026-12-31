@@ -124,3 +124,25 @@ extension CanvasGradientTests {
         #expect(f.session.document == original)
     }
 }
+
+extension CanvasGradientTests {
+    @Test func draggingRadialSecondaryAxisOnlyChangesTheEllipseAndSupportsUndo() throws {
+        let f = fixture(zoom: 2)
+        defer { f.window.close() }
+        let node = try #require(f.session.selected)
+        f.session.setGradientRadial(true, nodeID: node.id, paint: .fill)
+        let original = f.session.document
+        // The secondary grip is at 80% of the vertical radius. It stays
+        // clear of the resize handle on the actual top edge.
+        let start = CGPoint(x: 220, y: 80)
+        let end = CGPoint(x: 240, y: 120)
+        f.canvas.mouseDown(with: try f.mouse(.leftMouseDown, at: start))
+        f.canvas.mouseDragged(with: try f.mouse(.leftMouseDragged, at: end))
+        f.canvas.mouseUp(with: try f.mouse(.leftMouseUp, at: end))
+        let result = try #require(f.session.selected?.style.linearGradient?.radial)
+        #expect(result.transform == [180, 0, 0, 50, 0, 25])
+        #expect(f.session.selected?.frame == node.frame)
+        f.session.undo()
+        #expect(f.session.document == original)
+    }
+}

@@ -81,3 +81,18 @@ import OpenSketchCore
         }
     }
 }
+
+extension SketchMaterialTests {
+    @Test func invertedGlassCoversTheWholeShapeRightUpToTheCrop() throws {
+        let effect: Layer = ["type": 4, "isEnabled": true, "radius": 0, "depth": 1,
+                             "distortion": -1, "saturation": 0, "skipLightingEffects": true]
+        let image = try render([box("red", 0, 0, 80, ["fills": [["color": red]]]),
+                                box("glass", 0, 0, 60, ["blurs": [effect]])])
+        // A constant red background, desaturated everywhere inside the lens.
+        for (x, y) in [(0, 30), (59, 30), (30, 0), (30, 59), (30, 30)] {
+            let pixel = rgba(image, x, y)
+            #expect((50...58).contains(pixel[0]) && pixel[0] == pixel[1] && pixel[1] == pixel[2])
+        }
+        #expect(rgba(image, 60, 30) == [255, 0, 0, 255])
+    }
+}

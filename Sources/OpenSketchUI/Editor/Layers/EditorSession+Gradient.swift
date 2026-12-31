@@ -76,8 +76,11 @@ extension EditorSession {
 
     func rotateGradient(_ id: UUID, paint: InspectorPaint) {
         editGradient(id, paint: paint) { gradient, _ in
-            guard gradient.radial == nil, let node = self.node(id),
-                  let matrix = self.gradientTransform(for: node, gradient: gradient) else { return }
+            guard let node = self.node(id), let matrix = self.gradientTransform(for: node, gradient: gradient) else { return }
+            if let radial = gradient.radial {
+                gradient.radial = radial.rotatedQuarterTurn(in: matrix)
+                return
+            }
             // Rotate in canvas coordinates, then preserve the original span in
             // paint units. A full-width gradient becomes a full-height one.
             let center = CGPoint(x: (gradient.start.x + gradient.end.x) / 2,

@@ -49,7 +49,7 @@ struct GradientStopControls: View {
                         .frame(maxWidth: .infinity).frame(height: 26)
                     button("rotate.right", L10n.text("旋转渐变 90°"), "rotate") {
                         session.rotateGradient(nodeID, paint: paint)
-                    }.disabled(radial)
+                    }
                 }
             }
             .onAppear { session.selectGradientStop(index, nodeID: nodeID, paint: paint) }

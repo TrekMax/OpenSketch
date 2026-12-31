@@ -140,3 +140,29 @@ extension GradientStopTests {
         #expect(f.session.selected?.style.linearGradient == value && !f.session.history.canUndo)
     }
 }
+
+extension GradientStopTests {
+    @Test func rotatingRadialPaintKeepsItsCenterAndRotatesBothHandlesInCanvasSpace() throws {
+        var node = DesignNode(kind: .rectangle, frame: .init(x: 25, y: 55, width: 120, height: 80))
+        node.affineTransform = [1.5, 0, 0.5, 1, 0, 0]
+        var value = ramp()
+        value.radial = .init(center: .init(x: 0.5, y: 0.5), focus: .init(x: 0.35, y: 0.4),
+            radius: 0.5, focusRadius: 0.1, transform: [100, 0, 0, 60, 10, 10])
+        node.style.lowerFills = [.init(gradient: value)]
+        let session = EditorSession(document: .init(pages: [.init(nodes: [node])]))
+        session.selection = [node.id]
+        session.selectGradientStop(1, nodeID: node.id, paint: .lower(0))
+        let first = try #require(CanvasGradient(session: session))
+        let pivot = CGPoint(x: 60, y: 40).applying(SceneGeometry.localTransform(for: node))
+        session.rotateGradient(node.id, paint: .lower(0))
+        let second = try #require(CanvasGradient(session: session))
+        for (p, q) in [(first.start, second.start), (first.end, second.end)] {
+            #expect(abs(q.x - pivot.x + (p.y - pivot.y)) < 0.0001)
+            #expect(abs(q.y - pivot.y - (p.x - pivot.x)) < 0.0001)
+        }
+        #expect(session.gradientIndex(node.id, paint: .lower(0)) == 1)
+        #expect(second.gradient.stops == first.gradient.stops)
+        session.undo()
+        #expect(session.selected == node)
+    }
+}

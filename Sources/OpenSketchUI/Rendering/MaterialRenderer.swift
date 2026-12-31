@@ -303,6 +303,12 @@ import OpenSketchCore
         let focal = CGPoint(x: target.midX, y: target.midY)
         let projected = region.applying(CGAffineTransform(translationX: focal.x, y: focal.y)
             .scaledBy(x: 1 + zoom, y: 1 + zoom).translatedBy(x: -focal.x, y: -focal.y))
+        if zoom < 0 {
+            // A shrinking lens otherwise exposes unfiltered strips at the
+            // crop edges. Extend the nearest processed pixel on all four
+            // sides, including corners where no source pixels are available.
+            extendEdges(result, projected: projected, target: target.intersection(extent), in: c)
+        }
         c.draw(result, in: projected)
         if let lens, lens.lighting {
             c.concatenate(transform)
@@ -312,6 +318,23 @@ import OpenSketchCore
             c.strokePath()
         }
         return tint != nil
+    }
+
+    private static func extendEdges(_ image: CGImage, projected: CGRect, target: CGRect, in context: CGContext) {
+        let xs = [target.minX, projected.minX, projected.maxX, target.maxX]
+        let ys = [target.minY, projected.minY, projected.maxY, target.maxY]
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        // CGImage crops from the top, but the projected rect is in device space.
+        let columns: [(CGFloat, CGFloat)] = [(0, 1), (0, w), (w - 1, 1)]
+        let rows: [(CGFloat, CGFloat)] = [(h - 1, 1), (0, h), (0, 1)]
+        for i in 0..<3 where xs[i + 1] > xs[i] {
+            for j in 0..<3 where ys[j + 1] > ys[j] && (i != 1 || j != 1) {
+                let source = CGRect(x: columns[i].0, y: rows[j].0, width: columns[i].1, height: rows[j].1)
+                if let edge = image.cropping(to: source) {
+                    context.draw(edge, in: CGRect(x: xs[i], y: ys[j], width: xs[i + 1] - xs[i], height: ys[j + 1] - ys[j]))
+                }
+            }
+        }
     }
 
     private static func adjust(_ surface: CGContext, _ effect: BackdropEffect) {

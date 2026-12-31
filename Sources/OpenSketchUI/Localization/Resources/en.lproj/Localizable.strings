@@ -566,6 +566,9 @@
 "模糊半径" = "Blur radius";
 "扩展" = "Spread";
 "玻璃材质" = "Glass";
+"背景材质" = "Backdrop";
+"采样边距" = "Sampling margin";
+"降低填充不透明度可看到背景材质。" = "Reduce fill opacity to reveal the backdrop.";
 "背景模糊" = "Background blur";
 "饱和度" = "Saturation";
 "亮度" = "Brightness";

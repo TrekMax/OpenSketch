@@ -2,12 +2,13 @@ import AppKit
 import OpenSketchCore
 
 struct CanvasGradient {
-    enum Handle { case start, end, stop(Int) }
+    enum Handle { case start, end, secondary, stop(Int) }
 
     let nodeID: UUID
     let paint: InspectorPaint
     let gradient: LinearGradient
     let start, end: CGPoint
+    let secondary: (pivot: CGPoint, grip: CGPoint)?
     let inverse: CGAffineTransform
 
     @MainActor init?(session: EditorSession) {
@@ -36,7 +37,12 @@ struct CanvasGradient {
             // correctly for SVG gradients with offset foci and nonzero inner radii.
             start = CGPoint(x: radial.focus.x + radial.focusRadius, y: radial.focus.y).applying(matrix)
             end = CGPoint(x: radial.center.x + radial.radius, y: radial.center.y).applying(matrix)
+            // Inset the grip from the rim so a standard centered ellipse
+            // does not cover the top resize target.
+            let grip = CGPoint(x: radial.center.x, y: radial.center.y - 0.8 * radial.radius)
+            secondary = (radial.center.applying(matrix), grip.applying(matrix))
         } else {
+            secondary = nil
             start = value.start.applying(transform)
             end = value.end.applying(transform)
         }
@@ -62,19 +68,36 @@ struct CanvasGradient {
         for (index, stop) in gradient.stops.enumerated() where distance(point(at: stop.position)) <= 5 {
             return .stop(index)
         }
+        if let secondary, distance(secondary.grip) <= 6 { return .secondary }
         return nil
     }
 }
 
-private extension RadialGradientGeometry {
+extension RadialGradientGeometry {
     var localMatrix: CGAffineTransform {
         let m = transform
         return CGAffineTransform(a: m[0], b: m[1], c: m[2], d: m[3], tx: m[4], ty: m[5])
     }
 
+    // Scale the local Y basis about the original center. Keep the major
+    // axis and focus coordinates intact, even with a skewed SVG matrix.
+    fileprivate func resizingSecondary(by scale: CGFloat) -> Self {
+        let stretch = CGAffineTransform(a: 1, b: 0, c: 0, d: scale, tx: 0, ty: center.y * (1 - scale))
+        return applying(stretch.concatenating(localMatrix))
+    }
+
+    func rotatedQuarterTurn(in canvas: CGAffineTransform) -> Self {
+        guard transform.count == 6 else { return self }
+        let world = localMatrix.concatenating(canvas)
+        let pivot = center.applying(world)
+        let quarter = CGAffineTransform(a: 0, b: 1, c: -1, d: 0,
+                                        tx: pivot.x + pivot.y, ty: pivot.y - pivot.x)
+        return applying(world.concatenating(quarter).concatenating(canvas.inverted()))
+    }
+
     /// Compose in node space, preserving any existing ellipse, skew, and
     /// focal offset. The outer handle scales and rotates about the center.
-    func moving(from p: CGPoint, to q: CGPoint, inner: Bool) -> Self {
+    fileprivate func moving(from p: CGPoint, to q: CGPoint, inner: Bool) -> Self {
         let original = localMatrix
         let adjustment: CGAffineTransform
         if inner {
@@ -89,7 +112,10 @@ private extension RadialGradientGeometry {
             adjustment = CGAffineTransform(a: a, b: b, c: -b, d: a,
                 tx: pivot.x - a * pivot.x + b * pivot.y, ty: pivot.y - b * pivot.x - a * pivot.y)
         }
-        let m = original.concatenating(adjustment)
+        return applying(original.concatenating(adjustment))
+    }
+
+    private func applying(_ m: CGAffineTransform) -> Self {
         let components = [m.a, m.b, m.c, m.d, m.tx, m.ty].map { Double($0) }
         guard components.allSatisfy({ abs($0) <= 1e9 }), abs(m.a * m.d - m.b * m.c) > 1e-12 else { return self }
         var result = self
@@ -113,6 +139,7 @@ extension CanvasView {
         let index: Int = switch handle {
         case .start: 0
         case .end: axis.gradient.stops.count - 1
+        case .secondary: session.gradientIndex(axis.nodeID, paint: axis.paint)
         case let .stop(i): i
         }
         session.selectGradientStop(index, nodeID: axis.nodeID, paint: axis.paint)
@@ -128,6 +155,16 @@ extension CanvasView {
                 let delta = axis.position(of: p) - axis.position(of: drag.origin)
                 gradient = axis.gradient
                 index = gradient.moveStop(original, to: axis.gradient.stops[original].position + delta)
+                return
+            }
+            if case .secondary = drag.handle, let arm = axis.secondary, let radial = axis.gradient.radial {
+                let x = arm.grip.x - arm.pivot.x, y = arm.grip.y - arm.pivot.y
+                let length = hypot(x, y)
+                guard length > 1e-6 else { return }
+                let projected = ((p.x - drag.origin.x) * x + (p.y - drag.origin.y) * y) / length
+                // Keep a reachable handle on this side of the pivot.
+                let scale = max(min(1, 14 / (length * self.session.zoom)), 1 + projected / length)
+                gradient.radial = radial.resizingSecondary(by: scale)
                 return
             }
             let first = if case .start = drag.handle { true } else { false }
@@ -169,6 +206,20 @@ extension CanvasView {
             c.setStrokeColor(color.cgColor)
             c.setLineWidth(width)
             c.move(to: a); c.addLine(to: b); c.strokePath()
+        }
+        if let secondary = axis.secondary {
+            let grip = secondary.grip.applying(transform)
+            c.saveGState()
+            c.setLineDash(phase: 0, lengths: [3, 3])
+            c.setStrokeColor(EditorPalette.accent.cgColor)
+            c.move(to: secondary.pivot.applying(transform)); c.addLine(to: grip); c.strokePath()
+            c.restoreGState()
+            let rect = CGRect(x: grip.x - 4, y: grip.y - 4, width: 8, height: 8)
+            c.setFillColor(NSColor.white.cgColor)
+            c.fillEllipse(in: rect)
+            c.setStrokeColor(EditorPalette.accent.cgColor)
+            c.setLineWidth(1.5)
+            c.strokeEllipse(in: rect)
         }
         func handle(_ index: Int, _ center: CGPoint, _ radius: CGFloat) {
             let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)

@@ -216,6 +216,24 @@ extension EditorSession {
         if structure, selected?.style != node.style { resetPaintOrder(id) }
     }
 
+    func addBackdrop(to id: UUID, glass: Bool) {
+        editStyle(id) { style in
+            var effects = style.backdrops ?? []
+            guard effects.count < 8 else { return }
+            effects.append(.init(radius: 8, saturation: 1, brightness: 1, glass: glass,
+                                 distortion: 0.6, depth: 0.5, lighting: true, extraSamplingRegion: 16))
+            style.backdrops = effects
+        }
+    }
+
+    func removeBackdrop(at index: Int, from id: UUID) {
+        editStyle(id) { style in
+            guard var effects = style.backdrops, effects.indices.contains(index) else { return }
+            effects.remove(at: index)
+            style.backdrops = effects.isEmpty ? nil : effects
+        }
+    }
+
     func addStyle(_ section: StyleSection, nodeID: UUID) {
         editStyle(nodeID, structure: true) { section.add(to: &$0) }
     }
