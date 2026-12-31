@@ -59,7 +59,10 @@ extension ComponentVariantTests {
             charactersIgnoringModifiers: "y", isARepeat: false, keyCode: 16))
         #expect(canvas.performKeyEquivalent(with: event))
         #expect(session.document.componentDefinitions.count == 3)
-        #expect(session.selectedComponent?.id == session.document.componentDefinitions.last?.id)
+        let added = try #require(session.selectedComponent)
+        #expect(added.id == session.document.componentDefinitions.last?.id)
+        #expect(added.variant?.family == "Button")
+        #expect(session.members(of: added).map(\.id) == original.componentDefinitions.map(\.id) + [added.id])
         #expect(session.document.pages[0].nodes[1] == original.pages[0].nodes[1])
         let after = session.document
         #expect(try DocumentCodec.decode(DocumentCodec.encode(after)) == after)

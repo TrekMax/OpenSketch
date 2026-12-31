@@ -136,8 +136,8 @@ extension EditorSession {
                 try candidate.swapComponent(instance.id, to: copy.id)
             }
         }
-        let members = variantsToCombine
-        if !members.isEmpty { return saveVariants(VariantDraft(members)) }
+        let candidates = variantsToCombine
+        if !candidates.isEmpty { return saveVariants(VariantDraft(candidates)) }
         return canCreateComponent && createComponent()
     }
 }
