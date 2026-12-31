@@ -31,15 +31,33 @@ extension DesignNode {
         if style.opacity != 1 { properties.append("opacity: \(number(style.opacity))") }
         if rotation != 0 { properties.append("transform: rotate(\(number(rotation))deg)") }
         if kind == .ellipse { properties.append("border-radius: 50%") }
-        else if style.cornerRadius > 0 { properties.append("border-radius: \(number(style.cornerRadius))px") }
+        else if let radii = style.cornerRadii, radii.count == 4 {
+            if radii.contains(where: { $0 > 0 }) {
+                let corners = radii.map { number($0) + "px" }.joined(separator: " ")
+                properties.append("border-radius: \(corners)")
+            }
+        } else if style.cornerRadius > 0 { properties.append("border-radius: \(number(style.cornerRadius))px") }
         if style.fillEnabled != false, style.linearGradient == nil, style.fillPattern == nil, let fill = style.fill {
             let key = kind == .text ? "color" : "background-color"
             properties.append("\(key): \(rgba(fill, opacity: style.fillOpacity ?? 1))")
         }
         if style.strokeEnabled != false, style.strokeGradient == nil, let color = style.stroke, style.strokeWidth > 0 {
-            properties.append("border: \(number(style.strokeWidth))px solid \(rgba(color, opacity: style.strokeOpacity ?? 1))")
+            let line = style.dashArray?.contains(where: { $0 > 0 }) == true ? "dashed" : "solid"
+            properties.append("border: \(number(style.strokeWidth))px \(line) \(rgba(color, opacity: style.strokeOpacity ?? 1))")
+        }
+        // Canvas paints from back to front. CSS lists the topmost shadow first.
+        if let shadows = style.shadows {
+            let layers = shadows.reversed().filter(\.isVisible).map { shadow in
+                let lengths = [shadow.offset.width, shadow.offset.height, shadow.blur, shadow.spread]
+                let geometry = lengths.map { number($0) + "px" }.joined(separator: " ")
+                let inset = shadow.inner ? "inset " : ""
+                return inset + geometry + " " + rgba(shadow.color, opacity: shadow.opacity)
+            }
+            if !layers.isEmpty { properties.append("box-shadow: " + layers.joined(separator: ", ")) }
         }
         if kind == .text {
+            let alignment = textAlignment == .justified ? "justify" : textAlignment.rawValue
+            properties.append("text-align: \(alignment)")
             properties.append("font-size: \(number(fontSize))px")
             if let weight = fontWeight { properties.append("font-weight: \(weight)") }
             if let height = lineHeight { properties.append("line-height: \(number(height))px") }

@@ -93,4 +93,56 @@ import OpenSketchCore
             }
         }
     }
+
+    @Test func handoffPreservesIndependentCornersDashesAndShadowStackInPackage() throws {
+        var node = artwork()
+        node.isExportSlice = true
+        node.style.cornerRadius = 6
+        node.style.cornerRadii = [1, 2, 3, 4]
+        node.style.stroke = .black
+        node.style.strokeWidth = 2
+        node.style.strokeOpacity = 0.5
+        node.style.dashArray = [6, 3]
+        node.style.opacity = 0.75
+        node.style.shadows = [
+            .init(inner: false, offset: .init(width: 1, height: -3), blur: 4, spread: -2,
+                  color: .init(red: 0, green: 0, blue: 0, alpha: 0.5), blend: .normal, opacity: 0.5),
+            .init(inner: false, offset: .zero, blur: 2, spread: 1, color: .white, blend: .normal, enabled: false),
+            .init(inner: true, offset: .init(width: -1, height: 0), blur: 0, spread: 1, color: .white, blend: .normal),
+            .init(inner: false, offset: .zero, blur: 1, spread: 3, color: .black, blend: .normal),
+            .init(inner: true, offset: .zero, blur: 5, spread: 1, color: .black, blend: .normal, opacity: 0)
+        ]
+        let css = node.handoffCSS
+        #expect(css.contains("border-radius: 1px 2px 3px 4px;"))
+        #expect(css.contains("border: 2px dashed rgba(0, 0, 0, 0.5);"))
+        #expect(css.contains("opacity: 0.75;"))
+        #expect(css.contains("box-shadow: 0px 0px 1px 3px rgba(0, 0, 0, 1), inset -1px 0px 0px 1px rgba(255, 255, 255, 1), 1px -3px 4px -2px rgba(0, 0, 0, 0.25);"))
+        let page = DesignPage(nodes: [node])
+        let package = try M3PackageExporter.delivery(document: DesignDocument(pages: [page]),
+                                                     pageID: page.id, selection: [node.id], scales: [1])
+        let bytes = try #require(package.fileWrappers?["layers.css"]?.regularFileContents)
+        #expect(String(decoding: bytes, as: UTF8.self) == css)
+    }
+
+    @Test func handoffMapsTextAlignmentAndHonorsDisabledPaints() {
+        for alignment in ParagraphAlignment.allCases {
+            var node = DesignNode(kind: .text, text: "Label")
+            node.textAlignment = alignment
+            let value = alignment == .justified ? "justify" : alignment.rawValue
+            #expect(node.handoffCSS.contains("text-align: \(value);"))
+        }
+        var node = artwork()
+        node.style.cornerRadius = 5
+        node.style.cornerRadii = [0, 0, 0, 0]
+        node.style.stroke = .black
+        node.style.dashArray = [3, 2]
+        node.style.strokeEnabled = false
+        let css = node.handoffCSS
+        #expect(!css.contains("border-radius:") && !css.contains("border:") && !css.contains("box-shadow:"))
+        node.style.strokeEnabled = true
+        node.style.dashArray = nil
+        node.style.cornerRadii = nil
+        #expect(node.handoffCSS.contains("border: 1px solid"))
+        #expect(node.handoffCSS.contains("border-radius: 5px;"))
+    }
 }
