@@ -123,6 +123,7 @@ extension CanvasView {
         guard bounds.contains(location), !overMap else { mouseExited(with: event); return }
         if session.tool == .pen || pen != nil { updatePenPreview(event); return }
         if pathEdit != nil { updatePathPreview(event); return }
+        if prototypeMoved(event) { return }
         guard canHover else { clearHover(); return }
         let point = world(event)
         if let axis = CanvasShadow(session: session),

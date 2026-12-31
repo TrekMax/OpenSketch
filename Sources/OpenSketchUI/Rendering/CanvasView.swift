@@ -7,6 +7,7 @@ struct CanvasHost: NSViewRepresentable {
     var session: EditorSession
     func makeNSView(context: Context) -> CanvasView { CanvasView(session: session, mapPreferences: .shared) }
     func updateNSView(_ view: CanvasView, context: Context) {
+        _ = session.prototypeMode
         _ = locale; _ = session.document; _ = session.tool; _ = session.selection; _ = session.zoom; _ = session.grid; _ = session.snapping; _ = session.needsInitialFit
         _ = session.showsLayouts
         _ = session.showsRulers
@@ -19,6 +20,8 @@ struct CanvasHost: NSViewRepresentable {
     let session: EditorSession
     var rulerDrag: RulerDrag?
     var start: CGPoint?
+    var prototypePointer: PrototypePointer?
+    var prototypeCache: (DesignPage, PrototypeScene)?
     var creation: UUID?
     private var creationTool: EditorTool?
     private var textCreationTool: EditorTool?
@@ -263,15 +266,18 @@ struct CanvasHost: NSViewRepresentable {
         let lines: [RulerGuide]?
         let selection: Set<UUID>
         let tool: EditorTool
+        let prototypeMode: PrototypeMode
         let language: String
     }
 
     func refreshCanvas() {
         if let offsetPreview, !offsetPreview.matches(session) { finishPathOffset(apply: false) }
         overview?.update()
+        if session.prototypeMode == .off { prototypeCache = nil }
+        if prototypePointer?.mode != session.prototypeMode { prototypePointer = nil }
         let state = Viewport(pan: session.pan, zoom: session.zoom, grid: session.grid,
                              layouts: session.showsLayouts, lines: session.showsRulers ? session.page.rulerGuides ?? [] : nil,
-                             selection: session.selection, tool: session.tool, language: L10n.locale.identifier)
+                             selection: session.selection, tool: session.tool, prototypeMode: session.prototypeMode, language: L10n.locale.identifier)
         defer { lastViewport = state }
         let damage = renderCache.update(session.page)
         if let cached = transformBoxCache,
@@ -283,7 +289,7 @@ struct CanvasHost: NSViewRepresentable {
         if session.showsRulers { invalidateRulerBars() }
         // Inner shadow handles can sit outside every painted pixel. Redraw
         // both their old and new positions even for inspector-only changes.
-        if session.shadowSelection != nil { needsDisplay = true; return }
+        if session.shadowSelection != nil || session.prototypeMode != .off { needsDisplay = true; return }
         // A changed layer can add or remove handles in otherwise untouched
         // gaps. Include the other selected layers to cover both old and new gaps.
         if canHover, session.selection.count > 1 {
@@ -481,6 +487,7 @@ struct CanvasHost: NSViewRepresentable {
         drawPenOverlay(in: c)
         if let offsetPreview { offsetPreview.draw(in: c, zoom: session.zoom) }
         else { drawPathEditingOverlay(in: c) }
+        drawPrototype(in: c)
         c.restoreGState()
         drawArrangement(in: c, draftBounds: draftBounds)
         drawGradientAxis(in: c)
@@ -524,6 +531,7 @@ struct CanvasHost: NSViewRepresentable {
             zoomTool = .tracking(origin, origin)
             return
         }
+        if prototypeMouseDown(event) { return }
         if canHover, event.clickCount == 1, let axis = CanvasShadow(session: session),
            let handle = axis.hit(world(event), zoom: session.zoom, flags: event.modifierFlags) {
             window?.makeFirstResponder(self)
@@ -646,6 +654,7 @@ struct CanvasHost: NSViewRepresentable {
         if rulerDrag != nil { trackRuler(event); return }
         if let crop = session.imageCrop { crop.move(world(event)); needsDisplay = true; return }
         if zoomTool != nil { adjustZoomMarquee(event); return }
+        if prototypePointer?.start != nil, prototypeMoved(event) { return }
         let p = world(event)
         if pen != nil {
             pen?.drag(to: p, zoom: session.zoom, shift: event.modifierFlags.contains(.shift))
@@ -725,6 +734,7 @@ struct CanvasHost: NSViewRepresentable {
         if rulerDrag != nil { trackRuler(event, finish: true); return }
         if let crop = session.imageCrop { crop.end(); return }
         if zoomTool != nil { finishZoomTool(event); return }
+        if prototypeMouseUp(event) { return }
         if pathEdit != nil {
             if pathEdit?.marquee != nil {
                 updatePathMarquee(to: world(event), shift: event.modifierFlags.contains(.shift))
@@ -757,6 +767,7 @@ struct CanvasHost: NSViewRepresentable {
             if event.keyCode == 36 || event.keyCode == 76 { finishPathOffset(apply: true) }
             return
         }
+        if prototypeKey(event) { return }
         if textID == nil, event.charactersIgnoringModifiers?.lowercased() == "z",
            event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty {
             if !event.isARepeat { activateZoomTool() }

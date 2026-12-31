@@ -476,6 +476,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var componentDefinitionID: UUID?
     public var componentSourceID: UUID?
     public var prototypeLink: PrototypeLink?
+    public var isPrototypeHotspot: Bool?
     public var isExportSlice: Bool = false
     /// A design-time backdrop can be visible on canvas but absent in an
     /// exported frame. Instances independently inherit their master's paints.
@@ -510,7 +511,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         case lineHeight, characterSpacing, paragraphSpacing
         case layoutGrid
         case textSizing, fontWeight, fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID, textStyleID, numberBindings
-        case stackLayout, constraints, selectsChildren, componentSourceID, prototypeLink, omitsBackgroundOnExport, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform, isSVGContainer, svgContainerBaseSize
+        case stackLayout, constraints, selectsChildren, componentSourceID, prototypeLink, isPrototypeHotspot, omitsBackgroundOnExport, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform, isSVGContainer, svgContainerBaseSize
     }
 
     private static func decodeStyle(_ c: KeyedDecodingContainer<CodingKeys>, kind: NodeKind) throws -> StyleStorage {
@@ -562,6 +563,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         svgContainerBaseSize = try c.decodeIfPresent(CGSize.self, forKey: .svgContainerBaseSize)
         componentDefinitionID = try c.decodeIfPresent(UUID.self, forKey: .componentDefinitionID)
         componentSourceID = try c.decodeIfPresent(UUID.self, forKey: .componentSourceID)
+        isPrototypeHotspot = try c.decodeIfPresent(Bool.self, forKey: .isPrototypeHotspot)
         prototypeLink = try c.decodeIfPresent(PrototypeLink.self, forKey: .prototypeLink)
         selectsChildren = try c.decodeIfPresent(Bool.self, forKey: .selectsChildren) ?? false
         omitsBackgroundOnExport = try c.decodeIfPresent(Bool.self, forKey: .omitsBackgroundOnExport) ?? false
@@ -602,6 +604,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(sharedStyleID, forKey: .sharedStyleID)
         try c.encodeIfPresent(numberBindings, forKey: .numberBindings)
         try c.encodeIfPresent(textStyleID, forKey: .textStyleID)
+        try c.encodeIfPresent(isPrototypeHotspot, forKey: .isPrototypeHotspot)
         try c.encodeIfPresent(prototypeLink, forKey: .prototypeLink)
         if selectsChildren { try c.encode(true, forKey: .selectsChildren) }
         if omitsBackgroundOnExport { try c.encode(true, forKey: .omitsBackgroundOnExport) }
@@ -620,8 +623,13 @@ public enum PrototypeTransition: String, Codable, CaseIterable, Sendable { case 
 public struct PrototypeLink: Codable, Equatable, Sendable {
     public var targetPageID: UUID
     public var transition: PrototypeTransition
-    public init(targetPageID: UUID, transition: PrototypeTransition = .instant) {
-        self.targetPageID = targetPageID; self.transition = transition
+    public var targetFrameID: UUID?
+    public var goesBack: Bool?
+    public init(targetPageID: UUID, targetFrameID: UUID? = nil, transition: PrototypeTransition = .instant, goesBack: Bool = false) {
+        self.targetPageID = targetPageID
+        self.targetFrameID = targetFrameID
+        self.transition = transition
+        self.goesBack = goesBack ? true : nil
     }
 }
 
@@ -675,6 +683,7 @@ public struct DesignPage: Codable, Equatable, Identifiable, Sendable {
     public var size: CGSize
     public var nodes: [DesignNode]
     public var rulerGuides: [RulerGuide]?
+    public var prototypeStartFrameID: UUID?
     public init(id: UUID = UUID(), name: String = "页面 1",
                 size: CGSize = CGSize(width: 1440, height: 900), nodes: [DesignNode] = []) {
         self.id = id; self.name = name; self.size = size; self.nodes = nodes

@@ -55,6 +55,7 @@ struct PathInspectorState: Equatable {
             if newValue != pageID {
                 if imageCrop != nil { imageCrop = nil }
                 if let photoGesture { editPhoto(photoGesture, tracking: false) }
+                prototypeMode = .off
                 finishStyleDrag(cancel: true)
                 finishGradientEdit(cancel: true)
                 shadowSelection = nil
@@ -92,6 +93,7 @@ struct PathInspectorState: Equatable {
             if newValue != selection {
                 if imageCrop != nil { imageCrop = nil }
                 if let photoGesture { editPhoto(photoGesture, tracking: false) }
+                if prototypeMode.isCreating { prototypeMode = .review }
                 finishStyleDrag(cancel: true)
                 finishGradientEdit(cancel: true)
                 shadowSelection = nil
@@ -121,11 +123,13 @@ struct PathInspectorState: Equatable {
     var svgImportDiagnostics: [SVGImportDiagnostic] = []
     var svgImportPluginDiagnostics: [PluginDiagnostic] = []
     var exportDiagnostics: [PluginDiagnostic] = []
+    var prototypeMode = PrototypeMode.off
     var tool: EditorTool = .select {
         didSet {
             if oldValue != tool {
                 if imageCrop != nil { imageCrop = nil }
                 if let photoGesture { editPhoto(photoGesture, tracking: false) }
+                prototypeMode = .off
                 if shadowSelection != nil {
                     finishStyleDrag(cancel: true)
                     shadowSelection = nil
