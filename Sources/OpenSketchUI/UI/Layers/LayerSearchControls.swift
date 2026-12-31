@@ -85,31 +85,52 @@ struct LayerListHeader: View {
 private struct LayerRenamePanel: View {
     let session: EditorSession
     let request: LayerRenameRequest
-    @State private var pattern = LayerRenamePattern()
+    @State private var form = LayerRenamePattern()
+    @State private var startText = "1"
+    @State private var stepText = "1"
     @State private var error = ""
     @Environment(\.dismiss) private var dismiss
 
+    private var pattern: LayerRenamePattern {
+        // An empty or malformed draft must not commit the last valid value.
+        var value = form
+        value.start = Int(startText) ?? -1
+        value.step = Int(stepText) ?? 0
+        return value
+    }
+
     var body: some View {
+        let pattern = self.pattern
+        let problem = pattern.numberingError(count: request.targets.count)
         VStack(alignment: .leading, spacing: 12) {
             Text(L10n.text("批量重命名") + " · \(request.targets.count)").font(.headline)
-            TextField(L10n.text("命名模板"), text: $pattern.template).accessibilityIdentifier("layer.rename.template")
+            TextField(L10n.text("命名模板"), text: $form.template).accessibilityIdentifier("layer.rename.template")
             HStack {
-                ForEach(["{name}", "{n}", "{nn}", "{nnn}"], id: \.self) { token in
-                    Button(token) { pattern.template += token }.controlSize(.small)
+                ForEach(["{name}", "{n}", "{nn}", "{nnn}", "{w}", "{h}"], id: \.self) { token in
+                    Button(token) { form.template += token }.controlSize(.small)
                 }
                 Spacer()
-                Toggle(L10n.text("倒序"), isOn: $pattern.descending)
+                Toggle(L10n.text("倒序"), isOn: $form.descending)
             }
-            Text(L10n.text("用 {name} 保留原名，用 {n}、{nn}、{nnn} 插入编号。")).font(.caption).foregroundStyle(.secondary)
+            Text(L10n.text("{name} 保留原名，{n}、{nn}、{nnn} 插入编号，{w} 和 {h} 插入图层宽高。")).font(.caption).foregroundStyle(.secondary)
             HStack {
-                TextField(L10n.text("查找原名"), text: $pattern.find)
+                TextField(L10n.text("查找原名"), text: $form.find)
                 Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                TextField(L10n.text("替换为"), text: $pattern.replacement)
+                TextField(L10n.text("替换为"), text: $form.replacement)
             }
             HStack {
                 Text(L10n.text("起始编号"))
-                TextField("", value: $pattern.start, format: .number.grouping(.never)).frame(width: 90)
-                Stepper("", value: $pattern.start, in: 0...999999).labelsHidden()
+                TextField("", text: $startText)
+                    .accessibilityLabel(L10n.text("起始编号")).accessibilityIdentifier("layer.rename.start")
+                Stepper(L10n.text("起始编号"), value: Binding(
+                    get: { min(999999, max(0, pattern.start)) }, set: { startText = String($0) }
+                ), in: 0...999999).labelsHidden()
+                Text(L10n.text("编号步进"))
+                TextField("", text: $stepText)
+                    .accessibilityLabel(L10n.text("编号步进")).accessibilityIdentifier("layer.rename.step")
+                Stepper(L10n.text("编号步进"), value: Binding(
+                    get: { max(1, pattern.step) }, set: { stepText = String($0) }
+                ), in: 1...Int.max).labelsHidden()
             }
             Divider()
             Text(L10n.text("预览")).font(.subheadline)
@@ -121,7 +142,8 @@ private struct LayerRenamePanel: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }.lineLimit(1).truncationMode(.middle)
             }
-            if !error.isEmpty { Text(error).foregroundStyle(.red).font(.caption) }
+            if let problem { Text(L10n.text(problem)).foregroundStyle(.red).font(.caption) }
+            else if !error.isEmpty { Text(error).foregroundStyle(.red).font(.caption) }
             HStack {
                 Spacer()
                 Button(L10n.text("取消")) { dismiss() }.keyboardShortcut(.cancelAction)
@@ -130,7 +152,7 @@ private struct LayerRenamePanel: View {
                         try session.commitLayerRename(request, pattern: pattern)
                         dismiss()
                     } catch { self.error = L10n.errorDescription(error) }
-                }.keyboardShortcut(.defaultAction)
+                }.keyboardShortcut(.defaultAction).disabled(problem != nil)
             }
         }
         .textFieldStyle(.roundedBorder).padding(20).frame(width: 430)

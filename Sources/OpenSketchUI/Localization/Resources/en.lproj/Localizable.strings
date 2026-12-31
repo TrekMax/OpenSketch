@@ -854,7 +854,12 @@
 "批量重命名" = "Rename Layers";
 "命名模板" = "Naming pattern";
 "倒序" = "Reverse";
-"用 {name} 保留原名，用 {n}、{nn}、{nnn} 插入编号。" = "Use {name} for the original name and {n}, {nn}, or {nnn} for numbers.";
+"{name} 保留原名，{n}、{nn}、{nnn} 插入编号，{w} 和 {h} 插入图层宽高。" = "Use {name} for the original name, {n}, {nn}, or {nnn} for numbers, and {w} and {h} for layer width and height.";
+"编号步进" = "Step";
+"起始编号须为 0 至 999999 的整数。" = "Enter a whole number from 0 to 999999 for the starting number.";
+"步进须为正整数。" = "Enter a positive whole number for the step.";
+"编号过大，请减小步进。" = "The sequence exceeds the number limit. Use a smaller step.";
+"所选图层已更改，请重新打开批量重命名。" = "The selected layers changed. Reopen Batch Rename.";
 "查找原名" = "Find in original name";
 "起始编号" = "Start at";
 "预览" = "Preview";
