@@ -66,13 +66,39 @@ enum TextFormatAction {
 
 struct TextSelectionFormat: Equatable {
     var range: NSRange
-    var fontName: String
-    var size: CGFloat
+    // nil denotes mixed values. Keep a starting swatch so the color picker
+    // can still open directly on a selection with several colors.
+    var fontName: String?
+    var size: CGFloat?
     var color: RGBAColor
-    var bold: Bool
-    var italic: Bool
-    var underline: Bool
-    var strike: Bool
+    var mixedColor = false
+    var bold: Bool?
+    var italic: Bool?
+    var underline: Bool?
+    var strike: Bool?
+
+    @MainActor init(range: NSRange, attributes: [NSAttributedString.Key: Any]) {
+        self.range = range
+        let font = (attributes[.font] as? NSFont) ?? .systemFont(ofSize: 12)
+        let traits = NSFontManager.shared.traits(of: font)
+        fontName = font.familyName ?? font.fontName
+        size = font.pointSize
+        color = RGBAColor((attributes[.foregroundColor] as? NSColor) ?? .black)
+        bold = traits.contains(.boldFontMask)
+        italic = traits.contains(.italicFontMask)
+        underline = (attributes[.underlineStyle] as? Int ?? 0) != 0
+        strike = (attributes[.strikethroughStyle] as? Int ?? 0) != 0
+    }
+
+    mutating func merge(_ other: Self) {
+        if fontName != other.fontName { fontName = nil }
+        if size != other.size { size = nil }
+        if color != other.color { mixedColor = true }
+        if bold != other.bold { bold = nil }
+        if italic != other.italic { italic = nil }
+        if underline != other.underline { underline = nil }
+        if strike != other.strike { strike = nil }
+    }
 }
 
 extension InlineTextView {
@@ -80,15 +106,14 @@ extension InlineTextView {
         let range = selectedRange()
         guard !hasMarkedText(), range.length > 0, let storage = textStorage,
               NSMaxRange(range) <= storage.length else { return nil }
-        let attrs = storage.attributes(at: range.location, effectiveRange: nil)
-        let font = attrs[.font] as? NSFont ?? .systemFont(ofSize: 12)
-        let traits = NSFontManager.shared.traits(of: font)
-        return TextSelectionFormat(range: range, fontName: font.fontName, size: font.pointSize,
-            color: RGBAColor((attrs[.foregroundColor] as? NSColor) ?? .black),
-            bold: traits.contains(.boldFontMask), italic: traits.contains(.italicFontMask),
-            underline: (attrs[.underlineStyle] as? Int ?? 0) != 0, strike: (attrs[.strikethroughStyle] as? Int ?? 0) != 0)
+        var result: TextSelectionFormat?
+        storage.enumerateAttributes(in: range, options: .longestEffectiveRangeNotRequired) { attrs, _, _ in
+            let span = TextSelectionFormat(range: range, attributes: attrs)
+            if result == nil { result = span }
+            else { result?.merge(span) }
+        }
+        return result
     }
-
     func format(_ action: TextFormatAction, relativeTo node: DesignNode) {
         guard let selection = selectionFormat, let storage = textStorage else { return }
         let range = selection.range
@@ -99,7 +124,7 @@ extension InlineTextView {
         case .underline, .strike:
             let line = action.isUnderline
             let key: NSAttributedString.Key = line ? .underlineStyle : .strikethroughStyle
-            if line ? selection.underline : selection.strike { replacement.removeAttribute(key, range: all) }
+            if (line ? selection.underline : selection.strike) == true { replacement.removeAttribute(key, range: all) }
             else { replacement.addAttribute(key, value: 1, range: all) }
         case .color(let color): replacement.addAttribute(.foregroundColor, value: color, range: all)
         default:
@@ -110,8 +135,8 @@ extension InlineTextView {
                 switch action {
                 case .font(let family): font = manager.convert(old, toFamily: family)
                 case .size(let size): font = manager.convert(old, toSize: min(10000, max(1, size)))
-                case .bold: font = selection.bold ? manager.convert(old, toNotHaveTrait: .boldFontMask) : manager.convert(old, toHaveTrait: .boldFontMask)
-                case .italic: font = selection.italic ? manager.convert(old, toNotHaveTrait: .italicFontMask) : manager.convert(old, toHaveTrait: .italicFontMask)
+                case .bold: font = selection.bold == true ? manager.convert(old, toNotHaveTrait: .boldFontMask) : manager.convert(old, toHaveTrait: .boldFontMask)
+                case .italic: font = selection.italic == true ? manager.convert(old, toNotHaveTrait: .italicFontMask) : manager.convert(old, toHaveTrait: .italicFontMask)
                 default: return
                 }
                 if case .font = action { replacement.removeAttribute(TextLayout.sourceFace, range: span) }

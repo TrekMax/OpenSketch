@@ -21,32 +21,43 @@ struct RichTextControls: View {
                     ForEach(NSFontManager.shared.availableFontFamilies.sorted(), id: \.self) { family in
                         Button(family) { session.formatSelection?(.font(family)) }
                     }
-                } label: { Text(format.fontName).lineLimit(1).truncationMode(.middle) }
+                } label: { Text(format.fontName ?? L10n.text("混合")).lineLimit(1).truncationMode(.middle) }
                 .accessibilityLabel(L10n.text("选区字体"))
                 Menu {
                     ForEach([8, 9, 10, 11, 12, 13, 14, 16, 18, 20, 22, 24, 28, 32, 36, 40, 48, 56, 64, 72, 96, 128], id: \.self) { pt in
                         Button(String(pt)) { session.formatSelection?(.size(CGFloat(pt))) }
                     }
-                } label: { Text(Double(format.size).formatted(.number.precision(.fractionLength(0...1)))) }
+                } label: { Text(format.size.map { Double($0).formatted(.number.precision(.fractionLength(0...1))) } ?? L10n.text("混合")) }
                 .frame(width: 55).accessibilityLabel(L10n.text("选区字号"))
                 ColorPicker(L10n.text("选区颜色"), selection: Binding(
                     get: { Color(nsColor: format.color.nsColor) },
                     set: { session.formatSelection?(.color(NSColor($0))) }
                 )).labelsHidden().frame(width: 29)
+                    .overlay { if format.mixedColor { mixedMark } }
+                    .accessibilityLabel(L10n.text("选区颜色") + (format.mixedColor ? " · " + L10n.text("混合") : ""))
             }
         }
         .controlSize(.small).padding(6)
         .background(Color(nsColor: EditorPalette.inspectorControl), in: RoundedRectangle(cornerRadius: 7))
     }
 
-    private func tool(_ name: String, _ title: String, _ active: Bool, _ action: TextFormatAction) -> some View {
+    private var mixedMark: some View {
+        Image(systemName: "minus.circle.fill")
+            .symbolRenderingMode(.palette).foregroundStyle(.white, Color(nsColor: EditorPalette.accent))
+            .font(.system(size: 11, weight: .bold)).allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func tool(_ name: String, _ title: String, _ active: Bool?, _ action: TextFormatAction) -> some View {
         Button { session.formatSelection?(action) } label: {
             Image(systemName: name).frame(width: 21, height: 21)
-                .foregroundStyle(active ? Color(nsColor: EditorPalette.accent) : Color.primary)
-                .background(active ? Color(nsColor: EditorPalette.accent).opacity(0.14) : .clear,
+                .foregroundStyle(active == true ? Color(nsColor: EditorPalette.accent) : Color.primary)
+                .overlay(alignment: .bottomTrailing) { if active == nil { mixedMark } }
+                .background(active == true ? Color(nsColor: EditorPalette.accent).opacity(0.14) : .clear,
                             in: RoundedRectangle(cornerRadius: 4))
         }
         .buttonStyle(.plain).help(L10n.text(title)).accessibilityLabel(L10n.text(title))
+        .accessibilityValue(active == nil ? L10n.text("混合") : "")
+        .accessibilityAddTraits(active == true ? .isSelected : [])
         .accessibilityIdentifier("inspector.range." + name)
     }
 }

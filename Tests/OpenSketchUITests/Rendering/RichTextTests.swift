@@ -68,3 +68,72 @@ import Testing
         #expect(n.textRuns == nil)
     }
 }
+
+extension RichTextTests {
+    @Test func mixedFormattingTogglesApplyToTheEntireSelectionBeforeClearing() throws {
+        let node = DesignNode(kind: .text, text: "xABCz", fontName: "Helvetica")
+        let session = EditorSession(document: .init(pages: [.init(nodes: [node])]))
+        session.selection = [node.id]
+        let canvas = CanvasView(session: session)
+        canvas.beginText(node.id)
+        let view = try #require(canvas.editor)
+        let storage = try #require(view.textStorage)
+        let font = try #require(NSFont(name: "Helvetica-BoldOblique", size: 24))
+        storage.addAttributes([.font: font, .underlineStyle: 1, .strikethroughStyle: 1],
+                              range: NSRange(location: 1, length: 1))
+        view.didChangeText()
+        let span = NSRange(location: 1, length: 3)
+        view.setSelectedRange(span)
+        let mixed = try #require(session.textSelectionFormat)
+        #expect(mixed.bold == nil && mixed.italic == nil)
+        #expect(mixed.underline == nil && mixed.strike == nil)
+        #expect(mixed.fontName == "Helvetica" && mixed.size == 24 && !mixed.mixedColor)
+        for action: TextFormatAction in [.underline, .strike, .bold, .italic] {
+            session.formatSelection?(action)
+        }
+        for index in 0..<storage.length {
+            let attributes = storage.attributes(at: index, effectiveRange: nil)
+            let applied = NSLocationInRange(index, span)
+            #expect((attributes[.underlineStyle] as? Int == 1) == applied)
+            #expect((attributes[.strikethroughStyle] as? Int == 1) == applied)
+            let face = try #require(attributes[.font] as? NSFont)
+            let traits = NSFontManager.shared.traits(of: face)
+            #expect(traits.contains(.boldFontMask) == applied)
+            #expect(traits.contains(.italicFontMask) == applied)
+        }
+        #expect(view.selectedRange() == span)
+        for action: TextFormatAction in [.underline, .strike, .bold, .italic] {
+            session.formatSelection?(action)
+        }
+        let state = try #require(session.textSelectionFormat)
+        #expect(state.bold == false && state.italic == false)
+        #expect(state.underline == false && state.strike == false)
+        canvas.finishText(commit: true)
+        #expect(session.selected?.textRuns == nil)
+        #expect(!session.canUndo)
+    }
+
+    // Regression coverage for per-attribute mixed indicators and partial edits.
+    @Test func mixedSelectionPreservesTheOtherAttributesAndTheUTF16Range() throws {
+        var node = DesignNode(kind: .text, text: "a😀b", fontName: "Helvetica")
+        node.textRuns = [.init(range: NSRange(location: 1, length: 2), fontName: "Courier", fontSize: 36, color: .white)]
+        let session = EditorSession(document: .init(pages: [.init(nodes: [node])]))
+        let canvas = CanvasView(session: session)
+        canvas.beginText(node.id)
+        let view = try #require(canvas.editor)
+        view.setSelectedRange(NSRange(location: 0, length: 4))
+        let mixed = try #require(session.textSelectionFormat)
+        #expect(mixed.fontName == nil && mixed.size == nil && mixed.mixedColor)
+        #expect(mixed.underline == false && mixed.strike == false)
+        session.formatSelection?(.size(32))
+        let sized = try #require(session.textSelectionFormat)
+        #expect(sized.size == 32 && sized.fontName == nil && sized.mixedColor)
+        session.formatSelection?(.color(.red))
+        #expect(session.textSelectionFormat?.mixedColor == false)
+        #expect(view.selectedRange() == mixed.range)
+        view.setSelectedRange(NSRange(location: 4, length: 0))
+        #expect(session.textSelectionFormat == nil)
+        canvas.finishText(commit: false)
+        #expect(session.node(node.id) == node && !session.canUndo)
+    }
+}
