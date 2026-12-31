@@ -86,6 +86,12 @@ import OpenSketchCore
 
 extension CanvasView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.type == .keyDown, window?.firstResponder === self,
+           event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "y", textID == nil, pathEdit == nil,
+           pen == nil, offsetPreview == nil, zoomTool == nil, start == nil {
+            return event.isARepeat || session.componentShortcut()
+        }
         if event.type == .keyDown, event.modifierFlags.contains(.command),
            window?.firstResponder === self, nudge(with: event) { return true }
         return super.performKeyEquivalent(with: event)

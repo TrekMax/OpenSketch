@@ -863,3 +863,17 @@
 "形状" = "Shape";
 "组件实例" = "Symbol Instance";
 "导出切片" = "Export Slice";
+"管理变体" = "Manage Variants";
+"合并为变体" = "Combine as Variants";
+"添加变体" = "Add Variant";
+"变体组名称" = "Variant set name";
+"属性名" = "Property name";
+"属性值" = "Value";
+"删除属性" = "Delete Property";
+"移出变体组" = "Remove from Variant Set";
+"加入已有组件" = "Add Existing Component";
+"添加属性" = "Add Property";
+"属性 %d" = "Property %d";
+"值 %d" = "Value %d";
+"保存后将解散变体组，保留所有组件和实例。" = "Saving dissolves the set and keeps all components and instances.";
+"请检查组名、属性名和属性值。每个变体需要唯一的属性组合。" = "Check the set name, properties and values. Each combination must be unique.";

@@ -74,6 +74,10 @@ extension DesignDocument {
             throw DesignSystemEditingError.invalidDefinition
         }
         var replacement = Self.instantiate(target.root)
+        if let family = target.variant?.family,
+           let source = componentDefinitions.first(where: { $0.id == oldID }), source.variant?.family == family {
+            replacement.transferVariantOverrides(from: previous, template: source.root)
+        }
         replacement.id = previous.id
         replacement.componentDefinitionID = id
         // Keep the slot in an outer component when changing its nested instance.

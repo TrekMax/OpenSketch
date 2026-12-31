@@ -530,6 +530,7 @@ public enum DocumentCodec {
             try color(variable.color)
             variables[variable.id] = variable.color
         }
+        guard document.hasValidComponentVariants else { throw DocumentCodecError.invalidContent("componentVariant") }
         for definition in document.componentDefinitions {
             try unique(definition.id); try string(definition.name)
             try validateNodes([definition.root], depth: 1)

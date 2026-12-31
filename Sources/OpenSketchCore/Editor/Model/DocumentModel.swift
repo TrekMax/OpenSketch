@@ -626,6 +626,7 @@ public struct ComponentDefinition: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
     public var root: DesignNode
+    public var variant: ComponentVariant?
     public init(id: UUID = UUID(), name: String, root: DesignNode) {
         self.id = id; self.name = name; self.root = root
     }

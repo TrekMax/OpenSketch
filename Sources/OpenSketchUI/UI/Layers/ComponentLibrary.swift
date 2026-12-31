@@ -60,6 +60,7 @@ struct ComponentInspector: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("inspector.component.library")
+            ComponentVariants(session: session)
             if let node = session.selected, node.componentDefinitionID != nil {
                 HStack {
                     if selected != nil {
@@ -206,7 +207,10 @@ private struct ComponentList: View {
     var body: some View {
         let definitions = session.document.componentDefinitions
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = term.isEmpty ? definitions : definitions.filter { $0.name.localizedStandardContains(term) }
+        let matches = term.isEmpty ? definitions : definitions.filter { item in
+            item.name.localizedStandardContains(term) || item.variant?.family.localizedStandardContains(term) == true ||
+            item.variant?.properties.contains(where: { $0.value.localizedStandardContains(term) }) == true
+        }
         let current = session.selectedComponent?.id
         let swap = swapping && current != nil
         if current != nil {
@@ -263,7 +267,8 @@ private struct ComponentList: View {
                         .background(Color(nsColor: EditorPalette.inspectorControl), in: RoundedRectangle(cornerRadius: 6))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.name).lineLimit(1).truncationMode(.middle)
-                        Text(L10n.format("%d 处关联", count)).font(.system(size: 10)).foregroundStyle(.secondary)
+                        let detail = item.variant.map { ([$0.family] + $0.properties.map(\.value)).joined(separator: " · ") }
+                        Text(detail ?? L10n.format("%d 处关联", count)).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
                     }
                     Spacer(minLength: 0)
                     if active { Image(systemName: "checkmark").foregroundStyle(Color(nsColor: EditorPalette.accent)) }
