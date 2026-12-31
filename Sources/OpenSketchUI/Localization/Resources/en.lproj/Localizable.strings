@@ -788,6 +788,7 @@
 "搜索组件" = "Search components";
 "当前文档还没有组件" = "No components in this document";
 "未找到匹配的组件" = "No matching components";
+"保留兼容的覆盖" = "Preserve compatible overrides";
 "保留实例尺寸" = "Preserve instance size";
 "选择本页实例" = "Select Instances on This Page";
 "管理组件" = "Manage Component";

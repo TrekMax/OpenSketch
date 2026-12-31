@@ -58,30 +58,54 @@ extension DesignDocument {
         }
     }
 
-    public mutating func swapComponent(_ nodeID: UUID, to id: UUID, preservingSize: Bool = true) throws {
+    /// An outer component can author local defaults for each nested slot.
+    /// Use that branch until an explicit swap changes the nested definition.
+    private func templateForSwap(_ path: [DesignNode]) -> DesignNode? {
+        var source: DesignNode?
+        for layer in path.reversed() {
+            let parent = source
+            source = layer.componentSourceID.flatMap { slot in
+                parent?.children.first { ($0.componentSourceID ?? $0.id) == slot }
+            }
+            if let id = layer.componentDefinitionID, id != source?.componentDefinitionID {
+                source = componentDefinitions.first { $0.id == id }?.root
+            }
+        }
+        return source
+    }
+
+    public mutating func swapComponent(_ nodeID: UUID, to id: UUID, preservingSize: Bool = true,
+                                       preservingOverrides: Bool = true,
+                                       fitText: (inout DesignNode) -> Void = { _ in }) throws {
         guard let previous = node(id: nodeID), let oldID = previous.componentDefinitionID else {
             throw DesignSystemEditingError.nodeNotFound
         }
         guard oldID != id else { return }
         let target = componentDefinitions[try componentIndex(id)]
         var owners = Set<UUID>()
+        var path = [previous]
         var cursor = nodeID
-        while let parent = parentID(of: cursor) {
-            if let id = node(id: parent)?.componentDefinitionID { owners.insert(id) }
+        while let parent = parentID(of: cursor), let layer = node(id: parent) {
+            if let id = layer.componentDefinitionID { owners.insert(id) }
+            path.append(layer)
             cursor = parent
         }
         guard !owners.contains(id), canNest(target.root.children, under: owners) else {
             throw DesignSystemEditingError.invalidDefinition
         }
         var replacement = Self.instantiate(target.root)
-        if let family = target.variant?.family,
-           let source = componentDefinitions.first(where: { $0.id == oldID }), source.variant?.family == family {
-            replacement.transferVariantOverrides(from: previous, template: source.root)
+        if preservingOverrides, let source = templateForSwap(path) {
+            owners.insert(id)
+            replacement.transferOverrides(from: previous, template: source, fitText: fitText,
+                                          owners: owners, canCarry: { canNest([$0], under: $1) })
         }
         replacement.id = previous.id
         replacement.componentDefinitionID = id
         // Keep the slot in an outer component when changing its nested instance.
-        if let slot = previous.componentSourceID,
+        if previous.componentSourceID == nil, path.dropFirst().contains(where: { $0.componentDefinitionID != nil }) {
+            // A locally inserted child is not owned by an outer definition yet.
+            replacement.componentSourceID = nil
+        } else if let slot = previous.componentSourceID,
            !componentDefinitions.contains(where: { $0.id == oldID && $0.root.id == slot }) {
             replacement.componentSourceID = slot
         }
@@ -93,18 +117,109 @@ extension DesignDocument {
         replacement.isVisible = previous.isVisible
         replacement.prototypeLink = previous.prototypeLink
         replacement.name = target.name
-        if preservingSize, replacement.frame.size != previous.frame.size {
-            let size = replacement.frame.size
-            if size.width > 0, size.height > 0, previous.frame.width > 0, previous.frame.height > 0,
-               replacement.stackLayout == nil {
-                let scale = CGAffineTransform(scaleX: previous.frame.width / size.width,
-                                              y: previous.frame.height / size.height)
-                replacement.children = replacement.children.map {
+        if preservingSize { replacement.matchInstanceSize(previous.frame.size) }
+        updateNode(id: nodeID) { $0 = replacement }
+    }
+}
+
+extension DesignNode {
+    fileprivate mutating func matchInstanceSize(_ requested: CGSize) {
+        if frame.size != requested {
+            let size = frame.size
+            if size.width > 0, size.height > 0, requested.width > 0, requested.height > 0,
+               stackLayout == nil {
+                let scale = CGAffineTransform(scaleX: requested.width / size.width,
+                                              y: requested.height / size.height)
+                children = children.map {
                     SceneGeometry.settingLocalTransform(SceneGeometry.localTransform(for: $0).concatenating(scale), on: $0)
                 }
             }
-            replacement.frame.size = previous.frame.size
+            frame.size = requested
         }
-        updateNode(id: nodeID) { $0 = replacement }
+    }
+
+    /// Changing a picture through the override panel is distinct from
+    /// replacing the entire paint stack. Keep the new slot's presentation.
+    private mutating func transferPaint(from instance: DesignNode, template: DesignNode) {
+        var reference = template.style
+        var target = style
+        if let image = instance.style.fillPattern?.image, let old = reference.fillPattern, old.image != image {
+            reference.fillPattern?.image = image
+            target.fillPattern?.image = image
+        }
+        if let fills = instance.style.lowerFills, var defaults = reference.lowerFills, fills.count == defaults.count {
+            var replacements = target.lowerFills
+            for i in fills.indices {
+                guard let image = fills[i].pattern?.image, let old = defaults[i].pattern, old.image != image else { continue }
+                defaults[i].pattern?.image = image
+                if replacements?.indices.contains(i) == true { replacements?[i].pattern?.image = image }
+            }
+            reference.lowerFills = defaults
+            target.lowerFills = replacements
+        }
+        if reference == instance.style && instance.sharedStyleID == template.sharedStyleID {
+            style = target
+        } else {
+            style = instance.style
+            sharedStyleID = instance.sharedStyleID
+        }
+    }
+
+    /// Definition clones have different UUIDs. Match slots by parent, name,
+    /// kind and occurrence, and only transfer edits relative to the old source.
+    mutating func transferOverrides(from instance: DesignNode, template: DesignNode,
+                                    fitText: (inout DesignNode) -> Void,
+                                    owners: Set<UUID> = [],
+                                    canCarry: (DesignNode, Set<UUID>) -> Bool = { _, _ in false }) {
+        guard instance.kind == template.kind, kind == instance.kind else { return }
+        if instance.style != template.style || instance.sharedStyleID != template.sharedStyleID {
+            transferPaint(from: instance, template: template)
+        }
+        if instance.isVisible != template.isVisible { isVisible = instance.isVisible }
+        if instance.image != template.image { image = instance.image }
+        if kind == .text {
+            let contentChanged = instance.text != template.text || instance.textRuns != template.textRuns
+            let typeChanged = instance.textStyleID != template.textStyleID || Typography(instance) != Typography(template)
+            if contentChanged {
+                text = instance.text
+                textRuns = instance.textRuns
+            }
+            if typeChanged {
+                Typography(instance).apply(to: &self)
+                textStyleID = instance.textStyleID
+            }
+            if contentChanged || typeChanged { fitText(&self) }
+        }
+        guard !children.isEmpty else { return }
+        struct Slot: Hashable { let name: String; let kind: NodeKind }
+        let live = Dictionary(instance.children.compactMap { node in node.componentSourceID.map { ($0, node) } },
+                              uniquingKeysWith: { first, _ in first })
+        var sources = Dictionary(grouping: template.children.reversed()) { Slot(name: $0.name, kind: $0.kind) }
+        for i in children.indices {
+            let key = Slot(name: children[i].name, kind: children[i].kind)
+            guard let source = sources[key]?.popLast(),
+                  let child = live[source.componentSourceID ?? source.id],
+                  source.componentDefinitionID == children[i].componentDefinitionID else { continue }
+            if source.componentDefinitionID != child.componentDefinitionID {
+                // A local symbol choice travels with a compatible slot, never
+                // into itself or a target with a different default symbol.
+                guard source.componentDefinitionID != nil, child.componentDefinitionID != nil,
+                      canCarry(child, owners) else { continue }
+                let slot = children[i]
+                var copy = child.cloned()
+                copy.componentSourceID = slot.componentSourceID
+                copy.rotation = slot.rotation
+                copy.affineTransform = slot.affineTransform
+                copy.constraints = slot.constraints
+                copy.frame.origin = slot.frame.origin
+                copy.matchInstanceSize(slot.frame.size)
+                children[i] = copy
+                continue
+            }
+            var branch = owners
+            if let id = child.componentDefinitionID { branch.insert(id) }
+            children[i].transferOverrides(from: child, template: source, fitText: fitText,
+                                          owners: branch, canCarry: canCarry)
+        }
     }
 }

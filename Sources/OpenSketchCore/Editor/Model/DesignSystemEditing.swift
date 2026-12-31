@@ -87,7 +87,7 @@ public extension DesignDocument {
 
     /// Publish from an instance. Fields changed locally in other instances are
     /// overrides; untouched fields follow the new definition. IDs stay stable.
-    mutating func publishComponent(from nodeID: UUID) throws {
+    mutating func publishComponent(from nodeID: UUID, fitText: (inout DesignNode) -> Void = { _ in }) throws {
         guard let source = node(id: nodeID), let definitionID = source.componentDefinitionID,
               let index = componentDefinitions.firstIndex(where: { $0.id == definitionID }) else {
             throw DesignSystemEditingError.definitionNotFound
@@ -126,6 +126,9 @@ public extension DesignDocument {
             if !root && instance.componentDefinitionID != old.componentDefinitionID { return instance }
             if !root && old.componentDefinitionID != new.componentDefinitionID {
                 var replacement = Self.instantiate(new)
+                if old.componentDefinitionID != nil, new.componentDefinitionID != nil {
+                    replacement.transferOverrides(from: instance, template: old, fitText: fitText)
+                }
                 replacement.id = instance.id
                 if instance.frame != old.frame { replacement.frame = instance.frame }
                 if instance.rotation != old.rotation { replacement.rotation = instance.rotation }

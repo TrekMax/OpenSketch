@@ -203,6 +203,7 @@ private struct ComponentList: View {
     @State private var query = ""
     @State private var swapping = true
     @State private var preservingSize = true
+    @State private var preservingOverrides = true
 
     var body: some View {
         let definitions = session.document.componentDefinitions
@@ -251,6 +252,8 @@ private struct ComponentList: View {
         if swap {
             Toggle(L10n.text("保留实例尺寸"), isOn: $preservingSize)
                 .accessibilityIdentifier("component.preserveSize")
+            Toggle(L10n.text("保留兼容的覆盖"), isOn: $preservingOverrides)
+                .accessibilityIdentifier("component.preserveOverrides")
         }
     }
 
@@ -259,7 +262,9 @@ private struct ComponentList: View {
         let count = counts[item.id] ?? 0
         return HStack(spacing: 5) {
             Button {
-                let changed = swap ? session.swapComponent(to: item.id, preservingSize: preservingSize) : session.insertComponent(item.id)
+                let changed = swap
+                    ? session.swapComponent(to: item.id, preservingSize: preservingSize, preservingOverrides: preservingOverrides)
+                    : session.insertComponent(item.id)
                 if changed { dismiss() }
             } label: {
                 HStack(spacing: 7) {

@@ -96,10 +96,12 @@ extension EditorSession {
     }
 
     @discardableResult
-    func swapComponent(to definitionID: UUID, preservingSize: Bool = true) -> Bool {
+    func swapComponent(to definitionID: UUID, preservingSize: Bool = true,
+                       preservingOverrides: Bool = true) -> Bool {
         designSystemEdit { candidate in
             guard let node = selected, editable(node.id) else { return }
-            try candidate.swapComponent(node.id, to: definitionID, preservingSize: preservingSize)
+            try candidate.swapComponent(node.id, to: definitionID, preservingSize: preservingSize,
+                                        preservingOverrides: preservingOverrides, fitText: FontWeights.fit)
         }
     }
 
@@ -136,7 +138,7 @@ extension EditorSession {
     func publishComponent() -> Bool {
         designSystemEdit { candidate in
             guard let node = selected, editable(node.id) else { return }
-            try candidate.publishComponent(from: node.id)
+            try candidate.publishComponent(from: node.id, fitText: FontWeights.fit)
         }
     }
 

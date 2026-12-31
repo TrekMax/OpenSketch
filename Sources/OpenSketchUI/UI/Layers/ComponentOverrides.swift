@@ -25,6 +25,7 @@ struct ComponentOverrideButton: View {
 struct ComponentOverrides: View {
     let session: EditorSession
     @State private var query = ""
+    @State private var preservingOverrides = true
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -43,11 +44,15 @@ struct ComponentOverrides: View {
             }
             TextField(L10n.text("搜索图层或文字"), text: $query)
                 .accessibilityIdentifier("component.overrides.search")
+            if rows.contains(where: { $0.layer.componentDefinitionID != nil && $0.id != session.selected?.id }) {
+                Toggle(L10n.text("保留兼容的覆盖"), isOn: $preservingOverrides)
+                    .accessibilityIdentifier("component.override.preserveOverrides")
+            }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     if rows.isEmpty { Text(L10n.text("没有匹配的图层")).foregroundStyle(.secondary) }
                     ForEach(rows) { row in
-                        ComponentOverrideEditor(session: session, row: row)
+                        ComponentOverrideEditor(session: session, row: row, preservingOverrides: preservingOverrides)
                             .disabled(!session.editable(row.id))
                         Divider()
                     }
@@ -61,9 +66,11 @@ struct ComponentOverrides: View {
 private struct ComponentOverrideEditor: View {
     let session: EditorSession
     let row: ComponentOverrideRow
+    let preservingOverrides: Bool
     @State private var draft: String
 
-    init(session: EditorSession, row: ComponentOverrideRow) {
+    init(session: EditorSession, row: ComponentOverrideRow, preservingOverrides: Bool) {
+        self.preservingOverrides = preservingOverrides
         self.session = session
         self.row = row
         self._draft = State(initialValue: row.layer.text)
@@ -99,7 +106,9 @@ private struct ComponentOverrideEditor: View {
             let definitions = session.document.componentDefinitions
             Menu {
                 ForEach(definitions) { item in
-                    Button(item.name) { session.overrideComponent(row.id, with: .nested(item.id)) }
+                    Button(item.name) {
+                        session.overrideComponent(row.id, with: .nested(item.id), preservingOverrides: preservingOverrides)
+                    }
                         .disabled(id == item.id || item.id == session.selectedComponent?.id)
                 }
             } label: {

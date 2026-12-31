@@ -60,7 +60,8 @@ extension EditorSession {
     }
 
     @discardableResult
-    func overrideComponent(_ target: UUID, with change: ComponentOverride) -> Bool {
+    func overrideComponent(_ target: UUID, with change: ComponentOverride,
+                           preservingOverrides: Bool = true) -> Bool {
         designSystemEdit { candidate in
             guard let root = selected, editable(target),
                   let row = componentOverrideRows.first(where: { $0.id == target }) else { return }
@@ -68,7 +69,7 @@ extension EditorSession {
             switch change {
             case .nested(let id):
                 guard root.id != target, layer.componentDefinitionID != nil else { return }
-                try candidate.swapComponent(target, to: id)
+                try candidate.swapComponent(target, to: id, preservingOverrides: preservingOverrides, fitText: FontWeights.fit)
             case .style(let id):
                 try candidate.applySharedStyle(id, to: target)
             case .text(let text):
@@ -92,7 +93,7 @@ extension EditorSession {
             case .reset:
                 guard let source = row.source else { return }
                 if target != root.id, let id = source.componentDefinitionID, layer.componentDefinitionID != id {
-                    try candidate.swapComponent(target, to: id)
+                    try candidate.swapComponent(target, to: id, preservingOverrides: false)
                     // The outer component may already contain authored overrides
                     // on the default nested instance. Restore that subtree.
                     candidate.updateNode(id: target) { node in
