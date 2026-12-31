@@ -62,8 +62,24 @@ extension NativeLayerTree {
             scroll.hasVerticalScroller = true
             scroll.autohidesScrollers = true
             scroll.documentView = tree
+            session.layerBrowser.revealResult = { [weak self] id in self?.revealResult(id) }
             update()
             return scroll
+        }
+
+        private func revealResult(_ id: UUID) {
+            // The search field may receive Return before SwiftUI refreshes the outline.
+            update()
+            guard let tree, let item = items[id] else { return }
+            synchronizing = true
+            defer { synchronizing = false }
+            for parent in session.ancestors(of: id).reversed() {
+                if let row = items[parent.id] { tree.expandItem(row) }
+            }
+            let row = tree.row(forItem: item)
+            guard row >= 0 else { return }
+            tree.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
+            tree.scrollRowToVisible(row)
         }
 
         func update() {

@@ -7,7 +7,7 @@ struct LayerSearchControls: View {
     var body: some View {
         @Bindable var browser = session.layerBrowser
         HStack(spacing: 8) {
-            LayerSearchField(browser: browser).frame(maxWidth: .infinity)
+            LayerSearchField(session: session).frame(maxWidth: .infinity)
             Menu {
                 Picker(L10n.text("按类型过滤"), selection: $browser.search.kind) {
                     ForEach(LayerSearch.Kind.allCases, id: \.self) { kind in
@@ -22,18 +22,42 @@ struct LayerSearchControls: View {
             .help(L10n.text("按类型过滤")).accessibilityIdentifier("layer.filter")
         }
         if browser.search.active {
-            let found = SceneGeometry.traversal(in: session.page).filter(browser.search.matches)
+            let found = browser.search.results(in: session.page)
+            let current = session.selected.flatMap { found.firstIndex(of: $0.id) }
+            let position = current.map { "\($0 + 1)/" } ?? ""
             HStack(spacing: 6) {
-                Text(browser.search.kind.title + " · \(found.count)").lineLimit(1)
-                Spacer()
-                Button(L10n.text("选中结果")) {
-                    session.finishInput?()
-                    session.selection = Set(found.map(\.id))
+                let count = position + String(found.count)
+                ViewThatFits(in: .horizontal) {
+                    Text(browser.search.kind.title + " · " + count).fixedSize()
+                    Text(count)
+                }.monospacedDigit().lineLimit(1).help(browser.search.kind.title)
+                Spacer(minLength: 0)
+                HStack(spacing: 4) {
+                    resultButton(previous: true)
+                    resultButton(previous: false)
                 }.disabled(found.isEmpty)
+                Button {
+                    session.finishInput?()
+                    session.selection = Set(found)
+                } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Text(L10n.text("选中结果")).fixedSize()
+                        Image(systemName: "checkmark.circle")
+                    }
+                }.disabled(found.isEmpty).help(L10n.text("选中结果")).accessibilityLabel(L10n.text("选中结果"))
                 Button { browser.search = LayerSearch() } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).help(L10n.text("清除筛选"))
             }.font(.caption).controlSize(.small)
         }
+    }
+
+    private func resultButton(previous: Bool) -> some View {
+        let title = previous ? L10n.text("上一个结果（⇧↩）") : L10n.text("下一个结果（↩）")
+        return Button { session.moveToLayerSearchResult(previous: previous) } label: {
+            Image(systemName: previous ? "chevron.up" : "chevron.down").frame(width: 14, height: 16)
+        }
+        .buttonStyle(.plain).help(title).accessibilityLabel(title)
+        .accessibilityIdentifier(previous ? "layer.search.previous" : "layer.search.next")
     }
 }
 

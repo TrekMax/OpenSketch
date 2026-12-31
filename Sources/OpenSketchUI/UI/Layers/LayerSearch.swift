@@ -41,6 +41,21 @@ struct LayerSearch: Equatable {
     var kind: Kind = .all
     var active: Bool { !query.isEmpty || kind != .all }
 
+    // Match the outline's parent-first order, reversing siblings at every level.
+    // Ancestors shown only for context must never become navigation targets.
+    func results(in page: DesignPage) -> [UUID] {
+        guard active else { return [] }
+        var ids: [UUID] = []
+        func visit(_ nodes: [DesignNode]) {
+            for node in nodes.reversed() {
+                if matches(node) { ids.append(node.id) }
+                if !node.children.isEmpty { visit(node.children) }
+            }
+        }
+        visit(page.nodes)
+        return ids
+    }
+
     func matches(_ node: DesignNode) -> Bool {
         guard kind.accepts(node) else { return false }
         let terms = query.split(whereSeparator: \.isWhitespace)
@@ -54,15 +69,33 @@ struct LayerSearch: Equatable {
     var search = LayerSearch()
     var batch: LayerRenameRequest?
     @ObservationIgnored weak var field: NSSearchField?
+    @ObservationIgnored var revealResult: ((UUID) -> Void)?
+}
+
+extension EditorSession {
+    func moveToLayerSearchResult(previous: Bool) {
+        guard layerBrowser.search.active else { return }
+        finishInput?()
+        let ids = layerBrowser.search.results(in: page)
+        guard !ids.isEmpty else { return }
+        let current = selected.flatMap { ids.firstIndex(of: $0.id) }
+        let index = previous ? ((current ?? 0) + ids.count - 1) % ids.count : ((current ?? -1) + 1) % ids.count
+        let id = ids[index]
+        selection = [id]
+        layerBrowser.revealResult?(id)
+        centerSelection?()
+    }
 }
 
 struct LayerSearchField: NSViewRepresentable {
-    let browser: LayerBrowser
+    let session: EditorSession
+    private var browser: LayerBrowser { session.layerBrowser }
 
-    func makeCoordinator() -> Coordinator { Coordinator(browser: browser) }
+    func makeCoordinator() -> Coordinator { Coordinator(session: session) }
 
     func makeNSView(context: Context) -> NSSearchField {
         let field = NSSearchField()
+        field.delegate = context.coordinator
         field.target = context.coordinator
         field.action = #selector(Coordinator.changed(_:))
         field.sendsSearchStringImmediately = true
@@ -74,17 +107,29 @@ struct LayerSearchField: NSViewRepresentable {
 
     func updateNSView(_ field: NSSearchField, context: Context) {
         field.placeholderString = L10n.text("搜索图层…")
-        if field.stringValue != browser.search.query { field.stringValue = browser.search.query }
-        if context.coordinator.browser !== browser {
-            context.coordinator.browser.field = nil
-            context.coordinator.browser = browser
+        if field.stringValue != browser.search.query, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
+            field.stringValue = browser.search.query
+        }
+        if context.coordinator.session !== session {
+            context.coordinator.session.layerBrowser.field = nil
+            context.coordinator.session = session
             browser.field = field
         }
     }
 
-    @MainActor final class Coordinator: NSObject {
-        var browser: LayerBrowser
-        init(browser: LayerBrowser) { self.browser = browser }
-        @objc func changed(_ field: NSSearchField) { browser.search.query = field.stringValue }
+    @MainActor final class Coordinator: NSObject, NSSearchFieldDelegate {
+        var session: EditorSession
+        init(session: EditorSession) { self.session = session }
+        @objc func changed(_ field: NSSearchField) { session.layerBrowser.search.query = field.stringValue }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
+            guard !textView.hasMarkedText(), command == #selector(NSResponder.insertNewline(_:)) else { return false }
+            let flags = textView.window?.currentEvent?.modifierFlags ?? NSEvent.modifierFlags
+            guard flags.intersection([.command, .control, .option]).isEmpty else { return false }
+            session.layerBrowser.search.query = textView.string
+            guard session.layerBrowser.search.active else { return false }
+            session.moveToLayerSearchResult(previous: flags.contains(.shift))
+            return true
+        }
     }
 }

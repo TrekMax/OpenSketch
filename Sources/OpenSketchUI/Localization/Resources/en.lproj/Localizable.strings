@@ -847,6 +847,8 @@
 "搜索图层…" = "Search Layers…";
 "按类型过滤" = "Filter by Type";
 "选中结果" = "Select Results";
+"上一个结果（⇧↩）" = "Previous Result (⇧↩)";
+"下一个结果（↩）" = "Next Result (↩)";
 "清除筛选" = "Clear Filters";
 "批量重命名…" = "Rename Layers…";
 "批量重命名" = "Rename Layers";
