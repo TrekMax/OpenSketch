@@ -7,7 +7,7 @@
 
 OpenSketch 是一款开源的 macOS 矢量设计工具。你可以在本地绘制界面、编辑 SVG、复用组件，并导出图片、PDF 或交互式 HTML 原型。
 
-**0.6.0 Beta** · macOS 15+ · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+**0.7.0 Beta** · [本版更新](docs/releases/v0.7.0.md) · macOS 15+ · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/interface-preview-dark.png">
@@ -19,8 +19,9 @@ OpenSketch 是一款开源的 macOS 矢量设计工具。你可以在本地绘�
 | 特性 | 可以做什么 |
 | --- | --- |
 | [SVG 编辑](docs/development/svg-support.md) | 导入静态 SVG，调整路径节点、文字和渐变，再导出为 SVG |
-| [画布与图层](docs/usage.md#画布与图层) | 在预览地图上定位画板，悬停图层查看对应元素，按住 Option 比较间距 |
-| 组件与布局 | 复用组件和共享样式，单独修改实例，用 Stack 和边缘约束控制布局 |
+| [画布与图层](docs/usage.md#画布与图层) | 使用标尺、辅助线和布局网格对齐元素，搜索图层并批量重命名 |
+| 组件与布局 | 切换组件变体、保留实例覆盖，拖动图层调整 Stack 排列和嵌套 |
+| 图片与主题 | 双击图片裁剪或调色，用颜色和数值变量切换设计主题，导出 JSON 和 CSS |
 | 矢量绘图 | 用钢笔绘制曲线，编辑贝塞尔控制柄，叠加多层填充和阴影 |
 | 导出与交付 | 导出 PNG、JPEG、SVG、PDF，批量打包切片，生成离线交互式 HTML 原型 |
 | [文档恢复](docs/usage.md#保存与恢复) | 自动保留本地草稿，异常退出后恢复编辑，也可打开上一次保存的副本 |

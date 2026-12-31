@@ -71,6 +71,21 @@ import OpenSketchCore
         #expect(PluginManagerModel(directory: root).operationReview.audit.count == 4)
     }
 
+    @Test func mcpAndReadmeMatchApplicationReleaseVersion() throws {
+        let root = try TestPaths.repositoryRoot()
+        let data = try Data(contentsOf: root.appendingPathComponent("Resources/Info.plist"))
+        let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        let version = try #require(plist?["CFBundleShortVersionString"] as? String)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let reply = try LocalMCPServer().dispatch(method: "initialize", params: [:],
+                                                  model: PluginManagerModel(directory: directory))
+        let server = try #require(reply["serverInfo"] as? [String: String])
+        #expect(server["version"] == version)
+        let readme = try String(contentsOf: root.appendingPathComponent("README.md"), encoding: .utf8)
+        #expect(readme.contains("**\(version) Beta**"))
+    }
+
     @Test func mcpQueryProposeAndApprovalStatusUseActiveSession() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
