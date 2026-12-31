@@ -837,3 +837,10 @@
 "边距" = "Margin";
 "槽宽" = "Gutter";
 "请减小边距或槽宽" = "Reduce the margin or gutter";
+"插入图像…" = "Insert Image…";
+"拖动边缘裁剪，回车确认，Esc 取消" = "Drag the edges to crop. Return applies, Esc cancels.";
+"完成裁剪" = "Done";
+"裁剪图像" = "Crop";
+"替换图像…" = "Replace…";
+"还原图像和裁剪" = "Reset image and crop";
+"对比度" = "Contrast";

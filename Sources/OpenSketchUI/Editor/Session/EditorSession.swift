@@ -53,6 +53,8 @@ struct PathInspectorState: Equatable {
     var pageID: UUID {
         willSet {
             if newValue != pageID {
+                if imageCrop != nil { imageCrop = nil }
+                if let photoGesture { editPhoto(photoGesture, tracking: false) }
                 finishStyleDrag(cancel: true)
                 finishGradientEdit(cancel: true)
                 shadowSelection = nil
@@ -88,6 +90,8 @@ struct PathInspectorState: Equatable {
     var selection: Set<UUID> = [] {
         willSet {
             if newValue != selection {
+                if imageCrop != nil { imageCrop = nil }
+                if let photoGesture { editPhoto(photoGesture, tracking: false) }
                 finishStyleDrag(cancel: true)
                 finishGradientEdit(cancel: true)
                 shadowSelection = nil
@@ -106,6 +110,12 @@ struct PathInspectorState: Equatable {
     }
     var textSelectionFormat: TextSelectionFormat?
     @ObservationIgnored var formatSelection: ((TextFormatAction) -> Void)?
+    var imageCrop: CanvasImageCrop? {
+        didSet { if oldValue != nil || imageCrop != nil { invalidateArrangement?() } }
+    }
+    @ObservationIgnored var photoCenter: (() -> CGPoint)?
+    @ObservationIgnored var focusPhotoCanvas: (() -> Void)?
+    @ObservationIgnored var photoGesture: UUID?
     var exportOptions = ExportOptions()
     var sketchReport = ""
     var svgImportDiagnostics: [SVGImportDiagnostic] = []
@@ -114,6 +124,8 @@ struct PathInspectorState: Equatable {
     var tool: EditorTool = .select {
         didSet {
             if oldValue != tool {
+                if imageCrop != nil { imageCrop = nil }
+                if let photoGesture { editPhoto(photoGesture, tracking: false) }
                 if shadowSelection != nil {
                     finishStyleDrag(cancel: true)
                     shadowSelection = nil
@@ -221,6 +233,8 @@ struct PathInspectorState: Equatable {
     var finishInput: (() -> Void)? {
         get {
             { [weak self] in
+                if self?.imageCrop != nil { self?.imageCrop = nil }
+                if let id = self?.photoGesture { self?.editPhoto(id, tracking: false) }
                 self?.sidebarLayerDrag = nil
                 self?.finishSidebarRename()
                 self?.finishInspectorInput()

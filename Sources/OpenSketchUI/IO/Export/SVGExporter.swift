@@ -162,7 +162,8 @@ import OpenSketchCore
 
     private static func shape(for node: DesignNode) -> String? {
         let rect = CGRect(origin: .zero, size: node.frame.size)
-        if let image = node.image {
+        if let source = node.image {
+            guard let image = CanvasRenderer.visibleBitmap(source) else { return nil }
             let size=image.viewportSize ?? rect.size
             let transform=image.transform.map{" transform=\"matrix(\($0.map{number($0)}.joined(separator:" ")))\""} ?? ""
             return "<image width=\"\(number(size.width))\" height=\"\(number(size.height))\"\(transform) preserveAspectRatio=\"\(escape(image.preserveAspectRatio))\" href=\"data:\(image.mimeType);base64,\(image.data.base64EncodedString())\"/>"

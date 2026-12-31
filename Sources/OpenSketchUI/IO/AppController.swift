@@ -132,6 +132,7 @@ import OpenSketchCore
         add(file, L10n.text("在访达中显示"), #selector(revealDocument(_:)))
         file.addItem(.separator())
         add(file, L10n.text("导入 Sketch…"), #selector(chooseSketch(_:)))
+        add(file, L10n.text("插入图像…"), #selector(insertPhoto(_:)), "i", shift: true)
         add(file, L10n.text("导入 SVG…"), #selector(importSVG(_:)))
         add(file, L10n.text("检查 Sketch 元数据…"), #selector(inspectSketch(_:)))
         let exports = NSMenu(title: L10n.text("导出"))

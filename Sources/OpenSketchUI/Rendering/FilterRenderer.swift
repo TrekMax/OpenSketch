@@ -43,6 +43,7 @@ import OpenSketchCore
 
         // Instances often share the same PNG. Cache by bytes, never the
         // layer ID, so replacing an image invalidates it immediately.
+        var photo: (source: EmbeddedImage, output: CGImage)?
         private(set) var decoded: [Data: CGImage] = [:]
         private var byteCount = 0
 

@@ -44,6 +44,8 @@ extension AppController {
         queueOpen(panel.urls)
     }
 
+    @objc func insertPhoto(_ sender: Any?) { session.choosePhoto() }
+
     @objc func importSVG(_ sender: Any?) {
         finishDocumentInput()
         let panel = NSOpenPanel()

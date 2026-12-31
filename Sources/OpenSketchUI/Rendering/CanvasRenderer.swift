@@ -175,7 +175,7 @@ extension NodeStyle {
         }
     }
 
-    static func decoded(_ image: EmbeddedImage, cache: FilterRenderer.Cache?, immediately: Bool = false) -> CGImage? {
+    static func originalBitmap(_ image: EmbeddedImage, cache: FilterRenderer.Cache?, immediately: Bool = false) -> CGImage? {
         if let hit = cache?.decoded[image.data], hit.width == Int(image.pixelSize.width),
            hit.height == Int(image.pixelSize.height) { return hit }
         let options = immediately ? [kCGImageSourceShouldCacheImmediately: true] as CFDictionary : nil

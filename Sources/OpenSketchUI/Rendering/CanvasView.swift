@@ -76,12 +76,17 @@ struct CanvasHost: NSViewRepresentable {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        guard sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?.contains(where: { ($0 as? URL)?.pathExtension.lowercased() == "svg" }) == true else { return [] }
+        guard sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?.contains(where: { ["svg", "png", "jpg", "jpeg"].contains(($0 as? URL)?.pathExtension.lowercased() ?? "") }) == true else { return [] }
         return .copy
     }
     override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { draggingEntered(sender) != [] }
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        guard let url = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?.compactMap({ $0 as? URL }).first(where: { $0.pathExtension.lowercased() == "svg" }) else { return false }
+        guard let url = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])?.compactMap({ $0 as? URL }).first(where: { ["svg", "png", "jpg", "jpeg"].contains($0.pathExtension.lowercased()) }) else { return false }
+        if url.pathExtension.lowercased() != "svg" {
+            let target = convert(sender.draggingLocation, from: nil).applying(screenTransform.inverted())
+            session.loadPhoto(url, at: target)
+            return true
+        }
         do {
             let data = try SVGImporter.readData(from: url)
             return try session.importSVGData(data, name: url.deletingPathExtension().lastPathComponent)
@@ -102,6 +107,11 @@ struct CanvasHost: NSViewRepresentable {
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow,
             .mouseMoved, .mouseEnteredAndExited], owner: self, userInfo: nil))
         setAccessibilityIdentifier("editor.canvas"); setAccessibilityLabel(L10n.text("设计画布"))
+        session.photoCenter = { [weak self] in
+            guard let self else { return .zero }
+            return CGPoint(x: self.bounds.midX, y: self.bounds.midY).applying(self.screenTransform.inverted())
+        }
+        session.focusPhotoCanvas = { [weak self] in self?.window?.makeFirstResponder(self) }
         session.invalidateArrangement = { [weak self] in self?.invalidateArrangement() }
         session.finishInput = { [weak self] in
             self?.rulerDrag = nil
@@ -430,6 +440,11 @@ struct CanvasHost: NSViewRepresentable {
         c.saveGState()
         c.translateBy(x: key.pan.x, y: key.pan.y)
         c.scaleBy(x: session.zoom, y: session.zoom)
+        if let crop = session.imageCrop {
+            crop.draw(in: c, zoom: session.zoom)
+            c.restoreGState()
+            return
+        }
         textOverlay?.draw(in: c)
         drawLayoutGrids(in: c, page: key.page, dirty: dirtyRect)
         if showsPixelGrid { drawPixelGrid(in: c) }
@@ -496,6 +511,11 @@ struct CanvasHost: NSViewRepresentable {
         return session.layerMenu(target: target, hit: pair?.0, owner: self)
     }
     override func mouseDown(with event: NSEvent) {
+        if let crop = session.imageCrop {
+            window?.makeFirstResponder(self)
+            if event.clickCount >= 2 || !crop.begin(world(event), zoom: session.zoom) { session.finishImageCrop(apply: true) }
+            return
+        }
         if offsetPreview != nil { window?.makeFirstResponder(self); return }
         clearHover()
         if beginRuler(event) { return }
@@ -589,6 +609,11 @@ struct CanvasHost: NSViewRepresentable {
                 } else if !session.selection.contains(target) {
                     session.selection = [target]
                 }
+                if event.clickCount == 2, session.node(hit)?.image != nil {
+                    start = nil
+                    session.beginImageCrop(hit)
+                    return
+                }
                 if event.clickCount == 2, session.node(hit)?.kind == .path {
                     beginPathEditing(hit, at: p, insert: event.modifierFlags.contains(.option))
                     return
@@ -619,6 +644,7 @@ struct CanvasHost: NSViewRepresentable {
     }
     override func mouseDragged(with event: NSEvent) {
         if rulerDrag != nil { trackRuler(event); return }
+        if let crop = session.imageCrop { crop.move(world(event)); needsDisplay = true; return }
         if zoomTool != nil { adjustZoomMarquee(event); return }
         let p = world(event)
         if pen != nil {
@@ -697,6 +723,7 @@ struct CanvasHost: NSViewRepresentable {
     }
     override func mouseUp(with event: NSEvent) {
         if rulerDrag != nil { trackRuler(event, finish: true); return }
+        if let crop = session.imageCrop { crop.end(); return }
         if zoomTool != nil { finishZoomTool(event); return }
         if pathEdit != nil {
             if pathEdit?.marquee != nil {
@@ -718,6 +745,11 @@ struct CanvasHost: NSViewRepresentable {
         }
         if event.keyCode == 15, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .control {
             if !event.isARepeat { session.showsRulers.toggle(); rulerDrag = nil; needsDisplay = true }
+            return
+        }
+        if session.imageCrop != nil {
+            if event.keyCode == 53 { session.finishImageCrop(apply: false) }
+            if event.keyCode == 36 || event.keyCode == 76 { session.finishImageCrop(apply: true) }
             return
         }
         if offsetPreview != nil {

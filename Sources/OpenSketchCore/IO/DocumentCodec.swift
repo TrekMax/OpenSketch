@@ -318,7 +318,7 @@ public enum DocumentCodec {
             }
         }
         func validateImage(_ image: EmbeddedImage) throws {
-            guard image.data.count <= 8 * 1024 * 1024, ["image/png", "image/jpeg"].contains(image.mimeType),
+            guard image.adjustment?.isValid != false, image.data.count <= 8 * 1024 * 1024, ["image/png", "image/jpeg"].contains(image.mimeType),
                   image.pixelSize.width > 0, image.pixelSize.height > 0,
                   image.pixelSize.width * image.pixelSize.height <= 16_000_000 else { throw DocumentCodecError.invalidContent("image") }
             try images.account(image.data, share: !document.componentDefinitions.isEmpty || !document.sharedStyles.isEmpty)

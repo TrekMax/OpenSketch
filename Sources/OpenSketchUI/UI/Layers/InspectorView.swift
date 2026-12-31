@@ -112,6 +112,7 @@ struct InspectorView: View {
                         Color.clear.frame(maxWidth: .infinity).frame(height: 26)
                     }
                 }
+                if node.image != nil { PhotoInspector(session: session, node: node) }
                 if let sizeNotice {
                     Text(sizeNotice).font(.caption).foregroundStyle(.secondary)
                 }
