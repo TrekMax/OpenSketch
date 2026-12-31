@@ -787,3 +787,8 @@
 "保留实例尺寸" = "Preserve instance size";
 "选择本页实例" = "Select Instances on This Page";
 "管理组件" = "Manage Component";
+"插入所选容器" = "Insert into Selected Container";
+"编辑实例覆盖" = "Edit Overrides";
+"搜索图层或文字" = "Search layers or text";
+"替换图像" = "Replace Image";
+"没有匹配的图层" = "No matching layers";

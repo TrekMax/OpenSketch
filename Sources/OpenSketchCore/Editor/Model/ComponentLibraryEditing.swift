@@ -64,6 +64,15 @@ extension DesignDocument {
         }
         guard oldID != id else { return }
         let target = componentDefinitions[try componentIndex(id)]
+        var owners = Set<UUID>()
+        var cursor = nodeID
+        while let parent = parentID(of: cursor) {
+            if let id = node(id: parent)?.componentDefinitionID { owners.insert(id) }
+            cursor = parent
+        }
+        guard !owners.contains(id), canNest(target.root.children, under: owners) else {
+            throw DesignSystemEditingError.invalidDefinition
+        }
         var replacement = Self.instantiate(target.root)
         replacement.id = previous.id
         replacement.componentDefinitionID = id

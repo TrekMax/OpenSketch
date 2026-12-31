@@ -75,6 +75,7 @@ struct ComponentInspector: View {
                         .help(L10n.text("分离组件实例"))
                         .accessibilityIdentifier("inspector.component.detach")
                 }.buttonStyle(.link)
+                if selected != nil { ComponentOverrideButton(session: session) }
             }
         }
         .disabled(!session.canEditComponents)
@@ -272,6 +273,12 @@ private struct ComponentList: View {
             .disabled(swap && active)
             .accessibilityIdentifier("component.item." + item.id.uuidString)
             Menu {
+                if let parent = session.selected, parent.kind == .group || parent.kind == .frame, !active {
+                    Button(L10n.text("插入所选容器")) {
+                        if session.insertNestedComponent(item.id) { dismiss() }
+                    }.disabled(!session.editable(parent.id))
+                    Divider()
+                }
                 Button(L10n.text("重命名")) { route = .rename(item.id) }
                 Button(L10n.text("创建副本")) { route = .duplicate(item.id) }
                 Divider()
