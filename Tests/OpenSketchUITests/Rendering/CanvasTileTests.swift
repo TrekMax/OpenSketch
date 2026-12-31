@@ -12,6 +12,9 @@ import OpenSketchCore
         }
         let (session, view, window) = CanvasNavigationTests().host(nodes)
         defer { window.contentView = nil; window.close() }
+        // Keep the window for preview workers, but only draw into the 2× bitmap below.
+        // AppKit can otherwise repaint at 1× during an await and replace the cache.
+        view.isHidden = true
         view.travel.executable = CanvasWorkerTests.executable
         session.pan = CGPoint(x: 20, y: 12)
         session.zoom = CGFloat(zoom)
@@ -28,6 +31,7 @@ import OpenSketchCore
         _ = pixels()
         let deadline = ContinuousClock.now + .seconds(15)
         while view.travel.isPending && .now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(view.lastArtworkKey?.scale == 2)
         try #require(view.travel.isReady)
         if zoom == 1 {
             #expect(view.travel.tiles == nil, "The native page fits without a second copy")
@@ -42,6 +46,7 @@ import OpenSketchCore
             try await Task.sleep(for: .milliseconds(10))
         }
         try await Task.sleep(for: .milliseconds(220))
+        #expect(view.lastArtworkKey?.scale == 2)
         let result = pixels()
         #expect(view.artwork.retainedBytes == first, "Settled, prefetched pixels should not require a full new surface")
         if let tiles = view.travel.tiles {
