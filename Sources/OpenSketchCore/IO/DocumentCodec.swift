@@ -553,6 +553,10 @@ public enum DocumentCodec {
         for page in document.pages {
             try unique(page.id)
             try string(page.name)
+            if let guides = page.rulerGuides {
+                guard guides.count <= RulerGuide.limit else { throw DocumentCodecError.limitExceeded("rulerGuides") }
+                for guide in guides { try number(guide.position, in: -1e9...1e9, field: "guidePosition") }
+            }
             try number(page.size.width, in: 0.1...1e7, field: "pageSize")
             try number(page.size.height, in: 0.1...1e7, field: "pageSize")
             try validateNodes(page.nodes, depth: 1)

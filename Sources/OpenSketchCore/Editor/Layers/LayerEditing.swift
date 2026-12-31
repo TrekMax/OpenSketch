@@ -9,7 +9,7 @@ public enum LayerAlignment: String, CaseIterable, Sendable {
     case left, horizontalCenter, right, top, verticalCenter, bottom
 }
 
-public enum LayerAxis: String, CaseIterable, Sendable {
+public enum LayerAxis: String, Codable, CaseIterable, Sendable {
     case horizontal, vertical
 }
 

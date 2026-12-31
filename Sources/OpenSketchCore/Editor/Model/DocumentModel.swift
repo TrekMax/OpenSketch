@@ -650,11 +650,23 @@ public struct SharedStyle: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+/// Axis describes the line itself. A vertical line is located by its page X.
+public struct RulerGuide: Codable, Equatable, Sendable {
+    public static let limit = 4096
+    public var axis: LayerAxis
+    public var position: CGFloat
+    public init(axis: LayerAxis, position: CGFloat) {
+        self.axis = axis
+        self.position = position
+    }
+}
+
 public struct DesignPage: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
     public var size: CGSize
     public var nodes: [DesignNode]
+    public var rulerGuides: [RulerGuide]?
     public init(id: UUID = UUID(), name: String = "页面 1",
                 size: CGSize = CGSize(width: 1440, height: 900), nodes: [DesignNode] = []) {
         self.id = id; self.name = name; self.size = size; self.nodes = nodes

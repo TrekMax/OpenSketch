@@ -48,7 +48,7 @@ extension CanvasView {
             if resizing?.references == nil {
                 var references = PenSnapping()
                 let viewport = bounds.insetBy(dx: -6, dy: -6).applying(screenTransform.inverted())
-                references.prepare(page: before.pages[index], viewport: viewport, excluding: drag.box.roots)
+                references.prepare(page: before.pages[index], viewport: viewport, excluding: drag.box.roots, includeGuides: session.showsRulers)
                 resizing?.references = references
             }
             if let references = resizing?.references {

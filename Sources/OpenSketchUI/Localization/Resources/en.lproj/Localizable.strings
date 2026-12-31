@@ -820,3 +820,7 @@
 "亮度蒙版" = "Luminance Mask";
 "将蒙版内容还原为可编辑图层" = "Restore the mask as editable layers";
 "删除蒙版" = "Delete Mask";
+"显示标尺" = "Show Rulers";
+"锁定辅助线" = "Lock Guides";
+"移除垂直辅助线" = "Remove Vertical Guides";
+"移除水平辅助线" = "Remove Horizontal Guides";

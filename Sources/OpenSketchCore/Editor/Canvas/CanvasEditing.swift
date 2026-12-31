@@ -103,9 +103,10 @@ public enum CanvasEditing {
             } else { container = nil }
         }
 
-        package func snap(_ translation: CGSize, tolerance: CGFloat, lockedAxis: LayerAxis? = nil) -> MovementSnap {
+        package func snap(_ translation: CGSize, tolerance: CGFloat, lockedAxis: LayerAxis? = nil,
+                          includeGuides: Bool = true) -> MovementSnap {
             CanvasEditing.snap(bounds: bounds, references: references, peers: peers, translation: translation,
-                               tolerance: tolerance, lockedAxis: lockedAxis)
+                               tolerance: tolerance, lockedAxis: lockedAxis, lines: includeGuides ? page.rulerGuides ?? [] : [])
         }
 
         package func distances(at translation: CGSize) -> [SnapGuide] {
@@ -129,7 +130,7 @@ public enum CanvasEditing {
     }
 
     private static func snap(bounds: CGRect?, references: [CGRect], peers: [CGRect], translation: CGSize,
-                             tolerance: CGFloat, lockedAxis: LayerAxis?) -> MovementSnap {
+                             tolerance: CGFloat, lockedAxis: LayerAxis?, lines: [RulerGuide]) -> MovementSnap {
         let unchanged = MovementSnap(translation: translation, guides: [])
         guard let bounds, translation.width.isFinite, translation.height.isFinite, tolerance.isFinite, tolerance >= 0 else {
             return unchanged
@@ -138,6 +139,15 @@ public enum CanvasEditing {
         guard finite(moved) else { return unchanged }
         var horizontal: AxisMatch?
         var vertical: AxisMatch?
+        for line in lines {
+            if line.axis == .vertical {
+                match(moving: [moved.minX, moved.midX, moved.maxX], reference: [line.position],
+                      bounds: moved, tolerance: tolerance, best: &horizontal)
+            } else {
+                match(moving: [moved.minY, moved.midY, moved.maxY], reference: [line.position],
+                      bounds: moved, tolerance: tolerance, best: &vertical)
+            }
+        }
         // Strict replacement retains drawing order, reference-anchor order and
         // moving-anchor order when absolute corrections tie.
         for reference in references {

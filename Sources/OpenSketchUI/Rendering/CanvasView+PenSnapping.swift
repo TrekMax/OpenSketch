@@ -46,13 +46,22 @@ struct PenSnapping {
     var indicator: CGPoint?
     private var excluded = Set<UUID>()
 
-    mutating func prepare(page: DesignPage, viewport: CGRect, excluding roots: Set<UUID> = []) {
+    mutating func prepare(page: DesignPage, viewport: CGRect, excluding roots: Set<UUID> = [], includeGuides: Bool = false) {
+        var page = page
+        if !includeGuides { page.rulerGuides = nil }
         guard self.page != page || self.viewport != viewport || excluded != roots else { return }
         excluded = roots
         self.page = page
         self.viewport = viewport
         x.references.removeAll(keepingCapacity: true)
         y.references.removeAll(keepingCapacity: true)
+        for line in page.rulerGuides ?? [] {
+            if line.axis == .vertical {
+                x.references.append(.init(coordinate: line.position, low: viewport.minY, high: viewport.maxY))
+            } else {
+                y.references.append(.init(coordinate: line.position, low: viewport.minX, high: viewport.maxX))
+            }
+        }
         visit(page.nodes, parent: .identity, clip: .infinite)
         x.references.sort { $0.coordinate < $1.coordinate }
         y.references.sort { $0.coordinate < $1.coordinate }
@@ -192,7 +201,7 @@ extension CanvasView {
         if session.snapping {
             let viewport = bounds.insetBy(dx: -6, dy: -6).applying(screenTransform.inverted())
             let page = session.gestureStart?.pages.first(where: { $0.id == session.pageID }) ?? session.page
-            penSnapping.prepare(page: page, viewport: viewport)
+            penSnapping.prepare(page: page, viewport: viewport, includeGuides: session.showsRulers)
         }
         let references = session.snapping ? penSnapping : PenSnapping()
         let draft = session.snapping ? pen?.anchors ?? [] : []

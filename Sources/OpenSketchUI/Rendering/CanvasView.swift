@@ -8,6 +8,7 @@ struct CanvasHost: NSViewRepresentable {
     func makeNSView(context: Context) -> CanvasView { CanvasView(session: session, mapPreferences: .shared) }
     func updateNSView(_ view: CanvasView, context: Context) {
         _ = locale; _ = session.document; _ = session.tool; _ = session.selection; _ = session.zoom; _ = session.grid; _ = session.snapping; _ = session.needsInitialFit
+        _ = session.showsRulers
         view.updatePenCursor()
         if let id = session.pathEditingRequest { session.pathEditingRequest = nil; view.beginPathEditing(id) }
         view.refreshLanguage(); view.refreshCanvas(); view.needsLayout = true
@@ -15,6 +16,7 @@ struct CanvasHost: NSViewRepresentable {
 }
 @MainActor final class CanvasView: NSView, NSTextViewDelegate {
     let session: EditorSession
+    var rulerDrag: RulerDrag?
     var start: CGPoint?
     var creation: UUID?
     private var creationTool: EditorTool?
@@ -101,6 +103,7 @@ struct CanvasHost: NSViewRepresentable {
         setAccessibilityIdentifier("editor.canvas"); setAccessibilityLabel(L10n.text("设计画布"))
         session.invalidateArrangement = { [weak self] in self?.invalidateArrangement() }
         session.finishInput = { [weak self] in
+            self?.rulerDrag = nil
             self?.endLiveZoom()
             self?.cancelZoomTool()
             if self?.penOutline != nil { self?.showPathHover(nil) }
@@ -241,6 +244,7 @@ struct CanvasHost: NSViewRepresentable {
         let pan: CGPoint
         let zoom: CGFloat
         let grid: Bool
+        let lines: [RulerGuide]?
         let selection: Set<UUID>
         let tool: EditorTool
         let language: String
@@ -250,6 +254,7 @@ struct CanvasHost: NSViewRepresentable {
         if let offsetPreview, !offsetPreview.matches(session) { finishPathOffset(apply: false) }
         overview?.update()
         let state = Viewport(pan: session.pan, zoom: session.zoom, grid: session.grid,
+                             lines: session.showsRulers ? session.page.rulerGuides ?? [] : nil,
                              selection: session.selection, tool: session.tool, language: L10n.locale.identifier)
         defer { lastViewport = state }
         let damage = renderCache.update(session.page)
@@ -259,6 +264,7 @@ struct CanvasHost: NSViewRepresentable {
         if !canHover || lastViewport != state || damage?.isNull != true { clearHover() }
         guard lastViewport == state, var damage else { needsDisplay = true; return }
         guard !damage.isNull else { return }
+        if session.showsRulers { invalidateRulerBars() }
         // Inner shadow handles can sit outside every painted pixel. Redraw
         // both their old and new positions even for inspector-only changes.
         if session.shadowSelection != nil { needsDisplay = true; return }
@@ -463,10 +469,12 @@ struct CanvasHost: NSViewRepresentable {
         if session.page.nodes.isEmpty { (L10n.text("开始设计\n选择上方工具，然后在画布中拖动") as NSString).draw(in: CGRect(x: 40, y: 35, width: 340, height: 70), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor.secondaryLabelColor]) }
         drawZoomMarquee(in: c)
         drawTransformBadge()
+        drawRulers(in: c)
     }
     override func menu(for event: NSEvent) -> NSMenu? {
         cancelZoomTool()
         let point = convert(event.locationInWindow, from: nil)
+        if let menu = rulerMenu(at: point) { return menu }
         if let editor, editor.frame.contains(point) { return editor.menu(for: event) }
         guard start == nil, pen == nil, precision == nil, pathEdit == nil else { return nil }
         clearHover()
@@ -483,6 +491,7 @@ struct CanvasHost: NSViewRepresentable {
     override func mouseDown(with event: NSEvent) {
         if offsetPreview != nil { window?.makeFirstResponder(self); return }
         clearHover()
+        if beginRuler(event) { return }
         if zoomTool != nil {
             let origin = convert(event.locationInWindow, from: nil)
             zoomTool = .tracking(origin, origin)
@@ -602,6 +611,7 @@ struct CanvasHost: NSViewRepresentable {
         needsDisplay = true
     }
     override func mouseDragged(with event: NSEvent) {
+        if rulerDrag != nil { trackRuler(event); return }
         if zoomTool != nil { adjustZoomMarquee(event); return }
         let p = world(event)
         if pen != nil {
@@ -679,6 +689,7 @@ struct CanvasHost: NSViewRepresentable {
         finishCreation(tool: tool)
     }
     override func mouseUp(with event: NSEvent) {
+        if rulerDrag != nil { trackRuler(event, finish: true); return }
         if zoomTool != nil { finishZoomTool(event); return }
         if pathEdit != nil {
             if pathEdit?.marquee != nil {
@@ -693,6 +704,11 @@ struct CanvasHost: NSViewRepresentable {
         finishPrecision(); finishGesture(beginTextEditing: true); needsDisplay = true
     }
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53, rulerDrag != nil { rulerDrag = nil; needsDisplay = true; return }
+        if event.keyCode == 15, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .control {
+            if !event.isARepeat { session.showsRulers.toggle(); rulerDrag = nil; needsDisplay = true }
+            return
+        }
         if offsetPreview != nil {
             if event.keyCode == 53 { finishPathOffset(apply: false) }
             if event.keyCode == 36 || event.keyCode == 76 { finishPathOffset(apply: true) }
