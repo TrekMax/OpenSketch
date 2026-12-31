@@ -75,7 +75,7 @@ public enum BooleanLayerEditing {
     /// rounding a rotated or sheared ancestor into the geometry twice.
     package static func outline(of node: DesignNode) throws -> VectorPath {
         let rect = CGRect(origin: .zero, size: node.frame.size)
-        let local: CGPath
+        var local: CGPath
         switch node.kind {
         case .rectangle: local = SceneGeometry.rectanglePath(rect, style: node.style)
         case .ellipse: local = CGPath(ellipseIn: rect, transform: nil)
@@ -83,8 +83,14 @@ public enum BooleanLayerEditing {
             guard BooleanEditing.isClosed(node.path) else { throw BooleanEditingError.openPath }
             try PathEditing.validate(node.path)
             local = SceneGeometry.cgPath(for: node.path)
+            // The clipping and boolean backends use nonzero winding.
+            if node.style.evenOddFill == true { local = local.normalized(using: .evenOdd) }
         default: throw LayerEditError.invalidSelection
         }
+        if let clip = node.clip {
+            local = local.intersection(SceneGeometry.cgPath(for: clip.path))
+        }
+        guard !local.isEmpty else { throw BooleanEditingError.emptyResult }
         var transform = SceneGeometry.localTransform(for: node)
         guard let path = local.copy(using: &transform) else { throw LayerEditError.invalidGeometry }
         return try BooleanEditing.vectorPath(from: path)

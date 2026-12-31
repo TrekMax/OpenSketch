@@ -24,7 +24,8 @@ public enum BooleanEditing {
         for path in paths {
             try PathEditing.validate(path)
             guard isClosed(path) else { throw BooleanEditingError.openPath }
-            guard subpathCount(path) == 1 else { throw BooleanEditingError.unsupportedSubpaths }
+            // validate() disallows a second move before close. Together with
+            // isClosed this also validates every contour of a previous result.
         }
 
         var result = SceneGeometry.cgPath(for: paths[0])
@@ -45,12 +46,6 @@ public enum BooleanEditing {
         guard let last = path.commands.last else { return false }
         if case .close = last { return true }
         return false
-    }
-
-    private static func subpathCount(_ path: VectorPath) -> Int {
-        path.commands.reduce(into: 0) { count, command in
-            if case .move = command { count += 1 }
-        }
     }
 
     static func vectorPath(from path: CGPath) throws -> VectorPath {

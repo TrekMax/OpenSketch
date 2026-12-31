@@ -128,28 +128,35 @@ public enum SceneGeometry {
         return result
     }
 
-    // Reject distant points before building a shape or container's exact dashed outline.
-    /// Keep hit testing geometric. For filtered, grouped or luminance masks
-    /// only the mask region is a safe rejection without rasterizing a stencil.
+    /// A group has no ink of its own unless painted. Its children's alpha
+    /// combines by union, while every nested stencil intersects that union.
     private static func maskAllowsHit(_ mask: NodeMask, at point: CGPoint) -> Bool {
         guard mask.region.contains(point) else { return false }
-        for node in mask.nodes where node.isVisible && node.style.opacity > 0 {
-            guard mask.alphaOnly, node.children.isEmpty, node.filter == nil, node.mask == nil,
-                  node.style.shadows?.isEmpty != false, node.image == nil else { return true }
+        guard mask.alphaOnly else { return true }
+        return stencilContains(mask.nodes, point: point)
+    }
+
+    private static func stencilContains(_ nodes: [DesignNode], point: CGPoint) -> Bool {
+        for node in nodes where node.isVisible && node.style.opacity > 0 {
             let local = point.applying(localTransform(for: node).inverted())
             if let clip = node.clip, !cgPath(for: clip.path).contains(local) { continue }
+            if let nested = node.mask, !maskAllowsHit(nested, at: local) { continue }
+            // Texture alpha, filters and text require rasterization. Avoid
+            // rejecting potentially visible ink for those masks.
+            guard node.filter == nil, node.style.shadows?.isEmpty != false,
+                  node.image == nil, node.kind != .text else { return true }
             let rect = CGRect(origin: .zero, size: node.frame.size)
             let path: CGPath
             switch node.kind {
             case .ellipse: path = CGPath(ellipseIn: rect, transform: nil)
-            case .rectangle: path = rectanglePath(rect, style: node.style)
             case .path: path = cgPath(for: node.path)
-            default: return true
+            default: path = rectanglePath(rect, style: node.style)
             }
-            if node.style.hasVisibleFill && path.contains(local, using: node.style.evenOddFill == true ? .evenOdd : .winding) {
-                return true
-            }
+            let inside = path.contains(local, using: node.style.evenOddFill == true ? .evenOdd : .winding)
+            if inside && node.style.hasVisibleFill { return true }
             if node.style.hasVisibleStroke && strokeHit(local, path: path, style: node.style) { return true }
+            if node.kind == .frame && node.clipsContent && !inside { continue }
+            if !node.children.isEmpty && stencilContains(node.children, point: local) { return true }
         }
         return false
     }
