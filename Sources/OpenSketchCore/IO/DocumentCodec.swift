@@ -321,7 +321,7 @@ public enum DocumentCodec {
             guard image.data.count <= 8 * 1024 * 1024, ["image/png", "image/jpeg"].contains(image.mimeType),
                   image.pixelSize.width > 0, image.pixelSize.height > 0,
                   image.pixelSize.width * image.pixelSize.height <= 16_000_000 else { throw DocumentCodecError.invalidContent("image") }
-            try images.account(image.data, share: !document.componentDefinitions.isEmpty)
+            try images.account(image.data, share: !document.componentDefinitions.isEmpty || !document.sharedStyles.isEmpty)
             try number(image.pixelSize.width, in: 1...16384, field: "imageSize")
             try number(image.pixelSize.height, in: 1...16384, field: "imageSize")
             try string(image.preserveAspectRatio)
@@ -499,7 +499,6 @@ public enum DocumentCodec {
             try validatePaints(shared.style)
             try number(shared.style.opacity, in: 0...1, field: "opacity")
             try number(shared.style.cornerRadius, in: 0...1e7, field: "cornerRadius")
-            try number(shared.style.opacity, in: 0...1, field: "opacity")
         }
         // Templates and editable page nodes have independent, bounded trees.
         nodeCount = 0

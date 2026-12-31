@@ -124,6 +124,7 @@ struct InspectorView: View {
                     }
                 }
                 StyleSectionHeader(session: session)
+                SharedStyleInspector(session: session)
                 HStack(spacing: 8) {
                     blendControl(node)
                     number(.opacity, node: node).frame(width: 82)
@@ -163,12 +164,18 @@ struct InspectorView: View {
                     Text(L10n.text("图层或祖先已锁定 / 隐藏")).foregroundStyle(.secondary)
                 }
                 SVGEffectsInspector(session: session, node: node)
-            } else if let nodes = session.styleSelection {
-                MultiStyleMetrics(session: session, nodes: nodes)
-                MultiPaintControls(session: session, nodes: nodes, stroke: false)
-                MultiPaintControls(session: session, nodes: nodes, stroke: true)
-            } else if session.selection.isEmpty {
-                Text(L10n.text("选择图层以编辑属性")).foregroundStyle(.secondary).padding(.top, 8)
+            } else {
+                if session.selection.isEmpty {
+                    Text(L10n.text("选择图层以编辑属性")).foregroundStyle(.secondary).padding(.top, 8)
+                } else {
+                    StyleSectionHeader(session: session)
+                }
+                SharedStyleInspector(session: session)
+                if let nodes = session.styleSelection {
+                    MultiStyleMetrics(session: session, nodes: nodes)
+                    MultiPaintControls(session: session, nodes: nodes, stroke: false)
+                    MultiPaintControls(session: session, nodes: nodes, stroke: true)
+                }
             }
         }
         .font(.system(size: 11)).controlSize(.small)

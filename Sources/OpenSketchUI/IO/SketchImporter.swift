@@ -18,6 +18,7 @@ final class SketchImporter {
     private let url: URL
     private var archive: SketchArchive?
     private let symbols = SketchSymbolIndex()
+    private var layerStyles: [String: (definition: SharedStyle, value: Object)] = [:]
     private var importantNotices: [String] = []
     private var symbolNotices: [String] = []
     private var images: [String: EmbeddedImage] = [:]
@@ -85,6 +86,7 @@ final class SketchImporter {
                   let key = master["symbolID"] as? String, symbols.masters[key] == nil else { continue }
             _ = try symbols.index(master)
         }
+        let styles = try readLayerStyles(document, sources: sources)
         var pages: [DesignPage] = []
         for (name, layers) in sources {
             let nodes = try siblings(layers) { try expand($0) }
@@ -96,6 +98,7 @@ final class SketchImporter {
             pages.append(DesignPage(name: name, size: size, nodes: nodes))
         }
         var result = DesignDocument(name: url.deletingPathExtension().lastPathComponent, pages: pages)
+        result.sharedStyles = styles
         buildingDefinitions = true
         layerCount = 0
         for master in symbols.ordered {
@@ -112,6 +115,65 @@ final class SketchImporter {
     private func note(_ name: String, _ feature: String) {
         if notices.count < 200 { notices.append("\(name.prefix(100)) · \(feature.prefix(80))") }
         else if notices.count == 200 { notices.append("…") }
+    }
+
+    private func sharedStyleKey(_ item: Object) -> String? {
+        item["sharedStyleID"] as? String ?? (item["style"] as? Object)?["sharedObjectID"] as? String
+    }
+
+    private func readLayerStyles(_ document: Object, sources: [(String, [SketchLayer])]) throws -> [SharedStyle] {
+        guard let objects = (document["layerStyles"] as? Object)?["objects"] as? [Object],
+              !objects.isEmpty else { return [] }
+        guard objects.count <= DocumentCodec.maximumNodeCount else { throw DocumentCodecError.limitExceeded("designSystem") }
+
+        // Radial gradients use the layer's dimensions. Reuse the first linked
+        // layer as the reference size, even when its own paints are overridden.
+        var examples: [String: SketchLayer] = [:]
+        func collect(_ layers: [SketchLayer]) {
+            for layer in layers {
+                if let key = sharedStyleKey(layer.item), examples[key] == nil { examples[key] = layer }
+                collect(layer.children)
+            }
+        }
+        for (_, layers) in sources { collect(layers) }
+
+        var styles: [SharedStyle] = []
+        var names = Set<String>(), suffixes: [String: Int] = [:]
+        for object in objects {
+            guard let key = object["do_objectID"] as? String, !key.isEmpty, layerStyles[key] == nil,
+                  var value = object["value"] as? Object else { continue }
+            let corners = value["corners"] as? Object
+            let includesCorners = corners != nil && corners?["isEnabled"] as? Bool != false && corners?["style"] as? Int != -1
+            if !includesCorners { value.removeValue(forKey: "corners") }
+            let trimmed = (object["name"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let base = trimmed.isEmpty ? "Style" : trimmed
+            let example = examples[key]
+            let container = ["symbolInstance", "symbolMaster", "group", "artboard"].contains(example?.type ?? "")
+            let sample: Object = ["_class": container ? "group" : "rectangle", "name": base, "style": value,
+                                  "frame": example?.item["frame"] ?? ["x": 0.0, "y": 0.0, "width": 100.0, "height": 100.0]]
+            // A stale library asset in an unused style should not throw away
+            // the document. Actual layer data still uses the strict decoder.
+            let node: DesignNode
+            do {
+                guard let decoded = try baseNode(sample) else { continue }
+                node = decoded
+            } catch DocumentCodecError.limitExceeded(let limit) {
+                throw DocumentCodecError.limitExceeded(limit)
+            } catch {
+                note(base, "layerStyle")
+                continue
+            }
+            var name = base
+            let folded = base.lowercased()
+            while !names.insert(name.lowercased()).inserted {
+                suffixes[folded, default: 1] += 1
+                name = "\(base) \(suffixes[folded, default: 2])"
+            }
+            let shared = SharedStyle(name: name, style: node.style, includesCorners: includesCorners)
+            layerStyles[key] = (shared, value)
+            styles.append(shared)
+        }
+        return styles
     }
 
     private func siblings(_ layers: [SketchLayer], expand: (SketchLayer) throws -> DesignNode?) rethrows -> [DesignNode] {
@@ -218,6 +280,17 @@ final class SketchImporter {
         if !instance, !node.children.isEmpty {
             _ = SketchLayout.apply(to: &node, source: layer, instance: false, reflow: scope?.affectsLayout == true)
         }
+        // Apply the instance's style override before its individual fill
+        // overrides. Their indices refer to the replacement paint stack.
+        if let key = fields["layerStyle"] as? String, let shared = layerStyles[key] {
+            fields.removeValue(forKey: "layerStyle")
+            node.sharedStyleID = shared.definition.id
+            node.style = shared.definition.applying(to: node.style)
+            paintSource = layer.item
+            paintSource["style"] = shared.value
+        }
+        if !fields.isEmpty, paintSource["style"] == nil, let key = sharedStyleKey(paintSource),
+           let shared = layerStyles[key] { paintSource["style"] = shared.value }
         if let paints = (paintSource["style"] as? Object)?["fills"] as? [Object] {
             let keys = fields.keys.filter { key in
                 guard key.hasPrefix("color:fill-"), let i = Int(key.dropFirst(11)), paints.indices.contains(i),
@@ -454,7 +527,12 @@ final class SketchImporter {
         paint.strokes = strokes
     }
 
-    private func baseNode(_ item: Object) throws -> DesignNode? {
+    private func baseNode(_ source: Object) throws -> DesignNode? {
+        var item = source
+        let shared = layerStyles.isEmpty ? nil : sharedStyleKey(item).flatMap { layerStyles[$0] }
+        // A local snapshot is complete, including deliberate empty paints.
+        // Decode missing snapshots in the layer's own geometry and text context.
+        if item["style"] == nil, let shared { item["style"] = shared.value }
         let type = item["_class"] as? String ?? "?"
         let name = item["name"] as? String ?? type
         let kind: NodeKind
@@ -522,6 +600,7 @@ final class SketchImporter {
             result.omitsBackgroundOnExport = true
         }
         try installEffects(style, on: &result)
+        result.sharedStyleID = shared?.definition.id
         let flipX = item["isFlippedHorizontal"] as? Bool == true
         let flipY = item["isFlippedVertical"] as? Bool == true
         // Sketch flips the rotated layer. Our local affine is applied

@@ -6,7 +6,7 @@ struct DesignSystemInspector: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(L10n.text("组件与共享样式")).fontWeight(.semibold)
+            Text(L10n.text("组件")).fontWeight(.semibold)
             Menu(L10n.text("插入组件")) {
                 ForEach(session.document.componentDefinitions) { definition in
                     Button(definition.name) { session.insertComponent(definition.id) }
@@ -18,17 +18,6 @@ struct DesignSystemInspector: View {
                     Button(L10n.text("发布组件更新")) { session.designSystemEdit { try $0.publishComponent(from: node.id) } }
                     Button(L10n.text("重置实例覆盖")) { session.designSystemEdit { try $0.resetComponent(node.id) } }
                     Button(L10n.text("分离组件实例")) { session.designSystemEdit { $0.detachComponent(node.id) } }
-                }
-                Button(L10n.text("创建共享样式")) { session.designSystemEdit { _ = try $0.makeSharedStyle(from: node.id, name: node.name) } }
-                Menu(L10n.text("应用共享样式")) {
-                    ForEach(session.document.sharedStyles) { style in
-                        Button(style.name) { session.designSystemEdit { try $0.applySharedStyle(style.id, to: node.id) } }
-                    }
-                }.disabled(session.document.sharedStyles.isEmpty)
-                if let styleID = node.sharedStyleID {
-                    Button(L10n.text("发布样式更新")) { session.designSystemEdit { try $0.publishSharedStyle(from: node.id) } }
-                    Button(L10n.text("重置样式覆盖")) { session.designSystemEdit { try $0.applySharedStyle(styleID, to: node.id) } }
-                    Button(L10n.text("分离共享样式")) { session.update(node.id) { $0.sharedStyleID = nil } }
                 }
                 Divider()
                 Text(L10n.text("响应式约束")).fontWeight(.semibold)

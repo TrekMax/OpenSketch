@@ -596,8 +596,22 @@ public struct SharedStyle: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var name: String
     public var style: NodeStyle
-    public init(id: UUID = UUID(), name: String, style: NodeStyle) {
-        self.id = id; self.name = name; self.style = style
+    public var includesCorners: Bool
+
+    public init(id: UUID = UUID(), name: String, style: NodeStyle, includesCorners: Bool = true) {
+        self.id = id
+        self.name = name
+        self.style = style
+        self.includesCorners = includesCorners
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        style = try c.decode(NodeStyle.self, forKey: .style)
+        // Native styles created before M5.60 always applied the full corner geometry.
+        includesCorners = try c.decodeIfPresent(Bool.self, forKey: .includesCorners) ?? true
     }
 }
 

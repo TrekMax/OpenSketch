@@ -565,11 +565,14 @@ struct PathInspectorState: Equatable {
         } catch { setMessage(.format("无法插入图层：%@", [.error(error)])) }
     }
     // Two windows can contain separate copies of the same native file, down
-    // to the document and variable UUIDs. Only this session owns the binding.
+    // to document, color and style UUIDs. Only this session owns the bindings.
     @ObservationIgnored private(set) var clipboardScope = UUID()
     private struct LinkedLayers: Codable {
         var scope: UUID
         var nodes: [DesignNode]
+        // Stored boolean operands can reuse live IDs. Index references in
+        // traversal order so each pasted override remains independent.
+        var synchronizedLayers: Set<Int>?
     }
     static let layerPasteboardType = NSPasteboard.PasteboardType("org.opensketch.nodes")
     private static func writeLayers(_ data: Data) -> Bool {
@@ -580,9 +583,13 @@ struct PathInspectorState: Equatable {
         guard !selection.isEmpty, selection.allSatisfy({ editable($0) && effectDraftRoot(of: $0) == nil }) else { return false }
         let nodes = detachedSelection()
         guard !nodes.isEmpty, nodes.count == roots.count else { return false }
-        let data = document.colorVariables.isEmpty
-            ? try? JSONEncoder().encode(nodes)
-            : try? JSONEncoder().encode(LinkedLayers(scope: clipboardScope, nodes: nodes))
+        let data: Data?
+        if document.colorVariables.isEmpty && document.sharedStyles.isEmpty {
+            data = try? JSONEncoder().encode(nodes)
+        } else {
+            let payload = LinkedLayers(scope: clipboardScope, nodes: nodes, synchronizedLayers: synchronizedLayerIndices(in: nodes))
+            data = try? JSONEncoder().encode(payload)
+        }
         guard let data, data.count <= DocumentCodec.maximumInputBytes else { return false }
         return write(data)
     }
@@ -601,10 +608,11 @@ struct PathInspectorState: Equatable {
         let linked = try? decoder.decode(LinkedLayers.self, from: data)
         guard let nodes = linked?.nodes ?? (try? decoder.decode([DesignNode].self, from: data)),
               !nodes.isEmpty else { return }
-        let cloned = nodes.map { $0.cloned() }
-        let probe = DesignDocument(pages: [DesignPage(nodes: cloned)])
+        let probe = DesignDocument(pages: [DesignPage(nodes: nodes)])
         guard (try? DocumentCodec.encodeRenderSnapshot(probe)) != nil else { message = "剪贴板内容无效"; return }
-        insert(cloned, preservingBindings: linked?.scope == clipboardScope)
+        let local = linked?.scope == clipboardScope
+        let resolved = resolvingLayerStyles(in: probe, local: local, synchronized: linked?.synchronizedLayers)
+        insert(resolved.map { $0.cloned() }, preservingBindings: local)
     }
     func selectPage(_ id: UUID, extending: Bool = false) {
         guard document.pages.contains(where: { $0.id == id }) else { return }

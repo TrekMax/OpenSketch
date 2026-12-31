@@ -36,7 +36,6 @@ struct MultiStyleMetrics: View {
         let first = nodes.first?.style.compositeBlend ?? .normal
         let common = nodes.allSatisfy { ($0.style.compositeBlend ?? .normal) == first }
         VStack(alignment: .leading, spacing: 10) {
-            StyleSectionHeader(session: session)
             HStack(spacing: 8) {
                 InspectorBlendMenu(mode: common ? first : nil) { mode in
                     session.updateStyleSelection(ids) { $0.style.compositeBlend = mode == .normal ? nil : mode }

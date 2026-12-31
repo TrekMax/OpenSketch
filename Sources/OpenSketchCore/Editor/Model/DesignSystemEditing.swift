@@ -4,6 +4,9 @@ public enum DesignSystemEditingError: Error, Equatable, Sendable {
     case nodeNotFound
     case definitionNotFound
     case styleNotFound
+    case invalidStyleName
+    case duplicateStyleName
+    case invalidStyleReplacement
     case invalidDefinition
 }
 
@@ -35,22 +38,6 @@ public extension DesignDocument {
         if let origin { instance.frame.origin = origin }
         try insertNode(instance, into: pageID)
         return instance
-    }
-
-    @discardableResult
-    mutating func makeSharedStyle(from nodeID: UUID, name: String) throws -> SharedStyle {
-        guard let node = node(id: nodeID), !name.isEmpty else { throw DesignSystemEditingError.nodeNotFound }
-        let shared = SharedStyle(name: name, style: node.style)
-        sharedStyles.append(shared)
-        updateNode(id: nodeID) { $0.sharedStyleID = shared.id }
-        return shared
-    }
-
-    mutating func applySharedStyle(_ styleID: UUID, to nodeID: UUID) throws {
-        guard let style = sharedStyles.first(where: { $0.id == styleID }) else { throw DesignSystemEditingError.styleNotFound }
-        guard updateNode(id: nodeID, { node in node.style = style.style; node.sharedStyleID = style.id }) else {
-            throw DesignSystemEditingError.nodeNotFound
-        }
     }
 
     private static func instantiate(_ template: DesignNode) -> DesignNode {
@@ -102,7 +89,13 @@ public extension DesignDocument {
             func inherit<T: Equatable>(_ key: WritableKeyPath<DesignNode, T>) {
                 if instance[keyPath: key] == old[keyPath: key] { result[keyPath: key] = new[keyPath: key] }
             }
-            inherit(\.style); inherit(\.text); inherit(\.fontName); inherit(\.fontSize); inherit(\.fontWeight)
+            // Appearance and its binding are one override. An explicit local
+            // detach must survive even when the paints still match the master.
+            if instance.sharedStyleID == old.sharedStyleID && instance.style == old.style {
+                result.style = new.style
+                result.sharedStyleID = new.sharedStyleID
+            }
+            inherit(\.text); inherit(\.fontName); inherit(\.fontSize); inherit(\.fontWeight)
             inherit(\.textAlignment); inherit(\.path); inherit(\.stackLayout); inherit(\.constraints)
             inherit(\.textBaseline)
             inherit(\.clipsContent); inherit(\.isVisible); inherit(\.prototypeLink)
@@ -165,20 +158,5 @@ public extension DesignDocument {
             for i in node.children.indices { detach(&node.children[i]) }
         }
         updateNode(id: nodeID) { detach(&$0) }
-    }
-
-    mutating func publishSharedStyle(from nodeID: UUID) throws {
-        guard let source = node(id: nodeID), let index = sharedStyles.firstIndex(where: { $0.id == source.sharedStyleID }) else {
-            throw DesignSystemEditingError.styleNotFound
-        }
-        let old = sharedStyles[index].style
-        sharedStyles[index].style = source.style
-        func visit(_ nodes: inout [DesignNode]) {
-            for i in nodes.indices {
-                if nodes[i].sharedStyleID == source.sharedStyleID, nodes[i].style == old { nodes[i].style = source.style }
-                visit(&nodes[i].children)
-            }
-        }
-        for i in pages.indices { visit(&pages[i].nodes) }
     }
 }
