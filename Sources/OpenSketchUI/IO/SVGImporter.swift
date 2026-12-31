@@ -434,7 +434,7 @@ import OpenSketchCore
             let supported: Set<String> = ["id", "class", "style", "xmlns", "xmlns:xlink", "role", "aria-label", "aria-labelledby", "aria-describedby",
                 "x", "y", "x1", "y1", "x2", "y2", "dx", "dy", "width", "height", "viewBox", "preserveAspectRatio", "transform", "d", "points", "cx", "cy", "r", "rx", "ry",
                 "fill", "stroke", "stroke-width", "color", "opacity", "fill-opacity", "stroke-opacity", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "fill-rule",
-                "font-family", "font-weight", "font-size", "text-anchor", "xml:space", "dominant-baseline", "alignment-baseline", "direction", "writing-mode", "rotate", "startOffset", "textLength", "lengthAdjust", "visibility",
+                "font-family", "font-weight", "font-size", "letter-spacing", "text-anchor", "xml:space", "dominant-baseline", "alignment-baseline", "direction", "writing-mode", "rotate", "startOffset", "textLength", "lengthAdjust", "visibility",
                 "clip-path", "mask", "filter", "display", "mix-blend-mode", "vector-effect", "overflow", "href", "xlink:href"]
             for key in values.keys.sorted() where !supported.contains(key) && !key.hasPrefix("data-") && !key.hasPrefix("--") && !key.hasPrefix("aria-") {
                 warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: key, line: parser.lineNumber)
@@ -452,6 +452,13 @@ import OpenSketchCore
             }
             if let raw = values["font-weight"], raw != "inherit", weight(raw, parent: 400) == nil {
                 warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: "font-weight", line: parser.lineNumber)
+            }
+            if let raw = values["letter-spacing"], raw != "inherit" {
+                let parent = pendingText?.attributes ?? styleContexts.last ?? [:]
+                let style = inheritedStyle(attributes, parent: parent)
+                if resolvedLetterSpacing(raw, style: style) == nil {
+                    warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: "letter-spacing", line: parser.lineNumber)
+                }
             }
             if let families = values["font-family"], resolveFont(families, size: 12) == nil {
                 warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: "font-family", line: parser.lineNumber)
@@ -493,6 +500,15 @@ import OpenSketchCore
             }
         }
 
+        private func resolvedLetterSpacing(_ raw: String, style: [String: String]) -> String? {
+            if raw == "normal" || raw == "initial" { return "normal" }
+            let size = Double(style["font-size"] ?? "") ?? 24
+            guard !raw.hasSuffix("%"), (0.1...1e5).contains(size),
+                  let value = try? relativeLength(raw, reference: size, fontSize: size, family: style["font-family"]),
+                  TextRun.characterSpacingRange.contains(value) else { return nil }
+            return String(value)
+        }
+
         private func inheritedStyle(_ attributes: [String: String], parent: [String: String]) -> [String: String] {
             var result = parent
             let values = merged(attributes)
@@ -507,6 +523,11 @@ import OpenSketchCore
                 let parentSize = Double(parent["font-size"] ?? "") ?? 24
                 if let size = try? relativeLength(raw, reference: parentSize, fontSize: parentSize, family: parent["font-family"]) { result["font-size"] = String(size) }
                 else { result["font-size"] = raw }
+            }
+            // Descendants inherit a computed length even when their font size changes.
+            if let raw = values["letter-spacing"], raw != "inherit",
+               let spacing = resolvedLetterSpacing(raw, style: result) {
+                result["letter-spacing"] = spacing
             }
             return result
         }
@@ -597,6 +618,7 @@ import OpenSketchCore
                                       fontName: resolveFont(values["font-family"] ?? "Helvetica Neue", size: fontSize)?.fontName ?? NSFont.systemFont(ofSize: fontSize).fontName,
                                       fontSize: length("font-size", in: values, default: 24))
                 text.fontWeight = values["font-weight"].flatMap(Int.init)
+                text.characterSpacing = values["letter-spacing"].flatMap(Double.init)
                 text.isVisible = !["hidden", "collapse"].contains(values["visibility"] ?? "")
                 return text
             default: return nil

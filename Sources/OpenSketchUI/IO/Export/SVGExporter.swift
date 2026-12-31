@@ -341,6 +341,7 @@ import OpenSketchCore
             var attributes = ""
             if let font = run.fontName { attributes += " font-family=\"\(escape(font))\"" }
             if let size = run.fontSize { attributes += " font-size=\"\(number(size))\"" }
+            if let spacing = run.characterSpacing { attributes += " letter-spacing=\"\(number(spacing))\"" }
             if let ink = run.color {
                 attributes += " fill=\"\(color(ink))\" fill-opacity=\"\(number(ink.alpha))\""
             }

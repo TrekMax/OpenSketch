@@ -22,6 +22,59 @@ import OpenSketchCore
         #expect(abs(node.frame.width - bounds[2]) < 1)
         #expect(abs(node.frame.minY + (node.textBaseline ?? 0) - 60) < 0.01)
     }
+    @Test func svgLetterSpacingFollowsParentComputedValueAndSpanOverrides() throws {
+        let source = #"<svg><style>.tight {letter-spacing:-1.5px}</style><g font-size="20" letter-spacing="0.1em"><text x="0" y="25" font-size="12">A<tspan font-size="32">B</tspan><tspan class="tight">C</tspan><tspan style="letter-spacing:normal">D</tspan><tspan letter-spacing="0">E</tspan>F</text></g></svg>"#
+        let result = try SVGImporter.importDocument(data: Data(source.utf8), name: "Letters")
+        #expect(!result.diagnostics.contains { $0.feature == "letter-spacing" })
+        let runs = SceneGeometry.traversal(in: result.document.pages[0]).filter { $0.kind == .text }
+        #expect(runs.map(\.characterSpacing) == [2, 2, -1.5, nil, 0, 2] as [Double?])
+        for (current, next) in zip(runs, runs.dropFirst()) {
+            #expect(abs(next.frame.minX - current.frame.maxX) < 0.01)
+        }
+    }
+
+    @Test func spacingSurvivesTrimmingAnchoringAndUniformTransforms() throws {
+        let source = #"<svg><text font-family="Helvetica" font-size="20" x="100" y="25" text-anchor="end">88</text><text font-family="Helvetica" font-size="20" x="100" y="60" letter-spacing="3" text-anchor="end">88   </text><text transform="scale(2)" letter-spacing="3" y="90">8</text></svg>"#
+        let result = try SVGImporter.importDocument(data: Data(source.utf8), name: "Anchors")
+        let texts = result.document.pages[0].nodes
+        try #require(texts.count == 3)
+        #expect(texts[1].text == "88")
+        #expect(abs(texts[1].frame.maxX - 100) < 0.01)
+        #expect(abs(texts[1].frame.width - texts[0].frame.width - 6) < 0.1)
+        #expect(texts[2].characterSpacing == 6)
+        let data = try SVGExporter.data(page: result.document.pages[0], bounds: CGRect(x: 0, y: 0, width: 260, height: 250))
+        let again = try SVGImporter.importDocument(data: data, name: "Again")
+        let restored = SceneGeometry.traversal(in: again.document.pages[0]).filter { $0.kind == .text }
+        #expect(restored.map(\.characterSpacing) == [nil, 3, 6] as [Double?])
+    }
+
+    @Test func invalidLetterSpacingIsDiagnosedAndKeepsInheritedValue() throws {
+        let source = #"<svg><g letter-spacing="2px"><text letter-spacing="bogus">A</text></g></svg>"#
+        let result = try SVGImporter.importDocument(data: Data(source.utf8), name: "Invalid")
+        #expect(result.diagnostics.contains { $0.feature == "letter-spacing" })
+        let label = SceneGeometry.traversal(in: result.document.pages[0]).first { $0.kind == .text }
+        #expect(label?.characterSpacing == 2)
+    }
+
+    @Test func richLetterSpacingExportsExplicitZeroAndPreservesUnstyledGaps() throws {
+        var node = DesignNode(kind: .text, frame: CGRect(x: 0, y: 0, width: 200, height: 40),
+                              style: .init(fill: .black), text: "A😀B字C")
+        node.characterSpacing = 3
+        node.textRuns = [
+            TextRun(range: NSRange(location: 1, length: 2), characterSpacing: 0),
+            TextRun(range: NSRange(location: 4, length: 1), characterSpacing: -1.25)
+        ]
+        let page = DesignPage(nodes: [node])
+        let svg = try SVGExporter.data(page: page, bounds: node.frame)
+        let xml = String(decoding: svg, as: UTF8.self)
+        #expect(xml.contains(#"<tspan letter-spacing="0">😀</tspan>"#))
+        #expect(xml.contains(#"<tspan letter-spacing="-1.25">字</tspan>"#))
+        let imported = try SVGImporter.importDocument(data: svg, name: "Tracking")
+        let spans = SceneGeometry.traversal(in: imported.document.pages[0]).filter { $0.kind == .text }
+        #expect(spans.map(\.text) == ["A", "😀", "B", "字", "C"])
+        #expect(spans.map(\.characterSpacing) == [3, 0, 3, -1.25, 3] as [Double?])
+    }
+
     @Test func textUsesAlphabeticBaselineFontFamilyAndAnchor() throws {
         let source = #"<svg width="200" height="100"><text x="100" y="60" font-family="Helvetica" font-size="20" text-anchor="middle">Hello</text></svg>"#
         let result = try SVGImporter.importDocument(data: Data(source.utf8), name: "Text")

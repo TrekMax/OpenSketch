@@ -73,6 +73,13 @@ import OpenSketchCore
     func append(_ text: String) { if !scopes.isEmpty { scopes[scopes.count - 1].buffer += text } }
     func end() { flush(); _ = scopes.popLast() }
 
+    private func advance(of node: DesignNode, font: NSFont) -> Double {
+        var attributes: [NSAttributedString.Key: Any] = [.font: font]
+        if let spacing = node.characterSpacing { attributes[.kern] = spacing }
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: node.text, attributes: attributes))
+        return CTLineGetTypographicBounds(line, nil, nil, nil)
+    }
+
     private func flush() {
         guard var scope = scopes.last, !scope.buffer.isEmpty else { return }
         scopes[scopes.count - 1].buffer = ""
@@ -102,8 +109,7 @@ import OpenSketchCore
                 }
                 var node = scope.node; node.text = String(character); node.id = UUID()
                 let font = FontWeights.font(node)
-                let line = CTLineCreateWithAttributedString(NSAttributedString(string: node.text, attributes: [.font: font]))
-                let advance = CTLineGetTypographicBounds(line,nil,nil,nil)
+                let advance = advance(of: node, font: font)
                 var origin = cursor, angle = position("rotate") ?? 0
                 if let path = scope.path {
                     guard let (p,a) = path.location(at: cursor.x + advance/2) else {
@@ -120,7 +126,7 @@ import OpenSketchCore
                 node.frame.origin.x += origin.x-rotated.x;node.frame.origin.y += origin.y-rotated.y
                 resolvePaint?(&node, scope.attributes)
                 nodes.append(node);runOpacity.append(scopes.dropFirst().reduce(1){$0*$1.node.style.opacity});preservesSpace.append(true)
-                if vertical {cursor.y += node.fontSize} else {cursor.x += advance}
+                if vertical {cursor.y += node.fontSize + (node.characterSpacing ?? 0)} else {cursor.x += advance}
                 for index in scopes.indices { scopes[index].index += 1 }
             }
             return
@@ -128,8 +134,7 @@ import OpenSketchCore
         scope.node.text = text
         scope.node.id = UUID()
         let font = FontWeights.font(scope.node)
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
-        let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
+        let advance = advance(of: scope.node, font: font)
         let baseline = scope.attributes["alignment-baseline"] ?? scope.attributes["dominant-baseline"] ?? "alphabetic"
         let shift: Double = switch baseline {
         case "middle": font.xHeight / 2
@@ -159,8 +164,7 @@ import OpenSketchCore
             if !preservesSpace[last] {
                 while nodes[last].text.last == " " { nodes[last].text.removeLast() }
                 let font = FontWeights.font(nodes[last])
-                let line = CTLineCreateWithAttributedString(NSAttributedString(string: nodes[last].text, attributes: [.font: font]))
-                nodes[last].frame.size.width = max(0.1, CTLineGetTypographicBounds(line, nil, nil, nil))
+                nodes[last].frame.size.width = max(0.1, advance(of: nodes[last], font: font))
             }
         }
         for (index, chunk) in chunks.enumerated() {

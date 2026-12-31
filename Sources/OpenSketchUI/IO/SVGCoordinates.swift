@@ -145,6 +145,7 @@ enum SVGCoordinates {
             if node.kind == .text {
                 guard abs(sx - sy) < 1e-8 else { throw SVGParseError.invalidTransform }
                 node.fontSize *= sx
+                if let spacing = node.characterSpacing { node.characterSpacing = spacing * sx }
                 if let baseline = node.textBaseline { node.textBaseline = baseline * sy }
             }
             let center = CGPoint(x: node.frame.width / 2, y: node.frame.height / 2).applying(world)
