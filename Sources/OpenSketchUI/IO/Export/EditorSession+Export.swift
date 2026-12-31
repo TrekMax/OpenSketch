@@ -18,8 +18,11 @@ import OpenSketchCore
     func result() throws -> PluginExportResult {
         var document = DesignDocument(name: snapshot.page.name, pages: [snapshot.page])
         document.colorVariables = colorVariables
-        let request = PluginExportRequest(snapshot: PluginDocumentSnapshot(document: document, pageID: snapshot.page.id),
-                                          options: ["quality": String(options.jpegQuality)], outputExtension: options.format.rawValue)
+        let request = PluginExportRequest(
+            snapshot: PluginDocumentSnapshot(document: document, pageID: snapshot.page.id, selection: snapshot.assetIDs),
+            options: ["quality": String(options.jpegQuality),
+                      "scales": options.deliveryScales.sorted().map { String($0) }.joined(separator: ",")],
+            outputExtension: options.format.rawValue)
         return try BuiltInPluginExecutor.export(request, format: options.format, bounds: snapshot.bounds, scale: options.scale)
     }
 }

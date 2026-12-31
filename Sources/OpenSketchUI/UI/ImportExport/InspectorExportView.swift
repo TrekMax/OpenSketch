@@ -11,6 +11,13 @@ struct InspectorExportView: View {
         let preview = preview
         VStack(alignment: .leading, spacing: 10) {
             Text(L10n.text("导出")).font(.system(size: 11, weight: .semibold))
+            if !session.selection.isEmpty {
+                HStack {
+                    Button(L10n.text("从选区创建切片")) { session.makeSliceFromSelection() }
+                        .disabled(session.selected?.isSliceGuide == true).accessibilityIdentifier("export.makeSlice")
+                    Button(L10n.text("拷贝 CSS")) { session.copyHandoffCSS() }.accessibilityIdentifier("export.copyCSS")
+                }.lineLimit(1).minimumScaleFactor(0.8)
+            }
             HStack {
                 Text(L10n.text("范围"))
                 // Use actions so the native menu receives each item’s disabled state.
@@ -37,11 +44,12 @@ struct InspectorExportView: View {
             }.accessibilityIdentifier("export.format")
             if session.exportOptions.format == .png || session.exportOptions.format == .jpg {
                 Picker(L10n.text("倍率"), selection: $session.exportOptions.scale) {
-                    Text("1×").tag(1.0)
-                    Text("2×").tag(2.0)
-                    Text("3×").tag(3.0)
+                    ForEach(ExportOptions.densities, id: \.self) { density in
+                        Text(density.formatted(.number.locale(L10n.locale)) + "×").tag(density)
+                    }
                 }.accessibilityIdentifier("export.scale")
             }
+            if session.exportOptions.format == .assets { ExportScaleControls(session: session) }
             if session.exportOptions.format == .jpg {
                 Slider(value: $session.exportOptions.jpegQuality, in: 0.1...1) { Text(L10n.text("JPEG 质量")) }
             }

@@ -5,12 +5,13 @@ extension AppController {
         finishDocumentInput()
         let session = session
         let snapshot = session.publishedDocument, pageID = session.pageID, selection = session.publishedSelection
+        let scales = session.exportOptions.deliveryScales.sorted()
         let panel = NSSavePanel(); panel.nameFieldStringValue = "Delivery.opskassets"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         showPluginManager(nil)
         pluginManagerModel.selectedTab = 1
         Task {
-            let id = await pluginManagerModel.exportDelivery(document: snapshot, pageID: pageID, selection: selection, to: url)
+            let id = await pluginManagerModel.exportDelivery(document: snapshot, pageID: pageID, selection: selection, to: url, scales: scales)
             await pluginManagerModel.workers[id]?.value
             if await pluginManagerModel.taskManager.progress(for: id)?.state == .completed {
                 session.setMessage(.format("已导出 %@", [.value(url.lastPathComponent)]))

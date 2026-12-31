@@ -451,6 +451,13 @@ struct CanvasHost: NSViewRepresentable {
             c.restoreGState()
             return
         }
+        if !renderCache.sliceGuides.isEmpty {
+            c.saveGState()
+            c.setStrokeColor(NSColor.systemOrange.cgColor)
+            c.setLineDash(phase: 0, lengths: [4 / session.zoom, 3 / session.zoom])
+            for rect in renderCache.sliceGuides.values { c.stroke(rect, width: 1 / session.zoom) }
+            c.restoreGState()
+        }
         textOverlay?.draw(in: c)
         drawLayoutGrids(in: c, page: key.page, dirty: dirtyRect)
         if showsPixelGrid { drawPixelGrid(in: c) }
@@ -641,6 +648,11 @@ struct CanvasHost: NSViewRepresentable {
             let kind = NodeKind(rawValue: session.tool.rawValue) ?? .rectangle
             var node = DesignNode(name: session.tool.title, kind: kind,
                                   frame: CGRect(x: p.x, y: p.y, width: 120, height: 100))
+            if session.tool == .slice {
+                node.isExportSlice = true
+                node.style = .init(fill: nil)
+                session.exportOptions.scope = .selection
+            }
             if kind == .text {
                 node.text = L10n.text("输入文字")
                 node.textSizing = .autoWidth
@@ -839,6 +851,11 @@ struct CanvasHost: NSViewRepresentable {
         if nudge(with: event) { return }
         if precision != nil { session.finishInput?() }
         if event.keyCode == 51 || event.keyCode == 117 { session.deleteSelection(); return }
+        if event.charactersIgnoringModifiers == "s", event.modifierFlags.intersection([.command, .control, .option]).isEmpty {
+            session.finishInput?()
+            session.tool = .slice
+            return
+        }
         let tools: [String: EditorTool] = ["v": .select, "f": .frame, "r": .rectangle, "o": .ellipse, "p": .pen, "t": .text]
         if let tool = tools[event.charactersIgnoringModifiers ?? ""] {
             if session.tool == .pen || pen != nil || pathEdit != nil { session.finishInput?() }

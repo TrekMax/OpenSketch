@@ -10,6 +10,7 @@ import OpenSketchCore
     private(set) var contentBounds = CGRect.null
     private(set) var layoutFrames = Set<UUID>()
     private var previous: DesignPage?
+    private(set) var sliceGuides: [UUID: CGRect] = [:]
     private var bounds: [UUID: CGRect] = [:]
 
     /// nil requires a full redraw. A null rect means nothing changed.
@@ -24,6 +25,7 @@ import OpenSketchCore
             hasBackdrops = false
             layoutFrames.removeAll(keepingCapacity: true)
             bounds.removeAll(keepingCapacity: true)
+            sliceGuides.removeAll(keepingCapacity: true)
             for node in page.nodes { _ = measure(node, parent: .identity) }
             return nil
         }
@@ -65,6 +67,7 @@ import OpenSketchCore
     private func forget(_ node: DesignNode) {
         layoutFrames.remove(node.id)
         bounds[node.id] = nil
+        sliceGuides[node.id] = nil
         for child in node.children { forget(child) }
     }
 
@@ -78,6 +81,7 @@ import OpenSketchCore
         guard node.isVisible else { bounds[node.id] = .null; return .null }
         let world = SceneGeometry.localTransform(for: node).concatenating(parent)
         if node.layoutGrid != nil { layoutFrames.insert(node.id) }
+        if node.isSliceGuide { sliceGuides[node.id] = CGRect(origin: .zero, size: node.frame.size).applying(world) }
         // A changed sibling can alter this material beyond its own paint bounds.
         if node.style.backdrops != nil { hasBackdrops = true }
         var local = CanvasRenderer.localBounds(node)

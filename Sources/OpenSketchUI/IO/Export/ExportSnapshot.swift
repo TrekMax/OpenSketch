@@ -5,6 +5,8 @@ enum ExportFormat: String, CaseIterable { case png, jpg, pdf, svg, html, assets 
 enum ExportScope: String, CaseIterable { case selection, page }
 
 struct ExportOptions: Equatable {
+    static let densities = [0.5, 1, 1.5, 2, 3, 4]
+    var deliveryScales: Set<Double> = [1, 2, 3]
     var format: ExportFormat = .png
     var scope: ExportScope = .selection
     var scale: Double = 1
@@ -20,6 +22,7 @@ struct ExportOptions: Equatable {
     let page: DesignPage
     let bounds: CGRect
     let name: String
+    var assetIDs: Set<UUID> = []
 
     static func make(page: DesignPage, selection: Set<UUID>, scope: ExportScope) throws -> ExportSnapshot {
         if scope == .page {
@@ -41,6 +44,15 @@ struct ExportOptions: Equatable {
         }
         selectedRoots(page.nodes, ancestorSelected: false, visible: true)
 
+        if !roots.isEmpty && roots.allSatisfy(\.isSliceGuide) {
+            let bounds = roots.reduce(CGRect.null) { box, node in
+                guard let world = SceneGeometry.worldTransform(id: node.id, in: page) else { return box }
+                return box.union(CGRect(origin: .zero, size: node.frame.size).applying(world))
+            }
+            guard !bounds.isNull, !bounds.isEmpty else { throw invisibleSelection() }
+            return ExportSnapshot(page: page, bounds: bounds, name: roots.count == 1 ? roots[0].name : L10n.text("切片"),
+                                  assetIDs: Set(roots.map(\.id)))
+        }
         var source = page
         var artboardBounds: CGRect?
         // A single artboard is its own export surface, independent of page placement.
@@ -92,7 +104,8 @@ struct ExportOptions: Equatable {
         var result = page
         result.nodes = prune(source.nodes, parent: .identity, clips: [], selected: false)
         guard !bounds.isNull, !bounds.isEmpty else { throw invisibleSelection() }
-        return ExportSnapshot(page: result, bounds: artboardBounds ?? bounds, name: roots.count == 1 ? roots[0].name : L10n.text("选中图层"))
+        return ExportSnapshot(page: result, bounds: artboardBounds ?? bounds,
+                              name: roots.count == 1 ? roots[0].name : L10n.text("选中图层"), assetIDs: Set(roots.map(\.id)))
     }
 
     private static func invisibleSelection() -> EditorError {

@@ -913,3 +913,10 @@
 "设为预览起点" = "Set as Start Frame";
 "整个页面" = "Entire Page";
 "请在未锁定且未启用堆栈的画板内绘制热点" = "Draw the hotspot inside an unlocked frame without a stack";
+"切片" = "Slice";
+"从选区创建切片" = "Slice Selection";
+"拷贝 CSS" = "Copy CSS";
+"已拷贝图层 CSS" = "Layer CSS copied";
+"无法写入剪贴板。" = "Unable to write to the clipboard.";
+"PNG 导出倍率" = "PNG export scales";
+"含 PNG、SVG、CSS、清单与可编辑源文件。" = "Includes PNG, SVG, CSS, a manifest and editable source.";

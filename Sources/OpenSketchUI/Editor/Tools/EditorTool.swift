@@ -1,9 +1,10 @@
 import SwiftUI
 
-enum EditorTool: String, CaseIterable { case select, frame, rectangle, ellipse, pen, text
-    @MainActor var title: String { switch self { case .select: L10n.text("选择"); case .frame: L10n.text("画板"); case .rectangle: L10n.text("矩形"); case .ellipse: L10n.text("椭圆"); case .pen: L10n.text("钢笔"); case .text: L10n.text("文字") } }
+enum EditorTool: String, CaseIterable { case select, frame, rectangle, ellipse, pen, text, slice
+    @MainActor var title: String { switch self { case .select: L10n.text("选择"); case .frame: L10n.text("画板"); case .rectangle: L10n.text("矩形"); case .ellipse: L10n.text("椭圆"); case .pen: L10n.text("钢笔"); case .text: L10n.text("文字"); case .slice: L10n.text("切片") } }
     @MainActor var icon: Image {
         switch self {
+        case .slice: Image(systemName: "scissors")
         case .select: Image(systemName: "cursorarrow")
         case .frame: Image(systemName: "rectangle.dashed")
         case .rectangle: Image(systemName: "rectangle")

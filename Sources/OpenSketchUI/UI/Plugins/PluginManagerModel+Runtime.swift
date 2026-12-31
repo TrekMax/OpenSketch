@@ -128,7 +128,7 @@ extension PluginManagerModel {
     }
 
     @discardableResult
-    func exportDelivery(document: DesignDocument, pageID: UUID, selection: Set<UUID>, to url: URL) async -> UUID {
+    func exportDelivery(document: DesignDocument, pageID: UUID, selection: Set<UUID>, to url: URL, scales: [Double] = [1, 2, 3]) async -> UUID {
         let progress = await taskManager.start(pluginID: "org.opensketch.export.assets")
         let id = progress.task.id
         tasks.insert(progress, at: 0)
@@ -140,7 +140,7 @@ extension PluginManagerModel {
                 await taskManager.update(id, state: .running, fraction: 0.1, message: "正在生成交付资源")
                 await refreshRuntime()
                 try Task.checkCancellation()
-                let package = try M3PackageExporter.delivery(document: document, pageID: pageID, selection: selection, scales: [1, 2, 3])
+                let package = try M3PackageExporter.delivery(document: document, pageID: pageID, selection: selection, scales: scales)
                 await taskManager.update(id, state: .running, fraction: 0.9, message: "正在写入交付包")
                 await refreshRuntime()
                 try Task.checkCancellation()

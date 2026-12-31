@@ -327,6 +327,7 @@ extension NodeStyle {
                     if bounds.isNull || bounds.isEmpty { continue }
                     inheritedClip = bounds.intersection(clip ?? .infinite)
                 }
+                if n.isSliceGuide { continue }
                 let emptyGroup = n.kind == .group && n.filter == nil && n.mask == nil &&
                     !n.style.hasVisibleFill && !n.style.hasVisibleStroke && n.style.backdrops == nil &&
                     n.style.shadows?.contains(where: { $0.isVisible }) != true

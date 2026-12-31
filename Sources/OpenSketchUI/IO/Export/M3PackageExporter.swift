@@ -103,14 +103,15 @@ import OpenSketchCore
         """.utf8)
     }
 
-    static func assets(page: DesignPage, colorVariables: [ColorVariable]? = nil) throws -> Data {
+    static func assets(page: DesignPage, colorVariables: [ColorVariable]? = nil,
+                       selection: Set<UUID> = [], scales: [Double] = [1, 2, 3]) throws -> Data {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("OpenSketch-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
         var document = DesignDocument(pages: [page])
         if let colorVariables { document.colorVariables = colorVariables }
         else { document = DesignDocument.snapshot(of: page) }
-        let package = try delivery(document: document, pageID: page.id, selection: [], scales: [1, 2, 3])
+        let package = try delivery(document: document, pageID: page.id, selection: selection, scales: scales)
         let directory = root.appendingPathComponent("Assets")
         try package.write(to: directory, options: .atomic, originalContentsURL: nil)
         let archive = root.appendingPathComponent("Assets.zip")
@@ -125,7 +126,7 @@ import OpenSketchCore
     static func delivery(document: DesignDocument, pageID: UUID, selection: Set<UUID>, scales: [Double]) throws -> FileWrapper {
         _ = try DocumentCodec.encode(document)
         guard let page = document.pages.first(where: { $0.id == pageID }), !scales.isEmpty,
-              scales.allSatisfy({ [1.0, 2.0, 3.0].contains($0) }) else { throw EditorError.invalid("导出区域或倍率无效。") }
+              scales.allSatisfy(ExportOptions.densities.contains) else { throw EditorError.invalid("导出区域或倍率无效。") }
         let nodes = SceneGeometry.traversal(in: page)
         guard selection.isSubset(of: Set(nodes.map(\.id))) else { throw EditorError.invalid("请选择当前页面中的有效图层。") }
         let targets = (selection.isEmpty ? nodes.filter { $0.isExportSlice || $0.kind == .frame } : nodes.filter { selection.contains($0.id) }).filter(\.isVisible)
@@ -138,20 +139,33 @@ import OpenSketchCore
             guard bytes <= 256 * 1024 * 1024 else { throw EditorError.invalid("交付包超过 256 MiB。") }
             files[name] = FileWrapper(regularFileWithContents: data)
         }
+        guard targets.count <= 256 else { throw EditorError.invalid("批量导出最多支持 256 个对象。") }
+        if !selection.isEmpty, targets.isEmpty { throw EditorError.invalid("请选择当前页面中的有效图层。") }
         let snapshots: [(UUID, ExportSnapshot)] = try targets.isEmpty
             ? [(page.id, ExportSnapshot.make(page: page, selection: [], scope: .page))]
             : targets.map { ($0.id, try ExportSnapshot.make(page: page, selection: [$0.id], scope: .selection)) }
-        guard snapshots.count <= 256 else { throw EditorError.invalid("批量导出最多支持 256 个对象。") }
+        let densities = Set(scales).sorted()
+        for (_, snapshot) in snapshots {
+            for scale in densities { _ = try Exporter.pixelSize(bounds: snapshot.bounds, scale: scale) }
+        }
         for (id, snapshot) in snapshots {
             let base = id.uuidString
             var names = [String]()
-            for scale in Set(scales).sorted() {
-                let name = "\(base)@\(Int(scale))x.png"
-                try add(name, Exporter.png(page: snapshot.page, bounds: snapshot.bounds, scale: scale)); names.append(name)
+            var variants = [[String: Any]]()
+            for scale in densities {
+                let suffix = String(format: "%g", locale: Locale(identifier: "en_US_POSIX"), scale)
+                let name = "\(base)@\(suffix)x.png"
+                let pixels = try Exporter.pixelSize(bounds: snapshot.bounds, scale: scale)
+                let png = try autoreleasepool { try Exporter.png(page: snapshot.page, bounds: snapshot.bounds, scale: scale) }
+                try add(name, png)
+                names.append(name)
+                variants.append(["file": name, "scale": scale, "pixelWidth": Int(pixels.width),
+                                 "pixelHeight": Int(pixels.height), "bytes": png.count])
             }
             let svg = base + ".svg"
             try add(svg, SVGExporter.data(page: snapshot.page, bounds: snapshot.bounds)); names.append(svg)
-            entries.append(["id": base, "name": snapshot.name, "files": names,
+            entries.append(["id": base, "name": snapshot.name, "files": names, "variants": variants,
+                            "x": snapshot.bounds.minX, "y": snapshot.bounds.minY,
                             "width": snapshot.bounds.width, "height": snapshot.bounds.height])
         }
         let fonts = Set(nodes.filter { $0.kind == .text }.map(\.fontName)).sorted()
@@ -172,7 +186,7 @@ import OpenSketchCore
         var css = ":root {\n"
         for node in nodes {
             let key = "node-" + node.id.uuidString.lowercased()
-            var token: [String: Any] = ["id": node.id.uuidString, "name": node.name, "width": node.frame.width,
+            var token: [String: Any] = ["class": node.handoffClass, "id": node.id.uuidString, "name": node.name, "width": node.frame.width,
                                         "height": node.frame.height, "cornerRadius": node.style.cornerRadius,
                                         "fontName": node.fontName, "fontSize": node.fontSize, "kind": node.kind.rawValue,
                                         "parentID": document.parentID(of: node.id)?.uuidString ?? "", "x": node.frame.minX, "y": node.frame.minY]
@@ -190,6 +204,7 @@ import OpenSketchCore
                                       "tokens": tokens, "diagnostics": diagnostics]
         try add("manifest.json", JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys]))
         try add("tokens.css", Data(css.utf8))
+        try add("layers.css", Data(nodes.map(\.handoffCSS).joined(separator: "\n").utf8))
         try add("document.json", DocumentCodec.encode(document))
         try add("index.html", html(document: document, startPageID: pageID))
         return FileWrapper(directoryWithFileWrappers: files)

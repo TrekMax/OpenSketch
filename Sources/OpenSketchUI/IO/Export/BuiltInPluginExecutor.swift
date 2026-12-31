@@ -20,7 +20,12 @@ import OpenSketchCore
         case .assets:
             let document = request.snapshot.document
             let page = document.pages.first { $0.id == request.snapshot.pageID } ?? document.pages[0]
-            data = try M3PackageExporter.assets(page: page, colorVariables: document.colorVariables)
+            let scales = try (request.options["scales"] ?? "1,2,3").split(separator: ",").map { value -> Double in
+                guard let scale = Double(value) else { throw EditorError.invalid("导出区域或倍率无效。") }
+                return scale
+            }
+            data = try M3PackageExporter.assets(page: page, colorVariables: document.colorVariables,
+                                                 selection: request.snapshot.selection, scales: scales)
         }
         let page = request.snapshot.document.pages.first { $0.id == request.snapshot.pageID } ?? request.snapshot.document.pages[0]
         var diagnostics = format == .svg || format == .html ? SVGExportDiagnostics.inspect(page) : []
