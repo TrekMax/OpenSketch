@@ -47,8 +47,12 @@ extension DesignDocument {
     /// Update linked paints as part of the same transaction as the palette.
     /// Renderers can then use channels directly, without per-frame lookups.
     package mutating func replaceReferences(to id: UUID, with replacement: RGBAColor) {
+        replaceColorReferences([id: replacement])
+    }
+
+    package mutating func replaceColorReferences(_ palette: [UUID: RGBAColor]) {
         func replace(_ reference: UUID, _ color: RGBAColor) -> RGBAColor {
-            reference == id ? replacement : color
+            palette[reference] ?? color
         }
         for i in pages.indices { pages[i].nodes.updateBindings(replace) }
         for i in componentDefinitions.indices { componentDefinitions[i].root.updateBindings(replace) }

@@ -199,6 +199,7 @@ extension EditorSession {
 
     func resolvingLayerStyles(in fragment: DesignDocument, local: Bool, synchronized: Set<Int>?,
                               synchronizedText: Set<Int>?) -> [DesignNode] {
+        let numbers = local ? document.numberLookup : [:]
         let library = local ? document.styleLookup : [:]
         let textStyles = local ? Dictionary(document.textStyles.map { ($0.id, $0.typography) }, uniquingKeysWith: { a, _ in a }) : [:]
         var textIndex = 0
@@ -224,6 +225,7 @@ extension EditorSession {
                     result.sharedStyleID = nil
                 }
             }
+            result.resolveNumbers(numbers)
             return result
         }.pages[0].nodes
     }

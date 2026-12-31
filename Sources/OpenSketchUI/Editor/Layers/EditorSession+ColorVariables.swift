@@ -9,7 +9,7 @@ extension EditorSession {
         let variable = ColorVariable(name: name.trimmingCharacters(in: .whitespacesAndNewlines), color: color)
         change { document in
             guard document.acceptsVariableName(variable.name) else { return }
-            document.colorVariables.append(variable)
+            document.registerToken(variable)
             applying?(&document, variable.boundColor)
         }
         return document.colorVariables.contains(variable) ? variable.id : nil
@@ -44,6 +44,7 @@ extension EditorSession {
         change { document in
             guard let index = document.colorVariables.firstIndex(where: { $0.id == id }) else { return }
             let variable = document.colorVariables.remove(at: index)
+            document.removeTokenFromThemes(id)
             document.replaceReferences(to: id, with: variable.color)
             removed = variable
         }

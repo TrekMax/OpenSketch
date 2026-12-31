@@ -465,6 +465,10 @@ public enum DocumentCodec {
                     throw DocumentCodecError.invalidContent("fontWeight")
                 }
                 try number(node.style.cornerRadius, in: 0...1e7, field: "cornerRadius")
+                if let bindings = node.numberBindings,
+                   !bindings.keys.allSatisfy({ TokenProperty(rawValue: $0) != nil }) {
+                    throw DocumentCodecError.invalidContent("numberBindings")
+                }
                 try number(node.style.opacity, in: 0...1, field: "opacity")
                 try node.filter?.validate()
                 if let pins = node.constraints {
@@ -531,6 +535,48 @@ public enum DocumentCodec {
             variables[variable.id] = variable.color
         }
         guard document.hasValidComponentVariants else { throw DocumentCodecError.invalidContent("componentVariant") }
+        guard document.numberVariables.count <= maximumNodeCount, document.designThemes.count <= maximumNodeCount else {
+            throw DocumentCodecError.limitExceeded("designTokens")
+        }
+        var numberProperties = [UUID: TokenProperty]()
+        var numberNames = Set<String>()
+        for variable in document.numberVariables {
+            try unique(variable.id)
+            try string(variable.name)
+            let name = variable.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, numberNames.insert(name.lowercased()).inserted else {
+                throw DocumentCodecError.invalidContent("numberVariable")
+            }
+            try number(variable.value, in: variable.property.range, field: "numberVariable")
+            numberProperties[variable.id] = variable.property
+        }
+        guard (document.activeThemeID == nil) == (document.defaultTheme == nil),
+              document.activeThemeID.map({ id in document.designThemes.contains { $0.id == id } }) ?? true else {
+            throw DocumentCodecError.invalidContent("activeTheme")
+        }
+        var themeNames = Set<String>()
+        for theme in document.designThemes + [document.defaultTheme].compactMap({ $0 }) {
+            try unique(theme.id)
+            try string(theme.name)
+            let name = theme.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, themeNames.insert(name.lowercased()).inserted,
+                  theme.id != document.activeThemeID || (theme.colors.isEmpty && theme.numbers.isEmpty) else {
+                throw DocumentCodecError.invalidContent("designTheme")
+            }
+            var ids = Set<UUID>()
+            for entry in theme.colors {
+                guard entry.value.variableID == nil, variables[entry.id] != nil, ids.insert(entry.id).inserted else {
+                    throw DocumentCodecError.invalidContent("themeColor")
+                }
+                try color(entry.value)
+            }
+            for entry in theme.numbers {
+                guard let property = numberProperties[entry.id], ids.insert(entry.id).inserted else {
+                    throw DocumentCodecError.invalidContent("themeNumber")
+                }
+                try number(entry.value, in: property.range, field: "themeNumber")
+            }
+        }
         for definition in document.componentDefinitions {
             try unique(definition.id); try string(definition.name)
             try validateNodes([definition.root], depth: 1)

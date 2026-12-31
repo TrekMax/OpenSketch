@@ -609,7 +609,7 @@ struct PathInspectorState: Equatable {
         let nodes = detachedSelection()
         guard !nodes.isEmpty, nodes.count == roots.count else { return false }
         let data: Data?
-        if document.colorVariables.isEmpty && document.sharedStyles.isEmpty && document.textStyles.isEmpty {
+        if document.colorVariables.isEmpty && document.numberVariables.isEmpty && document.sharedStyles.isEmpty && document.textStyles.isEmpty {
             data = try? JSONEncoder().encode(nodes)
         } else {
             let clean = synchronizedLayerIndices(in: nodes)

@@ -485,6 +485,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var sharedStyleID: UUID?
     public var textStyleID: UUID?
     public var layoutGrid: FrameLayoutGrid?
+    public var numberBindings: [String: UUID]?
     public var stackLayout: StackLayout?
     public var constraints: NodeConstraints?
 
@@ -507,8 +508,8 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         case id, name, kind, frame, rotation, isVisible, isLocked, clipsContent, style, text, fontName
         case textRuns
         case lineHeight, characterSpacing, paragraphSpacing
-        case textSizing, fontWeight, fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID, textStyleID
         case layoutGrid
+        case textSizing, fontWeight, fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID, textStyleID, numberBindings
         case stackLayout, constraints, selectsChildren, componentSourceID, prototypeLink, omitsBackgroundOnExport, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform, isSVGContainer, svgContainerBaseSize
     }
 
@@ -566,6 +567,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         omitsBackgroundOnExport = try c.decodeIfPresent(Bool.self, forKey: .omitsBackgroundOnExport) ?? false
         isExportSlice = try c.decodeIfPresent(Bool.self, forKey: .isExportSlice) ?? false
         sharedStyleID = try c.decodeIfPresent(UUID.self, forKey: .sharedStyleID)
+        numberBindings = try c.decodeIfPresent([String: UUID].self, forKey: .numberBindings)
         textStyleID = try c.decodeIfPresent(UUID.self, forKey: .textStyleID)
         layoutGrid = try c.decodeIfPresent(FrameLayoutGrid.self, forKey: .layoutGrid)
         stackLayout = try c.decodeIfPresent(StackLayout.self, forKey: .stackLayout)
@@ -598,6 +600,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(componentDefinitionID, forKey: .componentDefinitionID)
         try c.encodeIfPresent(componentSourceID, forKey: .componentSourceID)
         try c.encodeIfPresent(sharedStyleID, forKey: .sharedStyleID)
+        try c.encodeIfPresent(numberBindings, forKey: .numberBindings)
         try c.encodeIfPresent(textStyleID, forKey: .textStyleID)
         try c.encodeIfPresent(prototypeLink, forKey: .prototypeLink)
         if selectsChildren { try c.encode(true, forKey: .selectsChildren) }
@@ -690,6 +693,10 @@ public struct DesignDocument: Codable, Equatable, Identifiable, Sendable {
     public var sharedStyles: [SharedStyle]
     public var textStyles: [SharedTextStyle] = []
     public var colorVariables: [ColorVariable] = []
+    public var numberVariables: [NumberVariable] = []
+    public var designThemes: [DesignTheme] = []
+    public var defaultTheme: DesignTheme?
+    public var activeThemeID: UUID?
     public init(id: UUID = UUID(), name: String = "未命名", pages: [DesignPage] = [DesignPage()],
                 format: String = Self.formatIdentifier, version: Int = Self.currentVersion) {
         self.id = id; self.name = name; self.pages = pages; self.format = format; self.version = version
@@ -697,7 +704,7 @@ public struct DesignDocument: Codable, Equatable, Identifiable, Sendable {
     }
     public static func blank() -> Self { Self() }
 
-    private enum CodingKeys: String, CodingKey { case format, version, id, name, pages, componentDefinitions, sharedStyles, textStyles, colorVariables }
+    private enum CodingKeys: String, CodingKey { case format, version, id, name, pages, componentDefinitions, sharedStyles, textStyles, colorVariables, numberVariables, designThemes, defaultTheme, activeThemeID }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         format = try c.decode(String.self, forKey: .format); version = try c.decode(Int.self, forKey: .version)
@@ -706,6 +713,10 @@ public struct DesignDocument: Codable, Equatable, Identifiable, Sendable {
         componentDefinitions = try c.decodeIfPresent([ComponentDefinition].self, forKey: .componentDefinitions) ?? []
         sharedStyles = try c.decodeIfPresent([SharedStyle].self, forKey: .sharedStyles) ?? []
         textStyles = try c.decodeIfPresent([SharedTextStyle].self, forKey: .textStyles) ?? []
+        numberVariables = try c.decodeIfPresent([NumberVariable].self, forKey: .numberVariables) ?? []
+        designThemes = try c.decodeIfPresent([DesignTheme].self, forKey: .designThemes) ?? []
+        defaultTheme = try c.decodeIfPresent(DesignTheme.self, forKey: .defaultTheme)
+        activeThemeID = try c.decodeIfPresent(UUID.self, forKey: .activeThemeID)
         colorVariables = try c.decodeIfPresent([ColorVariable].self, forKey: .colorVariables) ?? []
     }
 
@@ -719,6 +730,10 @@ public struct DesignDocument: Codable, Equatable, Identifiable, Sendable {
         try c.encode(componentDefinitions, forKey: .componentDefinitions)
         try c.encode(sharedStyles, forKey: .sharedStyles)
         if !textStyles.isEmpty { try c.encode(textStyles, forKey: .textStyles) }
+        try c.encodeIfPresent(defaultTheme, forKey: .defaultTheme)
+        try c.encodeIfPresent(activeThemeID, forKey: .activeThemeID)
+        if !numberVariables.isEmpty { try c.encode(numberVariables, forKey: .numberVariables) }
+        if !designThemes.isEmpty { try c.encode(designThemes, forKey: .designThemes) }
         if !colorVariables.isEmpty { try c.encode(colorVariables, forKey: .colorVariables) }
     }
 }

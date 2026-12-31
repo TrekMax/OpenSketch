@@ -44,6 +44,7 @@ struct InspectorView: View {
                         }.controlSize(.small)
                     }
                     EditorDivider()
+                    DesignTokenInspector(session: session).controlSize(.small)
                     DesignSystemInspector(session: session)
                     EditorDivider()
                     InspectorExportView(session: session, export: export)
