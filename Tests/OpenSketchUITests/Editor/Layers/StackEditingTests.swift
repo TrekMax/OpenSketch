@@ -57,3 +57,24 @@ import OpenSketchCore
         #expect(s.selected == group)
     }
 }
+
+extension StackEditingTests {
+    @Test func sidebarMoveBetweenStacksReflowsBothParentsAndSupportsUndo() throws {
+        let a = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 30, height: 20))
+        let b = DesignNode(kind: .rectangle, frame: CGRect(x: 40, y: 0, width: 30, height: 20))
+        var row = DesignNode(kind: .group, frame: CGRect(x: 0, y: 0, width: 70, height: 20), children: [a, b])
+        row.stackLayout = StackLayout(axis: .horizontal, spacing: 10, sizing: .fit)
+        let c = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 30, height: 20))
+        var column = DesignNode(kind: .group, frame: CGRect(x: 200, y: 30, width: 30, height: 20), children: [c])
+        column.stackLayout = StackLayout(axis: .vertical, spacing: 5, sizing: .fit)
+        let before = DesignDocument(pages: [.init(nodes: [row, column])])
+        let session = EditorSession(document: before)
+        let drag = try #require(session.beginSidebarLayerDrag(a.id))
+        #expect(session.commitSidebarLayerDrop(drag.id, to: .inside(column.id)))
+        #expect(session.node(row.id)?.frame.width == 30 && session.node(b.id)?.frame.minX == 0)
+        #expect(session.node(column.id)?.frame.height == 45)
+        #expect(session.node(a.id)?.frame.origin == CGPoint(x: 0, y: 25))
+        session.undo()
+        #expect(session.document == before && !session.canUndo)
+    }
+}

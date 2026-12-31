@@ -57,9 +57,26 @@ public enum LayerTreeEditing {
         case .pageEnd: insertion = 0
         }
         siblings.insert(contentsOf: move.nodes, at: insertion)
-        if let parentID = move.parentID { candidate.updateNode(id: parentID) { $0.children = siblings } }
-        else { candidate.pages[move.pageIndex].nodes = siblings }
-        _ = try DocumentCodec.encode(candidate)
+        if let parentID = move.parentID {
+            candidate.updateNode(id: parentID) { parent in
+                let reordered = parent.children.map(\.id) != siblings.map(\.id)
+                parent.children = siblings
+                guard reordered, parent.stackLayout != nil else { return }
+                let remaining = parent.stackIndices(includingHidden: true)
+                    .map { parent.children[$0].id }.filter { !move.ids.contains($0) }
+                let next: UUID?
+                // The sidebar lists children front to back. Above an anchor
+                // therefore corresponds to the following slot in paint order.
+                switch destination {
+                case .above(let anchor):
+                    next = remaining.firstIndex(of: anchor).flatMap { remaining.dropFirst($0 + 1).first }
+                case .below(let anchor): next = anchor
+                default: next = nil
+                }
+                parent.placeInStack(move.nodes.map(\.id), before: next)
+            }
+        } else { candidate.pages[move.pageIndex].nodes = siblings }
+        candidate = try StackLayoutEngine.reconciling(candidate, from: document)
         return LayerEditResult(document: candidate, selection: move.ids)
     }
 
@@ -120,7 +137,10 @@ public enum LayerTreeEditing {
             guard entry.parentID != parentID else { return entry.node }
             let local = entry.world.concatenating(targetWorld.inverted())
             try validateTransform(local)
-            let node = SceneGeometry.settingLocalTransform(local, on: entry.node)
+            var node = SceneGeometry.settingLocalTransform(local, on: entry.node)
+            if entry.parentID.flatMap({ byID[$0]?.node.stackLayout }) != nil {
+                node.constraints?.layoutOrder = nil
+            }
             try validateGeometry(node)
             return node
         }

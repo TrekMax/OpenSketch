@@ -351,6 +351,87 @@ import OpenSketchCore
         #expect(!first.session.history.canUndo)
     }
 
+    @Test func stackInsertPreviewThenDropKeepsDrawingOrderAndUndo() throws {
+        let a = shape(x: 0, y: 0), b = shape(x: 50, y: 0), incoming = shape()
+        var stack = DesignNode(kind: .group, frame: CGRect(x: 200, y: 100, width: 180, height: 50), children: [a, b])
+        stack.stackLayout = StackLayout(axis: .horizontal, spacing: 10)
+        let f = fixture([stack, incoming]); defer { f.window.close() }
+        let before = f.session.document
+        let end = CGPoint(x: 245, y: 112)
+        try drag(f, from: CGPoint(x: 25, y: 45), to: end)
+        #expect(f.canvas.dropTargetID == stack.id)
+        try release(f, at: end)
+        let children = try #require(f.session.node(stack.id)?.children)
+        #expect(children.map(\.id) == [a.id, b.id, incoming.id])
+        #expect(children.map(\.frame.minX) == [0, 100, 50])
+        let after = f.session.document
+        #expect(try DocumentCodec.decode(DocumentCodec.encode(after)) == after)
+        f.session.undo()
+        #expect(f.session.document == before && !f.session.canUndo)
+        f.session.redo()
+        #expect(f.session.document == after)
+    }
+
+    @Test func stackReorderFromCanvasAndLeaveGroup() throws {
+        let a = shape(x: 0, y: 0), b = shape(x: 50, y: 0)
+        var stack = DesignNode(kind: .group, frame: CGRect(x: 200, y: 100, width: 180, height: 50), children: [a, b])
+        stack.stackLayout = StackLayout(axis: .horizontal, spacing: 10)
+        let f = fixture([stack]); defer { f.window.close() }
+        let end = CGPoint(x: 295, y: 115)
+        try drag(f, from: CGPoint(x: 220, y: 115), to: end)
+        try release(f, at: end)
+        #expect(f.session.selection == [a.id])
+        #expect(f.session.node(a.id)?.frame.minX == 50)
+        #expect(f.session.node(b.id)?.frame.minX == 0)
+        try drag(f, from: CGPoint(x: 270, y: 115), to: CGPoint(x: 110, y: 65))
+        try release(f, at: CGPoint(x: 110, y: 65))
+        #expect(f.session.document.parentID(of: a.id) == nil)
+        try expectWorld(f, a.id, x: 90, y: 50)
+    }
+
+    @Test func stackNestedVerticalMarkerAndEscapeRestoresDocument() throws {
+        let incoming = shape(), a = shape(x: 0, y: 0), b = shape(x: 0, y: 40)
+        var column = DesignNode(kind: .group, frame: CGRect(x: 0, y: 0, width: 60, height: 90), children: [a, b])
+        column.stackLayout = StackLayout(axis: .vertical, spacing: 10, sizing: .fit)
+        var row = container(children: [column])
+        row.stackLayout = StackLayout(axis: .horizontal, spacing: 10)
+        let f = fixture([row, incoming]); defer { f.window.close() }
+        let before = f.session.document
+        let end = CGPoint(x: 220, y: 135)
+        try drag(f, from: CGPoint(x: 25, y: 45), to: end)
+        #expect(f.canvas.dropTargetID == column.id)
+        let marker = try #require(f.canvas.containerDrag?.insertion)
+        #expect(marker.before == b.id)
+        #expect(marker.start == CGPoint(x: 0, y: 35) && marker.end == CGPoint(x: 60, y: 35))
+        f.canvas.keyDown(with: try key(53, f))
+        #expect(f.session.document == before && !f.session.canUndo && f.canvas.containerDrag == nil)
+        try drag(f, from: CGPoint(x: 25, y: 45), to: end)
+        try release(f, at: end)
+        #expect(f.session.document.parentID(of: incoming.id) == column.id)
+        #expect(f.session.node(column.id)?.frame.height == 110)
+        #expect(f.session.node(incoming.id)?.frame.minY == 40)
+        #expect(f.session.node(b.id)?.frame.minY == 80)
+    }
+
+    @Test func stackOptionDragDuplicatesWithoutChangingIdentityOfOriginal() throws {
+        let a = shape(x: 0, y: 0), b = shape(x: 50, y: 0)
+        var stack = DesignNode(kind: .group, frame: CGRect(x: 200, y: 100, width: 160, height: 50), children: [a, b])
+        stack.stackLayout = StackLayout(axis: .horizontal, spacing: 10)
+        let f = fixture([stack]); defer { f.window.close() }
+        let before = f.session.document
+        let end = CGPoint(x: 245, y: 115)
+        f.canvas.mouseDown(with: try mouse(.leftMouseDown, CGPoint(x: 220, y: 115), f, flags: .option))
+        f.canvas.mouseDragged(with: try mouse(.leftMouseDragged, end, f, flags: .option))
+        #expect(f.canvas.containerDrag?.insertion?.before == b.id)
+        try release(f, at: end)
+        let copy = try #require(f.session.selected)
+        #expect(copy.id != a.id && f.session.document.parentID(of: copy.id) == stack.id)
+        #expect(copy.frame.minX == 50 && f.session.node(b.id)?.frame.minX == 100)
+        #expect(f.session.node(a.id)?.frame.minX == 0)
+        f.session.undo()
+        #expect(f.session.document == before && !f.session.canUndo)
+    }
+
     private typealias Fixture = (session: EditorSession, canvas: CanvasView, window: NSWindow)
     private func shape(x: CGFloat = 20, y: CGFloat = 40) -> DesignNode {
         DesignNode(kind: .rectangle, frame: CGRect(x: x, y: y, width: 40, height: 30))

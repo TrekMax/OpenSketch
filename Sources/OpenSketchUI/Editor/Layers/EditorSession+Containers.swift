@@ -1,13 +1,25 @@
-import CoreGraphics
+import Foundation
 import OpenSketchCore
 
 extension EditorSession {
+    func stackInsertion(in target: UUID?, at point: CGPoint) -> StackInsertion? {
+        guard let target, let stack = node(target), stack.stackLayout != nil else { return nil }
+        let moving = Set(roots)
+        guard moving.contains(where: { node($0)?.constraints?.ignoresStack != true }) else { return nil }
+        let transform = ancestors(of: target).reduce(SceneGeometry.localTransform(for: stack)) {
+            $0.concatenating(SceneGeometry.localTransform(for: $1))
+        }
+        return stack.stackInsertion(at: point.applying(transform.inverted()), excluding: moving)
+    }
+
     /// Joins the current movement transaction; the canvas owns commit or cancellation.
     func applyContainerDrop(at point: CGPoint) {
         guard gestureStart != nil else { return }
         let target = ContainerEditing.dropTarget(in: page, selection: selection, at: point)
         do {
-            document = try ContainerEditing.reparenting(document, pageID: pageID, selection: selection, to: target)
+            let insertion = stackInsertion(in: target, at: point)
+            document = try ContainerEditing.reparenting(document, pageID: pageID, selection: selection,
+                                                       to: target, before: insertion?.before)
         } catch {
             let reason: String
             switch error {

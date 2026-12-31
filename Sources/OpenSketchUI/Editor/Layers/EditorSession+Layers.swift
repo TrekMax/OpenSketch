@@ -85,6 +85,14 @@ extension EditorSession {
         let parents = ancestors(of: hit)
         // Older documents have component links but no selectsChildren flags.
         if parents.contains(where: { $0.componentDefinitionID != nil }) { return hit }
+        // A stack exposes its items directly. Selecting a stack itself in the
+        // tree (or on its background) still lets a drag carry the whole stack.
+        if let index = parents.firstIndex(where: { $0.stackLayout != nil }) {
+            if let active = parents.first(where: { $0.stackLayout != nil && selection.contains($0.id) }) {
+                return active.id
+            }
+            return parents[..<index].last(where: { $0.kind == .frame || ($0.kind == .group && !$0.selectsChildren) })?.id ?? hit
+        }
         return parents.last(where: { $0.kind == .group && !$0.selectsChildren })?.id ?? hit
     }
 

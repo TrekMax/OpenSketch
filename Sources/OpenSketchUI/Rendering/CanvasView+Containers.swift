@@ -6,6 +6,7 @@ struct ContainerDrag {
     let point: CGPoint
     let pageID: UUID
     let dropTargetID: UUID?
+    let insertion: StackInsertion?
 }
 
 extension CanvasView {
@@ -17,8 +18,13 @@ extension CanvasView {
             clearContainerDrag()
             return
         }
-        containerDrag = ContainerDrag(point: point, pageID: session.pageID,
-                                      dropTargetID: session.dragTarget(at: point))
+        let target = session.dragTarget(at: point)
+        let insertion = session.stackInsertion(in: target, at: point)
+        if insertion != nil {
+            guides = []
+            layerMove?.measurement = nil
+        }
+        containerDrag = ContainerDrag(point: point, pageID: session.pageID, dropTargetID: target, insertion: insertion)
     }
 
     func finishContainerDrop() {
@@ -42,6 +48,20 @@ extension CanvasView {
         if let id = drag.dropTargetID, let node = session.document.node(id: id),
            let transform = SceneGeometry.worldTransform(id: id, in: session.page) {
             strokeContainerOutline(CGRect(origin: .zero, size: node.frame.size), transform: transform, in: context)
+            if let insertion = drag.insertion {
+                context.saveGState()
+                let a = insertion.start.applying(transform), b = insertion.end.applying(transform)
+                let radius = 3 / session.zoom
+                context.setLineWidth(radius)
+                context.setFillColor(EditorPalette.accent.cgColor)
+                context.move(to: a)
+                context.addLine(to: b)
+                context.strokePath()
+                for p in [a, b] {
+                    context.fillEllipse(in: CGRect(x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius))
+                }
+                context.restoreGState()
+            }
         }
         // The normal selection is clipped with its old parent. Keep an outer outline
         // visible while the artwork is dragged beyond that clipping frame.

@@ -53,7 +53,7 @@ public enum ContainerEditing {
         }
     }
 
-    /// Finds the deepest eligible frame in the topmost containing subtree, ignoring ordinary overlays.
+    /// Finds the deepest eligible frame or stack in the topmost containing subtree, ignoring ordinary overlays.
     /// This read-only path never encodes the document or allocates node identities.
     public static func dropTarget(in page: DesignPage, selection: Set<UUID>, at point: CGPoint) -> UUID? {
         dropTargets(in: page, selection: selection)(point)
@@ -64,12 +64,14 @@ public enum ContainerEditing {
     package static func dropTargets(in page: DesignPage, selection: Set<UUID>) -> (CGPoint) -> UUID? {
         guard !selection.isEmpty else { return { _ in nil } }
         let scene = SceneIndex(page: page)
-        guard let roots = try? scene.roots(for: selection), !roots.contains(where: { $0.node.kind == .frame }) else {
+        guard let roots = try? scene.roots(for: selection) else {
             return { _ in nil }
         }
         let rootIDs = Set(roots.map { $0.node.id })
+        let movingFrame = roots.contains { $0.node.kind == .frame }
         let frames = scene.entries.reversed().filter {
-            $0.node.kind == .frame && $0.isEditable && $0.hasValidGeometry &&
+            ($0.node.stackLayout != nil || (!movingFrame && $0.node.kind == .frame)) &&
+                $0.isEditable && $0.hasValidGeometry &&
                 !rootIDs.contains($0.node.id) && rootIDs.isDisjoint(with: $0.ancestors)
         }
         return { point in
@@ -87,7 +89,7 @@ public enum ContainerEditing {
 
     /// Returns an atomic value edit, retaining IDs, sizes, subtrees and world geometry.
     public static func reparenting(_ document: DesignDocument, pageID: UUID,
-                                  selection: Set<UUID>, to targetID: UUID?) throws -> DesignDocument {
+                                  selection: Set<UUID>, to targetID: UUID?, before next: UUID? = nil) throws -> DesignDocument {
         guard !selection.isEmpty else { return document }
         guard let pageIndex = document.pages.firstIndex(where: { $0.id == pageID }) else {
             throw LayerEditError.invalidSelection
@@ -97,7 +99,7 @@ public enum ContainerEditing {
         let rootIDs = Set(roots.map { $0.node.id })
         var targetWorld = CGAffineTransform.identity
         if let targetID {
-            guard let target = scene.byID[targetID], target.node.kind == .frame,
+            guard let target = scene.byID[targetID], target.node.kind == .frame || target.node.stackLayout != nil,
                   !rootIDs.contains(targetID), rootIDs.isDisjoint(with: target.ancestors) else {
                 throw LayerEditError.invalidSelection
             }
@@ -105,23 +107,41 @@ public enum ContainerEditing {
             guard target.hasValidGeometry else { throw LayerEditError.invalidGeometry }
             targetWorld = target.world
         }
-        guard !roots.contains(where: { $0.node.kind == .frame }) else {
+        let targetIsStack = targetID.flatMap { scene.byID[$0]?.node.stackLayout } != nil
+        func stackParent(_ root: Entry) -> DesignNode? {
+            guard let parent = root.ancestors.last.flatMap({ scene.byID[$0]?.node }), parent.stackLayout != nil else { return nil }
+            return parent
+        }
+        guard targetIsStack || !roots.contains(where: { $0.node.kind == .frame && stackParent($0) == nil }) else {
             return try validated(document)
         }
 
         // Prepare every conversion before removing anything from the candidate value.
         var moved: [DesignNode] = []
-        for root in roots where root.nearestFrameID != targetID {
+        for root in roots {
+            let oldStack = stackParent(root)
+            if targetIsStack {
+                if root.ancestors.last == targetID { continue }
+            } else if oldStack == nil, root.nearestFrameID == targetID { continue }
             let local = root.world.concatenating(targetWorld.inverted())
             guard validTransform(local) else { throw LayerEditError.invalidGeometry }
-            let node = SceneGeometry.settingLocalTransform(local, on: root.node)
+            var node = SceneGeometry.settingLocalTransform(local, on: root.node)
+            if oldStack != nil { node.constraints?.layoutOrder = nil }
             guard validGeometry(node) else { throw LayerEditError.invalidGeometry }
             moved.append(node)
         }
-        guard !moved.isEmpty else { return try validated(document) }
+        guard targetIsStack || !moved.isEmpty else { return try validated(document) }
         var candidate = document
         for node in moved { candidate.removeNode(id: node.id) }
         for node in moved { try candidate.insertNode(node, into: pageID, parentID: targetID) }
+        if targetIsStack, let targetID {
+            var ordered = roots.map { $0.node.id }
+            if let root = roots.first, let source = stackParent(root),
+               roots.allSatisfy({ $0.ancestors.last == source.id }) {
+                ordered = source.stackIndices().map { source.children[$0].id }.filter(rootIDs.contains)
+            }
+            candidate.updateNode(id: targetID) { $0.placeInStack(ordered, before: next) }
+        }
         return try validated(candidate)
     }
 

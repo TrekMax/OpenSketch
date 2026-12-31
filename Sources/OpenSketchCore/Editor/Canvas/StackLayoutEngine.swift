@@ -99,13 +99,7 @@ public enum StackLayoutEngine {
         func stretches(_ child: DesignNode) -> Bool {
             layout.alignment == .fill || wantsFill(child, along: horizontal ? .vertical : .horizontal)
         }
-        var indices = children.indices.filter { i in
-            children[i].constraints?.ignoresStack != true &&
-                (children[i].isVisible || children[i].constraints?.reservesHiddenSpace == true)
-        }
-        if indices.contains(where: { children[$0].constraints?.layoutOrder != nil }) {
-            indices.sort { (children[$0].constraints?.layoutOrder ?? $0) < (children[$1].constraints?.layoutOrder ?? $1) }
-        }
+        let indices = node.stackIndices()
 
         func distributed(_ mode: StackDistribution?, _ count: Int, _ free: Double, _ gap: Double) -> (Double, Double) {
             let extra = max(0, free), n = Double(count)
