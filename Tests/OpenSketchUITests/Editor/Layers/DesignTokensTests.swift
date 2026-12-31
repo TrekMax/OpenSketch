@@ -53,6 +53,23 @@ import Testing
         #expect(reopened.page.nodes.map(\.style.cornerRadius) == [8, 8])
     }
 
+    @Test func themeSelectionTracksUndoAndKeepsRedoOnReselection() throws {
+        @Bindable var session = EditorSession()
+        let dark = try #require(session.saveTheme(name: "Dark"))
+        let selection = $session.selectedThemeID
+        #expect(selection.wrappedValue == dark)
+        selection.wrappedValue = nil
+        #expect(session.document.activeThemeID == nil)
+        session.undo()
+        #expect(selection.wrappedValue == dark)
+        selection.wrappedValue = dark
+        #expect(session.canRedo)
+        session.redo()
+        #expect(selection.wrappedValue == nil)
+        selection.wrappedValue = dark
+        #expect(session.document.activeThemeID == dark)
+    }
+
     @Test func managerSupportsMultiSelectionDetachAndKeepsLocalEdits() throws {
         let nodes = [DesignNode(kind: .rectangle), DesignNode(kind: .rectangle)]
         let session = EditorSession(document: DesignDocument(pages: [.init(nodes: nodes)]))

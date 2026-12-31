@@ -22,7 +22,7 @@ private struct ThemePicker: View {
     @Bindable var session: EditorSession
 
     var body: some View {
-        Picker(L10n.text("设计主题"), selection: Binding(get: { session.document.activeThemeID }, set: session.selectTheme)) {
+        Picker(L10n.text("设计主题"), selection: $session.selectedThemeID) {
             Text(L10n.text("默认")).tag(UUID?.none)
             ForEach(session.document.designThemes) { theme in Text(theme.name).tag(Optional(theme.id)) }
         }

@@ -110,6 +110,13 @@ extension EditorSession {
         return document.designThemes.contains { $0.id == theme.id && $0.name == theme.name } ? theme.id : nil
     }
 
+    // A writable key path lets SwiftUI bind the picker without converting
+    // selectTheme into an @isolated(any) setter (Swift 6.3.3 IRGen crash).
+    var selectedThemeID: UUID? {
+        get { document.activeThemeID }
+        set { selectTheme(newValue) }
+    }
+
     func selectTheme(_ id: UUID?) {
         guard id != document.activeThemeID else { return }
         change { draft in
