@@ -36,6 +36,12 @@ struct DocumentEditValidationTests {
         doc.updateNode(id: child.id) { $0.frame.origin.x = 1e10 }
         #expect(throws: DocumentCodecError.invalidContent("point")) { _ = try next.checking(doc) }
         doc = initial
+        doc.updateNode(id: child.id) { $0.characterSpacing = 1e5 }
+        #expect(throws: DocumentCodecError.invalidContent("characterSpacing")) { _ = try next.checking(doc) }
+        doc = initial
+        doc.updateNode(id: child.id) { $0.paragraphSpacing = -1 }
+        #expect(throws: DocumentCodecError.invalidContent("paragraphSpacing")) { _ = try next.checking(doc) }
+        doc = initial
         doc.pages.append(DesignPage(nodes: [child]))
         #expect(throws: DocumentCodecError.invalidContent("duplicateID")) { _ = try next.checking(doc) }
         doc = initial

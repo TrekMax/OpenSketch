@@ -97,6 +97,7 @@ public extension DesignDocument {
             }
             inherit(\.text); inherit(\.fontName); inherit(\.fontSize); inherit(\.fontWeight)
             inherit(\.textAlignment); inherit(\.path); inherit(\.stackLayout); inherit(\.constraints)
+            inherit(\.lineHeight); inherit(\.characterSpacing); inherit(\.paragraphSpacing)
             inherit(\.textBaseline); inherit(\.textSizing)
             inherit(\.clipsContent); inherit(\.isVisible); inherit(\.prototypeLink)
             inherit(\.filter)

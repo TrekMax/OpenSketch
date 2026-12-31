@@ -32,7 +32,7 @@ enum FontWeights {
         }
         let face = font(node)
         func advance(_ text: String) -> CGFloat {
-            let string = NSAttributedString(string: text, attributes: [.font: face])
+            let string = NSAttributedString(string: text, attributes: TextLayout.attributes(node))
             return CTLineGetTypographicBounds(CTLineCreateWithAttributedString(string), nil, nil, nil)
         }
         guard let baseline = node.textBaseline else { return }

@@ -142,24 +142,8 @@ struct InspectorView: View {
                     TextField(L10n.text("文字内容"), text: textBinding(node, \.text), axis: .vertical)
                         .lineLimit(3...8).modifier(EditorFieldStyle(roundedInDark: true))
                         .accessibilityIdentifier("inspector.text")
-                    TextField(L10n.text("字体名称"), text: textBinding(node, \.fontName))
-                        .modifier(EditorFieldStyle(roundedInDark: true)).accessibilityIdentifier("inspector.font")
-                    Picker(L10n.text("字重"), selection: Binding(get: { node.fontWeight ?? 0 }, set: { value in
-                        session.update(node.id) { $0.fontWeight = value == 0 ? nil : value }
-                    })) {
-                        Text(L10n.text("自动")).tag(0)
-                        ForEach(Array(Set(Array(stride(from: 100, through: 900, by: 100)) + [node.fontWeight ?? 400])).sorted(), id: \.self) { weight in
-                            Text(String(weight)).tag(weight)
-                        }
-                    }.accessibilityIdentifier("inspector.fontWeight")
-                    HStack(spacing: 8) {
-                        number(.fontSize, node: node)
-                        Picker(L10n.text("对齐"), selection: Binding(get: { node.textAlignment }, set: { value in session.update(node.id) { $0.textAlignment = value } })) {
-                            Text(L10n.text("左")).tag(ParagraphAlignment.left)
-                            Text(L10n.text("中")).tag(ParagraphAlignment.center)
-                            Text(L10n.text("右")).tag(ParagraphAlignment.right)
-                        }.labelsHidden().accessibilityLabel(L10n.text("文字对齐")).accessibilityIdentifier("inspector.alignment")
-                    }
+                    InspectorTypography(session: session, node: node)
+                        .id(node.id)
                 }
                 if !session.editable(node.id) {
                     Text(L10n.text("图层或祖先已锁定 / 隐藏")).foregroundStyle(.secondary)

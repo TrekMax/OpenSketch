@@ -450,6 +450,9 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var textBaseline: Double?
     /// Absent for legacy text and SVG labels with their own baseline anchor.
     public var textSizing: TextSizing?
+    public var lineHeight: Double?
+    public var characterSpacing: Double?
+    public var paragraphSpacing: Double?
     public var effectiveTextSizing: TextSizing {
         textSizing ?? (constraints?.fitsTextWidth == true || textBaseline != nil ? .autoWidth : .fixed)
     }
@@ -492,6 +495,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, frame, rotation, isVisible, isLocked, clipsContent, style, text, fontName
+        case lineHeight, characterSpacing, paragraphSpacing
         case textSizing, fontWeight, fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID
         case stackLayout, constraints, selectsChildren, componentSourceID, prototypeLink, omitsBackgroundOnExport, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform, isSVGContainer, svgContainerBaseSize
     }
@@ -529,6 +533,9 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 24
         textAlignment = try c.decodeIfPresent(ParagraphAlignment.self, forKey: .textAlignment) ?? .left
         textBaseline = try c.decodeIfPresent(Double.self, forKey: .textBaseline)
+        lineHeight = try c.decodeIfPresent(Double.self, forKey: .lineHeight)
+        characterSpacing = try c.decodeIfPresent(Double.self, forKey: .characterSpacing)
+        paragraphSpacing = try c.decodeIfPresent(Double.self, forKey: .paragraphSpacing)
         textSizing = try c.decodeIfPresent(TextSizing.self, forKey: .textSizing)
         path = try c.decodeIfPresent(VectorPath.self, forKey: .path) ?? .init()
         children = try c.decodeIfPresent([DesignNode].self, forKey: .children) ?? []
@@ -561,6 +568,9 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(fontWeight, forKey: .fontWeight)
         try c.encode(fontSize, forKey: .fontSize); try c.encode(textAlignment, forKey: .textAlignment)
         try c.encodeIfPresent(textBaseline, forKey: .textBaseline)
+        try c.encodeIfPresent(lineHeight, forKey: .lineHeight)
+        try c.encodeIfPresent(characterSpacing, forKey: .characterSpacing)
+        try c.encodeIfPresent(paragraphSpacing, forKey: .paragraphSpacing)
         try c.encodeIfPresent(textSizing, forKey: .textSizing)
         try c.encode(path, forKey: .path); try c.encodeIfPresent(booleanSource, forKey: .booleanSource)
         try c.encodeIfPresent(filter, forKey: .filter)

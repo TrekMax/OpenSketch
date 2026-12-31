@@ -180,10 +180,11 @@ import OpenSketchCore
             return "<path d=\"\(path(node.path))\"/>"
         case .text:
             let weight = node.fontWeight.map { " font-weight=\"\($0)\"" } ?? ""
+            let tracking = node.characterSpacing.map { " letter-spacing=\"\(number($0))\"" } ?? ""
             let alignment = node.textAlignment
             let x = alignment == .center ? rect.midX : alignment == .right ? rect.maxX : 0
             let anchor = alignment == .center ? "middle" : alignment == .right ? "end" : "start"
-            return "<text x=\"\(number(x))\" text-anchor=\"\(anchor)\"\(weight) y=\"\(number(node.textBaseline ?? node.fontSize))\" xml:space=\"preserve\" font-family=\"\(escape(node.fontName))\" font-size=\"\(number(node.fontSize))\">\(escape(node.text))</text>"
+            return "<text x=\"\(number(x))\" text-anchor=\"\(anchor)\"\(weight)\(tracking) y=\"\(number(node.textBaseline ?? node.fontSize))\" xml:space=\"preserve\" font-family=\"\(escape(node.fontName))\" font-size=\"\(number(node.fontSize))\">\(escape(node.text))</text>"
         }
     }
 

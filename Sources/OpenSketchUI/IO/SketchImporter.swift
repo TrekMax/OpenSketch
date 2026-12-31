@@ -624,6 +624,15 @@ final class SketchImporter {
             }
             result.fontName = font?["name"] as? String ?? "Helvetica Neue"
             result.fontSize = font?["size"] as? Double ?? 14
+            if let tracking = attrs?["kerning"] as? Double, (-1e4...1e4).contains(tracking), tracking != 0 {
+                result.characterSpacing = tracking
+            }
+            if let paragraph = attrs?["paragraphStyle"] as? Object {
+                if let height = paragraph["maximumLineHeight"] as? Double ?? paragraph["minimumLineHeight"] as? Double,
+                   (0.1...1e5).contains(height) { result.lineHeight = height }
+                if let spacing = paragraph["paragraphSpacing"] as? Double,
+                   (0...1e5).contains(spacing), spacing > 0 { result.paragraphSpacing = spacing }
+            }
             if paint.fill == nil && paint.linearGradient == nil && paint.fillPattern == nil {
                 result.style.fill = color(attrs?["MSAttributedStringColorAttribute"]) ?? .black
             }

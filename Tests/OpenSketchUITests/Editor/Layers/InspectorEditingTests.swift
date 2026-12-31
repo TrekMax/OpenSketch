@@ -22,6 +22,8 @@ import OpenSketchCore
         case .strokeWidth: (0, 10000)
         case .cornerRadius, .cornerTopLeft, .cornerTopRight, .cornerBottomRight, .cornerBottomLeft: (0, 1e7)
         case .fontSize: (1, 1000)
+        case .lineHeight, .paragraphSpacing: (0, 1e5)
+        case .characterSpacing: (-1e4, 1e4)
         }
         #expect(property.value(in: low) == limits.0)
         s.setInspectorNumber(property, nodeID: id, value: 2e10)

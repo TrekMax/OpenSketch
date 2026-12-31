@@ -33,6 +33,11 @@ extension DocumentCodec {
                     // 2 KiB covers numeric values, optional keys and pretty-print
                     // indentation for the optional weight and baseline.
                     budget -= 2048
+                    // Four optional text keys can add indentation at maximum depth.
+                    if a.textSizing != b.textSizing || a.lineHeight != b.lineHeight ||
+                        a.characterSpacing != b.characterSpacing || a.paragraphSpacing != b.paragraphSpacing {
+                        budget -= 2048
+                    }
                     if a.name != b.name { budget -= 6 * b.name.utf8.count }
                     if a.text != b.text { budget -= 6 * b.text.utf8.count }
                     if a.fontName != b.fontName { budget -= 6 * b.fontName.utf8.count }
@@ -44,6 +49,10 @@ extension DocumentCodec {
                     a.fontSize = b.fontSize
                     a.textBaseline = b.textBaseline
                     a.textAlignment = b.textAlignment
+                    a.textSizing = b.textSizing
+                    a.lineHeight = b.lineHeight
+                    a.characterSpacing = b.characterSpacing
+                    a.paragraphSpacing = b.paragraphSpacing
                     a.frame = b.frame
                     a.rotation = b.rotation
                     a.isVisible = b.isVisible

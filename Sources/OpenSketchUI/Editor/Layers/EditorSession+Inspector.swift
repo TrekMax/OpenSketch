@@ -4,6 +4,7 @@ import OpenSketchCore
 /// Display units, validation and mutation are identical for typing and scrubbing.
 enum InspectorNumberProperty: String, CaseIterable {
     case x, y, width, height, rotation, opacity, strokeWidth, cornerRadius, fontSize
+    case lineHeight, characterSpacing, paragraphSpacing
     case cornerTopLeft, cornerTopRight, cornerBottomRight, cornerBottomLeft, cornerSmoothing
 
     var cornerIndex: Int? {
@@ -21,6 +22,9 @@ enum InspectorNumberProperty: String, CaseIterable {
         case .x: "X"; case .y: "Y"; case .width: L10n.text("宽"); case .height: L10n.text("高")
         case .rotation: L10n.text("旋转"); case .opacity: L10n.text("透明度"); case .strokeWidth: L10n.text("线宽")
         case .cornerRadius: L10n.text("圆角"); case .fontSize: L10n.text("字号")
+        case .lineHeight: L10n.text("行高")
+        case .characterSpacing: L10n.text("字间距")
+        case .paragraphSpacing: L10n.text("段间距")
         case .cornerTopLeft: L10n.text("左上角")
         case .cornerTopRight: L10n.text("右上角")
         case .cornerBottomRight: L10n.text("右下角")
@@ -45,7 +49,7 @@ enum InspectorNumberProperty: String, CaseIterable {
     func canEdit(_ node: DesignNode) -> Bool {
         switch self {
         case .width, .height: node.kind != .group || !node.children.isEmpty || node.isSVGContainer || node.stackLayout != nil
-        case .fontSize: node.kind == .text
+        case .fontSize, .lineHeight, .characterSpacing, .paragraphSpacing: node.kind == .text
         case .strokeWidth: node.kind != .group
         case .cornerTopLeft, .cornerTopRight, .cornerBottomRight, .cornerBottomLeft, .cornerSmoothing:
             node.kind == .rectangle || node.kind == .frame || node.kind == .group
@@ -63,6 +67,9 @@ enum InspectorNumberProperty: String, CaseIterable {
             if let i = cornerIndex, let radii = node.style.cornerRadii, radii.indices.contains(i) { radii[i] }
             else { node.style.cornerRadius }
         case .fontSize: node.fontSize
+        case .lineHeight: node.lineHeight ?? 0
+        case .characterSpacing: node.characterSpacing ?? 0
+        case .paragraphSpacing: node.paragraphSpacing ?? 0
         }
     }
     func normalized(_ value: Double) -> Double? {
@@ -76,6 +83,9 @@ enum InspectorNumberProperty: String, CaseIterable {
         case .cornerRadius, .cornerTopLeft, .cornerTopRight, .cornerBottomRight, .cornerBottomLeft:
             return min(1e7, max(0, value))
         case .fontSize: return min(1000, max(1, value))
+        case .lineHeight: return value <= 0 ? 0 : min(1e5, max(0.1, value))
+        case .characterSpacing: return min(1e4, max(-1e4, value))
+        case .paragraphSpacing: return min(1e5, max(0, value))
         }
     }
     @MainActor func write(_ value: Double, to node: inout DesignNode) {
@@ -95,6 +105,9 @@ enum InspectorNumberProperty: String, CaseIterable {
             node.style.cornerRadii = radii
             node.style.cornerRadius = radii[0]
         case .fontSize: node.fontSize = value; FontWeights.fit(&node)
+        case .lineHeight: node.lineHeight = value == 0 ? nil : value; FontWeights.fit(&node)
+        case .characterSpacing: node.characterSpacing = value == 0 ? nil : value; FontWeights.fit(&node)
+        case .paragraphSpacing: node.paragraphSpacing = value == 0 ? nil : value; FontWeights.fit(&node)
         }
     }
 }

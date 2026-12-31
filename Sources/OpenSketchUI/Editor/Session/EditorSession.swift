@@ -360,7 +360,9 @@ struct PathInspectorState: Equatable {
                 let previous = node
                 body(&node)
                 if node.text != previous.text || node.fontName != previous.fontName ||
-                    node.fontWeight != previous.fontWeight || node.fontSize != previous.fontSize {
+                    node.fontWeight != previous.fontWeight || node.fontSize != previous.fontSize ||
+                    node.lineHeight != previous.lineHeight || node.characterSpacing != previous.characterSpacing ||
+                    node.paragraphSpacing != previous.paragraphSpacing {
                     FontWeights.fit(&node)
                 }
                 if node.frame.size != size { node.syncSVGScale() }

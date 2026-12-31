@@ -730,3 +730,11 @@
 "自动宽度" = "Auto Width";
 "自动高度" = "Auto Height";
 "固定尺寸" = "Fixed";
+"行高" = "Line Height";
+"字间距" = "Character Spacing";
+"段间距" = "Paragraph Spacing";
+"行高（0 为自动）" = "Line Height (0 for Auto)";
+"两端对齐" = "Justify";
+"搜索字体" = "Search fonts";
+"未找到字体" = "No fonts found";
+"选择字体" = "Choose Font";

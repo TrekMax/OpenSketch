@@ -88,6 +88,9 @@ struct InspectorNumberField: NSViewRepresentable {
         switch property {
         case .cornerRadius: scrubLabel.symbol = "square"
         case .strokeWidth: scrubLabel.symbol = "lineweight"
+        case .lineHeight: scrubLabel.symbol = "arrow.up.and.down.text.horizontal"
+        case .characterSpacing: scrubLabel.symbol = "arrow.left.and.right"
+        case .paragraphSpacing: scrubLabel.symbol = "paragraphsign"
         default: scrubLabel.symbol = nil
         }
         scrubLabel.cornerIndex = property.cornerIndex
@@ -104,7 +107,8 @@ struct InspectorNumberField: NSViewRepresentable {
         guard let session, let nodeID else { return }
         let value = session.inspectorValue(property, nodeID: nodeID)
         field.stringValue = value.flatMap { formatter.string(from: NSNumber(value: $0)) } ?? ""
-        field.toolTip = field.stringValue + "\n" + InspectorNudge.help
+        let hint = property == .lineHeight ? L10n.text("行高（0 为自动）") : property.title
+        field.toolTip = hint + "  " + field.stringValue + "\n" + InspectorNudge.help
     }
     override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateColors() }
     private func updateColors() {

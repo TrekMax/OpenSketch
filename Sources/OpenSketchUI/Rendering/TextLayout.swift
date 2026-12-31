@@ -30,10 +30,22 @@ private final class OutlineLayoutManager: NSLayoutManager {
     static func attributes(_ node: DesignNode) -> [NSAttributedString.Key: Any] {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = switch node.textAlignment { case .left: .left; case .center: .center; case .right: .right; case .justified: .justified }
-        return [.font: FontWeights.font(node), .foregroundColor: (node.style.fill ?? .black).nsColor, .paragraphStyle: paragraph]
+        if let height = node.lineHeight {
+            paragraph.minimumLineHeight = height
+            paragraph.maximumLineHeight = height
+        }
+        paragraph.paragraphSpacing = node.paragraphSpacing ?? 0
+        var result: [NSAttributedString.Key: Any] = [
+            .font: FontWeights.font(node), .foregroundColor: (node.style.fill ?? .black).nsColor,
+            .paragraphStyle: paragraph
+        ]
+        if let tracking = node.characterSpacing { result[.kern] = tracking }
+        return result
     }
     static func layout(_ node: DesignNode, manager: NSLayoutManager = NSLayoutManager()) -> (NSTextStorage, NSLayoutManager, NSTextContainer) {
         let storage = NSTextStorage(string: node.text, attributes: attributes(node))
+        // Explicit leading already includes the face's own line gap.
+        if node.lineHeight != nil { manager.usesFontLeading = false }
         let container = NSTextContainer(size: node.frame.size)
         container.lineFragmentPadding = 0; storage.addLayoutManager(manager); manager.addTextContainer(container); manager.ensureLayout(for: container)
         return (storage, manager, container)
@@ -54,7 +66,7 @@ private final class OutlineLayoutManager: NSLayoutManager {
         return withExtendedLifetime(storage) {
             let used = manager.usedRect(for: container)
             let width = mode == .autoWidth ? min(1e7, max(1, ceil(used.width))) : node.frame.width
-            let natural = manager.defaultLineHeight(for: FontWeights.font(node))
+            let natural = node.lineHeight ?? manager.defaultLineHeight(for: FontWeights.font(node))
             let height = max(natural, used.maxY, manager.extraLineFragmentRect.maxY)
             return CGSize(width: width, height: min(1e7, ceil(height)))
         }

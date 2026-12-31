@@ -441,6 +441,9 @@ public enum DocumentCodec {
                           abs(v[0] * v[3] - v[1] * v[2]) > 1e-12 else { throw DocumentCodecError.invalidContent("affineTransform") }
                 }
                 try number(node.fontSize, in: 0.1...1e5, field: "fontSize")
+                if let h = node.lineHeight { try number(h, in: 0.1...1e5, field: "lineHeight") }
+                if let k = node.characterSpacing { try number(k, in: -1e4...1e4, field: "characterSpacing") }
+                if let p = node.paragraphSpacing { try number(p, in: 0...1e5, field: "paragraphSpacing") }
                 if let baseline = node.textBaseline { try number(baseline, in: -1e7...1e7, field: "textBaseline") }
                 if let weight = node.fontWeight, !(1...1000).contains(weight) {
                     throw DocumentCodecError.invalidContent("fontWeight")
