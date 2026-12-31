@@ -79,7 +79,15 @@ import OpenSketchCore
     public override func selectAll(_ sender: Any?) { session.finishInput?(); session.selection = Set(SceneGeometry.traversal(in: session.page).filter { session.editable($0.id) }.map(\.id)) }
     @objc func copy(_ sender: Any?) { session.finishInput?(); session.copy() }
     @objc func paste(_ sender: Any?) { session.finishInput?(); session.paste() }
-    @objc func duplicate(_ sender: Any?) { session.finishInput?(); session.duplicate() }
+    private func canDuplicate(in focusedWindow: NSWindow?) -> Bool {
+        let target = focusedWindow ?? window
+        return (window == nil || target === window) && !(target?.firstResponder is NSTextView)
+            && session.pathInspector == nil && !session.roots.isEmpty && session.canChangeEffectStructure(session.selection)
+    }
+    @objc func duplicate(_ sender: Any?) {
+        guard canDuplicate(in: NSApp.keyWindow) else { return }
+        session.duplicate()
+    }
     @objc func delete(_ sender: Any?) { session.deleteSelection() }
     @objc func toggleMap(_ sender: Any?) { CanvasMapPreferences.shared.visible.toggle() }
     @objc func resetMap(_ sender: Any?) { CanvasMapPreferences.shared.reset() }
@@ -164,6 +172,7 @@ import OpenSketchCore
             return !isSettingsWindow(target) && (window == nil || target === window)
                 && command.validate(menuItem, session: session, responder: target?.firstResponder)
         }
+        if menuItem.action == #selector(duplicate(_:)) { return canDuplicate(in: focusedWindow) }
         if menuItem.action == #selector(clearRecent(_:)) { return !recents.urls.isEmpty }
         if menuItem.action == #selector(revealDocument(_:)) {
             let isSource = session.url == nil && session.importedSourceURL != nil
@@ -196,7 +205,7 @@ import OpenSketchCore
             menuItem.state = (menuItem.representedObject as? String) == appearance.mode.rawValue ? .on : .off
             return true
         }
-        return switch menuItem.action { case #selector(undo(_:)): activeTextEditor.map { $0.undoManager?.canUndo ?? false } ?? session.canUndo; case #selector(redo(_:)): activeTextEditor.map { $0.undoManager?.canRedo ?? false } ?? session.canRedo; case #selector(copy(_:)), #selector(duplicate(_:)), #selector(delete(_:)): !session.roots.isEmpty; default: true }
+        return switch menuItem.action { case #selector(undo(_:)): activeTextEditor.map { $0.undoManager?.canUndo ?? false } ?? session.canUndo; case #selector(redo(_:)): activeTextEditor.map { $0.undoManager?.canRedo ?? false } ?? session.canRedo; case #selector(copy(_:)), #selector(delete(_:)): !session.roots.isEmpty; default: true }
     }
 
     // Reserve the appearance control, gap and extra room for a five-digit percentage.

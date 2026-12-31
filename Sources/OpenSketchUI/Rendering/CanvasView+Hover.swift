@@ -6,6 +6,7 @@ struct CanvasHover {
     let id: UUID
     let path: CGPath
     let clips: [CGPath]
+    var offsets: CanvasMeasurement?
 
     @MainActor init(_ node: DesignNode, session: EditorSession) {
         id = node.id
@@ -80,14 +81,16 @@ extension CanvasView {
     }
 
     private func showMeasurement(to target: UUID? = nil) {
-        measurement = CanvasMeasurement(session: session, target: target)
-        if measurement != nil { needsDisplay = true }
+        guard let comparison = CanvasMeasurement(session: session, target: target) else { return }
+        if comparison.showsOffsets { hover?.offsets = comparison }
+        else { measurement = comparison }
+        needsDisplay = true
     }
 
     func clearHover() {
         transformCursor = nil
         measurementHit = nil
-        if measurement != nil {
+        if measurement != nil || hover?.offsets != nil {
             measurement = nil
             needsDisplay = true
         }
@@ -117,33 +120,49 @@ extension CanvasView {
             return
         }
         let point = world(event)
-        if let drag = transformHit(at: point, flags: event.modifierFlags) {
+        let compare = event.modifierFlags.contains(.option) && !session.selection.isEmpty
+        // A one-point gap can be smaller than the edge's resize hit area.
+        // Prefer artwork for measuring, while retaining mouse-down hit rules.
+        if !compare, let drag = transformHit(at: point, flags: event.modifierFlags) {
             if transformCursor == nil { clearHover() }
             transformCursor = drag.cursor
             return
         }
         transformCursor = nil
-        guard let (hit, id) = canvasHit(at: point, modifiers: event.modifierFlags),
-              let node = session.node(id) else { clearHover(); return }
-        let compare = event.modifierFlags.contains(.option) && !session.selection.isEmpty
-        // Cache even a no-gap result, e.g. two partially overlapping paths.
-        // refreshCanvas clears the key on selection, page or geometry changes.
-        if !hoveringFromSidebar, measurementHit == hit, (hover != nil) == compare { return }
-        if session.selection.contains(hit) || session.selection.contains(id)
-            || (!compare && !session.selection.isEmpty && session.ancestors(of: hit).contains { session.selection.contains($0.id) }) {
+        guard let (hit, target) = canvasHit(at: point, modifiers: event.modifierFlags) else { clearHover(); return }
+        let direct = compare && event.modifierFlags.contains(.command)
+        var id = target
+        if compare && !direct, !session.selection.contains(hit) {
+            // Option measures the group as a unit. Command reaches its child.
+            // When editing siblings inside that same group keep their own bounds.
+            let group = session.canvasSelectionTarget(hit, direct: false)
+            if group != hit && !session.selection.contains(where: { selected in
+                session.ancestors(of: selected).contains { $0.id == group }
+            }) { id = group }
+        }
+        guard let node = session.node(id) else { clearHover(); return }
+        let selected = session.selection.contains(hit) || session.selection.contains(id)
+            || (!direct && !session.selection.isEmpty && session.ancestors(of: hit).contains {
+                session.selection.contains($0.id) && (!compare || $0.kind == .group)
+            })
+        // refreshCanvas clears both the hit and the measurement when the
+        // selection, page or geometry changes.
+        if !hoveringFromSidebar, measurementHit == id, (hover != nil) == (compare && !selected) { return }
+        if selected {
             clearHover()
-            measurementHit = hit
+            measurementHit = id
             showMeasurement()
             return
         }
         guard hoveringFromSidebar || hover?.id != id || compare || measurementHit != nil else { return }
         clearHover()
-        if compare { measurementHit = hit; showMeasurement(to: hit) }
         hover = CanvasHover(node, session: session)
+        if compare { measurementHit = id; showMeasurement(to: id) }
         invalidateHover(hover)
     }
 
     override func flagsChanged(with event: NSEvent) {
+        updateMoveModifiers(event)
         if let point = resizing?.pointer { updateTransform(to: point, flags: event.modifierFlags) }
         if zoomTool != nil { window?.invalidateCursorRects(for: self) }
         if canHover || session.tool == .pen || pen != nil || pathEdit != nil { mouseMoved(with: event) }

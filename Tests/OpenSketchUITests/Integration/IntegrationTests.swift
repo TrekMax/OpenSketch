@@ -91,7 +91,11 @@ import OpenSketchCore
         let s = EditorSession(document: DesignDocument(pages: [DesignPage(nodes: [parent])]))
         s.selection = [child.id]; s.duplicate()
         let copy = try #require(s.selected)
-        #expect(copy.frame.origin == CGPoint(x: 130, y: 240))
+        // Repeating ⌘D keeps the sibling hierarchy. Verify the actual page
+        // position, independent of whether the parent transforms its child.
+        let world = try #require(SceneGeometry.worldTransform(id: copy.id, in: s.page))
+        #expect(CGPoint.zero.applying(world) == CGPoint(x: 130, y: 240))
+        #expect(s.document.parentID(of: copy.id) == parent.id)
     }
     @Test func sidebarDuplicateCommitsInlineTextBeforeSnapshotAndKeepsUndoBoundaries() throws {
         let node = DesignNode(kind: .text, text: "A")

@@ -44,6 +44,7 @@ struct CanvasHost: NSViewRepresentable {
     var guides: [SnapGuide] = []
     var penSnapping = PenSnapping()
     var containerDrag: ContainerDrag?
+    var layerMove: CanvasLayerMove?
     var pathHover: CanvasPathHover? {
         didSet {
             guard pathHover?.outlineID != oldValue?.outlineID else { return }
@@ -435,7 +436,8 @@ struct CanvasHost: NSViewRepresentable {
         else { drawPathEditingOverlay(in: c) }
         c.restoreGState()
         titles.draw(in: self, dirty: dirtyRect)
-        if canHover { measurement?.draw(in: self, context: c) }
+        if canHover { (measurement ?? hover?.offsets)?.draw(in: self, context: c) }
+        moveMeasurement?.draw(in: self, context: c)
         if session.page.nodes.isEmpty { (L10n.text("开始设计\n选择上方工具，然后在画布中拖动") as NSString).draw(in: CGRect(x: 40, y: 35, width: 340, height: 70), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor.secondaryLabelColor]) }
         drawZoomMarquee(in: c)
         drawTransformBadge()
@@ -468,6 +470,14 @@ struct CanvasHost: NSViewRepresentable {
            let label = title(at: convert(event.locationInWindow, from: nil)) {
             session.finishInput?()
             window?.makeFirstResponder(self)
+            if event.clickCount == 1, event.modifierFlags.contains(.option), session.editable(label.id) {
+                layerMove = CanvasLayerMove(session: session, hit: label.id)
+                if !session.selection.contains(label.id) { session.selection = [label.id] }
+                start = world(event)
+                session.beginGesture()
+                needsDisplay = true
+                return
+            }
             session.selectLayer(label.id, extending: event.clickCount == 1 && event.modifierFlags.contains(.shift))
             if event.clickCount == 2 {
                 session.startSidebarRename(.layer(pageID: session.pageID, nodeID: label.id))
@@ -507,8 +517,14 @@ struct CanvasHost: NSViewRepresentable {
                 return
             }
             if let (hit, target) = canvasHit(at: p, modifiers: event.modifierFlags) {
-                if event.modifierFlags.contains(.shift) { if session.selection.contains(target) { session.selection.remove(target) } else { session.selection.insert(target) } }
-                else if !session.selection.contains(target) { session.selection = [target] }
+                let move = CanvasLayerMove(session: session, hit: hit)
+                if event.modifierFlags.contains(.shift), !event.modifierFlags.contains(.option) {
+                    // Defer removal so Shift can constrain a drag on a selected layer.
+                    if session.selection.contains(target) { move.removeOnClick = target }
+                    else { session.selection.insert(target) }
+                } else if !session.selection.contains(target) {
+                    session.selection = [target]
+                }
                 if event.clickCount == 2, session.node(hit)?.kind == .path {
                     beginPathEditing(hit, at: p, insert: event.modifierFlags.contains(.option))
                     return
@@ -517,6 +533,7 @@ struct CanvasHost: NSViewRepresentable {
                     session.selection = [hit]
                     start = nil; beginText(hit, at: convert(event.locationInWindow, from: nil)); return
                 }
+                layerMove = move
             } else {
                 beginMarquee(at: p, extending: event.modifierFlags.contains(.shift))
                 start = nil; needsDisplay = true; return
@@ -552,8 +569,7 @@ struct CanvasHost: NSViewRepresentable {
         else if resizing != nil {
             updateTransform(to: p, flags: event.modifierFlags)
         } else {
-            let applied = moveSnapping(to: p, from: start, event: event)
-            updateContainerDrag(to: p, from: start, applied: applied)
+            updateLayerMove(to: p, flags: event.modifierFlags)
         }
         needsDisplay = true
     }
@@ -572,6 +588,8 @@ struct CanvasHost: NSViewRepresentable {
             }
             pen = nil
             needsDisplay = true
+        } else if layerMove != nil {
+            finishLayerMove()
         } else if start != nil {
             // Ordinary frames still use their layout constraints on resize.
             let transformed = resizing?.box.node.kind == .group ? resizing?.box.roots : nil
@@ -640,7 +658,7 @@ struct CanvasHost: NSViewRepresentable {
             if pen != nil {
                 finishGesture(cancelPen: true)
             } else if start != nil {
-                session.cancelGesture()
+                if layerMove != nil { finishLayerMove(cancel: true) } else { session.cancelGesture() }
                 if let drag = resizing, drag.selection != nil {
                     session.selectionFrames.live = (session.page, session.selection, drag.box)
                 }

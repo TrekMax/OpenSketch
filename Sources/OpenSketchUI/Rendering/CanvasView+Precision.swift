@@ -48,17 +48,6 @@ extension CanvasView {
         needsDisplay = true
     }
 
-    func moveSnapping(to point: CGPoint, from origin: CGPoint, event: NSEvent) -> Bool {
-        guard session.gestureStart != nil else { return false }
-        let raw = CGSize(width: point.x - origin.x, height: point.y - origin.y)
-        let result = session.snapping && !event.modifierFlags.contains(.control)
-            ? session.snapDrag(raw, tolerance: 6 / session.zoom)
-            : MovementSnap(translation: raw, guides: [])
-        let applied = session.moveSelection(by: result.translation)
-        guides = applied ? result.guides : []
-        return applied
-    }
-
     func drawPrecision(in context: CGContext) {
         context.saveGState()
         context.setStrokeColor(EditorPalette.accent.cgColor)

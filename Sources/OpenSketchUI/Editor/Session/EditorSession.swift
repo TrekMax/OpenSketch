@@ -51,13 +51,15 @@ struct PathInspectorState: Equatable {
     @ObservationIgnored var editValidation: DocumentCodec.EditValidation?
     var history: DocumentHistory
     var pageID: UUID {
-        willSet { if newValue != pageID { finishPathOffset?(false); sidebarLayerDrag = nil; finishInspectorInput(); discardEffectDrafts() } }
+        willSet { if newValue != pageID { duplicateStep = nil; finishPathOffset?(false); sidebarLayerDrag = nil; finishInspectorInput(); discardEffectDrafts() } }
         didSet { if oldValue != pageID { selectedPageIDs = [pageID] } }
     }
     private(set) var selectedPageIDs: Set<UUID>
+    @ObservationIgnored var duplicateStep: DuplicateStep?
     var selection: Set<UUID> = [] {
         willSet {
             if newValue != selection {
+                duplicateStep = nil
                 finishPathOffset?(false)
                 finishInspectorInput()
                 inspectorAspectLocked = false
@@ -147,6 +149,7 @@ struct PathInspectorState: Equatable {
         let selection: Set<UUID>
         let index: Int
         let movement: CanvasEditing.Movement
+        let page: DesignPage
         var target: ((CGPoint) -> UUID?)?
     }
     @ObservationIgnored private var canvasFinishInput: (() -> Void)?
@@ -366,20 +369,38 @@ struct PathInspectorState: Equatable {
         }
         if let drag, drag.index == index, drag.selection == selection { return drag }
         let movement = try CanvasEditing.Movement(in: start.pages[index], selection: selection)
-        let prepared = Drag(selection: selection, index: index, movement: movement)
+        let prepared = Drag(selection: selection, index: index, movement: movement, page: start.pages[index])
         drag = prepared
         return prepared
     }
 
-    func snapDrag(_ delta: CGSize, tolerance: CGFloat) -> MovementSnap {
-        (try? prepareDrag().movement.snap(delta, tolerance: tolerance))
+    // The document history and gestureStart keep the true mouse-down
+    // document. Only the movement snapshot contains provisional copies.
+    func startCopyDrag(of sources: Set<UUID>) -> DuplicateStep? {
+        guard let initial = gestureStart, let index = initial.pages.firstIndex(where: { $0.id == pageID }),
+              let copies = LayerCopies(in: initial.pages[index], selection: sources, session: self),
+              let movement = try? CanvasEditing.Movement(in: copies.page, selection: copies.ids) else { return nil }
+        var preview = initial
+        preview.pages[index] = copies.page
+        document = preview
+        selection = copies.ids
+        drag = Drag(selection: selection, index: index, movement: movement, page: copies.page)
+        return copies.step
+    }
+
+    func dragDistances(at delta: CGSize) -> [SnapGuide] {
+        (try? prepareDrag().movement.distances(at: delta)) ?? []
+    }
+
+    func snapDrag(_ delta: CGSize, tolerance: CGFloat, lockedAxis: LayerAxis? = nil) -> MovementSnap {
+        (try? prepareDrag().movement.snap(delta, tolerance: tolerance, lockedAxis: lockedAxis))
             ?? MovementSnap(translation: delta, guides: [])
     }
 
     func dragTarget(at point: CGPoint) -> UUID? {
-        guard let prepared = try? prepareDrag(), let start = gestureStart else { return nil }
+        guard let prepared = try? prepareDrag() else { return nil }
         if let target = prepared.target { return target(point) }
-        let target = ContainerEditing.dropTargets(in: start.pages[prepared.index], selection: selection)
+        let target = ContainerEditing.dropTargets(in: prepared.page, selection: selection)
         drag?.target = target
         return target(point)
     }
@@ -404,7 +425,7 @@ struct PathInspectorState: Equatable {
         if let penHistory, penHistory.canUndo { penHistory.step(false); return }
         finishInput?()
         if !effectDraftIDs.isEmpty { discardEffectDrafts(); reconcilePage(); return }
-        if let d = history.undo(current: document) { document = d }; reconcilePage()
+        if let d = history.undo(current: document) { duplicateStep = nil; document = d }; reconcilePage()
     }
     func redo() {
         if let penHistory {
@@ -413,7 +434,7 @@ struct PathInspectorState: Equatable {
         }
         finishInput?()
         discardEffectDrafts()
-        if let d = history.redo(current: document) { document = d }
+        if let d = history.redo(current: document) { duplicateStep = nil; document = d }
         reconcilePage()
     }
     func reconcilePage() {
@@ -457,7 +478,10 @@ struct PathInspectorState: Equatable {
                 }
             }
             selection = Set(copies.map(\.id))
-        } else { insert(detachedSelection().map { $0.cloned() }) }
+        } else {
+            let delta = duplicateStep?.displacement(in: self) ?? CGSize(width: 20, height: 20)
+            repeatDuplicate(by: delta)
+        }
     }
     func insert(_ nodes: [DesignNode]) {
         finishInput?(); reconcilePage(); var candidate = document

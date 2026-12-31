@@ -10,7 +10,13 @@ public struct SnapGuide: Equatable, Sendable {
 public struct MovementSnap: Equatable, Sendable {
     public var translation: CGSize
     public var guides: [SnapGuide]
-    public init(translation: CGSize, guides: [SnapGuide]) { self.translation = translation; self.guides = guides }
+    /// Page-space intervals to label separately from alignment guides.
+    public var spacing: [SnapGuide]
+    public init(translation: CGSize, guides: [SnapGuide], spacing: [SnapGuide] = []) {
+        self.translation = translation
+        self.guides = guides
+        self.spacing = spacing
+    }
 }
 
 public enum CanvasEditing {
@@ -61,7 +67,10 @@ public enum CanvasEditing {
     package struct Movement {
         private let page: DesignPage
         private let roots: [Entry]
+        private let bounds: CGRect?
         private let references: [CGRect]
+        private let peers: [CGRect]
+        private let container: CGRect?
         private let ancestors: Set<UUID>
 
         package init(in page: DesignPage, selection: Set<UUID>) throws {
@@ -72,15 +81,39 @@ public enum CanvasEditing {
             let parents = Set(roots.flatMap(\.ancestors))
             self.roots = roots
             ancestors = parents
+            let boxes = roots.compactMap(\.fullBounds)
+            bounds = boxes.count == roots.count ? boxes.reduce(CGRect.null) { $0.union($1) } : nil
+
+            let siblings = Set(roots.map { $0.ancestors.last })
+            var neighbors: [CGRect] = []
             references = entries.compactMap { entry in
-                guard entry.isVisible, !ids.contains(entry.node.id), !parents.contains(entry.node.id),
-                      ids.isDisjoint(with: entry.ancestors) else { return nil }
-                return entry.visibleBounds
+                guard !ids.contains(entry.node.id), !parents.contains(entry.node.id),
+                      ids.isDisjoint(with: entry.ancestors), let rect = entry.visibleBounds else { return nil }
+                if siblings.contains(entry.ancestors.last) { neighbors.append(rect) }
+                return rect
             }
+            peers = neighbors
+
+            // A rotated or clipped board cannot be measured from its axis-aligned envelope.
+            if let board = entries.last(where: { $0.node.kind == .frame && parents.contains($0.node.id) }),
+               roots.allSatisfy({ $0.ancestors.contains(board.node.id) }),
+               board.fullBounds == board.visibleBounds {
+                let world = SceneGeometry.localTransform(for: board.node).concatenating(board.parentTransform)
+                container = abs(world.b) < 1e-10 && abs(world.c) < 1e-10 ? board.fullBounds : nil
+            } else { container = nil }
         }
 
-        package func snap(_ translation: CGSize, tolerance: CGFloat) -> MovementSnap {
-            CanvasEditing.snap(roots: roots, references: references, translation: translation, tolerance: tolerance)
+        package func snap(_ translation: CGSize, tolerance: CGFloat, lockedAxis: LayerAxis? = nil) -> MovementSnap {
+            CanvasEditing.snap(bounds: bounds, references: references, peers: peers, translation: translation,
+                               tolerance: tolerance, lockedAxis: lockedAxis)
+        }
+
+        package func distances(at translation: CGSize) -> [SnapGuide] {
+            guard let moved = bounds?.offsetBy(dx: translation.width, dy: translation.height), finite(moved) else { return [] }
+            let board = container.flatMap { $0.contains(moved) ? $0 : nil }
+            return LayerAxis.allCases.flatMap { axis in
+                SpacingLane(axis, moving: moved, peers: peers).distances(in: board)
+            }
         }
 
         package func translated(by delta: CGSize) throws -> DesignPage {
@@ -95,14 +128,12 @@ public enum CanvasEditing {
             ?? MovementSnap(translation: translation, guides: [])
     }
 
-    private static func snap(roots: [Entry], references: [CGRect], translation: CGSize, tolerance: CGFloat) -> MovementSnap {
+    private static func snap(bounds: CGRect?, references: [CGRect], peers: [CGRect], translation: CGSize,
+                             tolerance: CGFloat, lockedAxis: LayerAxis?) -> MovementSnap {
         let unchanged = MovementSnap(translation: translation, guides: [])
-        guard translation.width.isFinite, translation.height.isFinite, tolerance.isFinite, tolerance >= 0 else {
+        guard let bounds, translation.width.isFinite, translation.height.isFinite, tolerance.isFinite, tolerance >= 0 else {
             return unchanged
         }
-        let rootBounds = roots.compactMap(\.fullBounds)
-        guard rootBounds.count == roots.count, let first = rootBounds.first else { return unchanged }
-        let bounds = rootBounds.dropFirst().reduce(first) { $0.union($1) }
         let moved = bounds.offsetBy(dx: translation.width, dy: translation.height)
         guard finite(moved) else { return unchanged }
         var horizontal: AxisMatch?
@@ -117,8 +148,29 @@ public enum CanvasEditing {
                   reference: [reference.minY, reference.midY, reference.maxY],
                   bounds: reference, tolerance: tolerance, best: &vertical)
         }
-        let result = CGSize(width: translation.width + (horizontal?.correction ?? 0),
-                            height: translation.height + (vertical?.correction ?? 0))
+        // A closer edge or center wins ties. Keep both annotations if they agree.
+        func resolve(_ axis: LayerAxis, aligned: inout AxisMatch?) -> SpacingLane.Match? {
+            if lockedAxis == axis {
+                if aligned?.correction != 0 { aligned = nil }
+                return nil
+            }
+            guard peers.count >= 2,
+                  let gap = SpacingLane(axis, moving: moved, peers: peers).match(tolerance: tolerance) else { return nil }
+            if let edge = aligned, abs(edge.correction) <= abs(gap.correction) {
+                return edge.correction == gap.correction ? gap : nil
+            }
+            aligned = nil
+            return gap
+        }
+        var x = resolve(.horizontal, aligned: &horizontal)
+        var y = resolve(.vertical, aligned: &vertical)
+        var result = CGSize(width: translation.width + (x?.correction ?? horizontal?.correction ?? 0),
+                            height: translation.height + (y?.correction ?? vertical?.correction ?? 0))
+        // A correction on one axis may remove the last sliver of overlap
+        // required by the perpendicular lane. Never snap to an invisible gap.
+        let proposed = bounds.offsetBy(dx: result.width, dy: result.height)
+        if x?.guides(at: proposed).isEmpty == true { x = nil; result.width = translation.width }
+        if y?.guides(at: proposed).isEmpty == true { y = nil; result.height = translation.height }
         let corrected = bounds.offsetBy(dx: result.width, dy: result.height)
         guard result.width.isFinite, result.height.isFinite, finite(corrected) else { return unchanged }
         var guides: [SnapGuide] = []
@@ -130,7 +182,8 @@ public enum CanvasEditing {
             guides.append(SnapGuide(start: CGPoint(x: min(corrected.minX, vertical.reference.minX), y: vertical.coordinate),
                                     end: CGPoint(x: max(corrected.maxX, vertical.reference.maxX), y: vertical.coordinate)))
         }
-        return MovementSnap(translation: result, guides: guides)
+        let spacing = [x, y].compactMap { $0 }.flatMap { $0.guides(at: corrected) }
+        return MovementSnap(translation: result, guides: guides, spacing: spacing)
     }
 
     /// Validates every root before applying changes; does not encode the document.
