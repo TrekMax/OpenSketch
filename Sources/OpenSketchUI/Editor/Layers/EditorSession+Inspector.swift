@@ -129,7 +129,7 @@ struct InspectorNumberEdit {
     var transformedRoots: Set<UUID> {
         guard property.isTransform else { return [] }
         if let multiple { return multiple.box.roots }
-        return initialNode.kind == .group ? [initialNode.id] : []
+        return initialNode.kind == .group && initialNode.stackLayout == nil ? [initialNode.id] : []
     }
 }
 

@@ -92,6 +92,12 @@ struct InspectorView: View {
             if session.pathInspector == nil, let id = session.inspectorTransformID {
                 sectionTitle(L10n.text("布局"))
                 InspectorTransformControls(session: session, nodeID: id)
+                if session.canMakeStack {
+                    Button { session.makeStack() } label: {
+                        Label(L10n.text("创建自动布局"), systemImage: "rectangle.3.group")
+                            .frame(maxWidth: .infinity).modifier(PaintFieldSurface())
+                    }.buttonStyle(.plain).accessibilityIdentifier("inspector.makeStack")
+                }
             }
             if let node = session.selected {
                 if session.pathInspector != nil {
@@ -111,8 +117,8 @@ struct InspectorView: View {
                         .toggleStyle(InspectorPaintSwitch())
                         .accessibilityIdentifier("inspector.clip")
                 }
-                if node.kind == .frame || node.kind == .group {
-                    stackSection(node)
+                if node.kind == .frame || node.kind == .group || session.ancestors(of: node.id).first?.stackLayout != nil {
+                    StackInspector(session: session, node: node).id(node.id)
                 }
                 if node.kind == .path {
                     sectionTitle(L10n.text("路径"))
@@ -171,87 +177,6 @@ struct InspectorView: View {
             }
         }
         .font(.system(size: 11)).controlSize(.small)
-    }
-
-    @ViewBuilder private func stackSection(_ node: DesignNode) -> some View {
-        sectionTitle(L10n.text("Stack 布局"))
-        Toggle(L10n.text("启用 Stack"), isOn: Binding(
-            get: { node.stackLayout != nil },
-            set: { enabled in
-                session.update(node.id) { $0.stackLayout = enabled ? (node.stackLayout ?? StackLayout()) : nil }
-            }))
-            .toggleStyle(InspectorPaintSwitch())
-            .accessibilityIdentifier("inspector.stackEnabled")
-        if let layout = node.stackLayout {
-            Picker(L10n.text("方向"), selection: Binding(get: { layout.axis }, set: { value in session.update(node.id) { $0.stackLayout?.axis = value } })) {
-                Text(L10n.text("横向")).tag(StackAxis.horizontal)
-                Text(L10n.text("纵向")).tag(StackAxis.vertical)
-            }
-            Picker(L10n.text("对齐"), selection: Binding(get: { layout.alignment }, set: { value in session.update(node.id) { $0.stackLayout?.alignment = value } })) {
-                Text(L10n.text("起始")).tag(StackAlignment.leading)
-                Text(L10n.text("居中")).tag(StackAlignment.center)
-                Text(L10n.text("结束")).tag(StackAlignment.trailing)
-                Text(L10n.text("填充")).tag(StackAlignment.fill)
-            }
-            HStack(spacing: 8) {
-                Text(L10n.text("间距"))
-                InspectorExpressionField("0", session: session, value: layout.spacing) { value in
-                    session.update(node.id) { $0.stackLayout?.spacing = max(0, value) }
-                }
-                    .textFieldStyle(.roundedBorder).accessibilityIdentifier("inspector.stackSpacing")
-            }
-            Toggle(L10n.text("自动换行"), isOn: Binding(
-                get: { layout.wraps == true },
-                set: { enabled in session.update(node.id) {
-                    $0.stackLayout?.wraps = enabled
-                    if enabled && layout.sizing == .fit { $0.stackLayout?.sizing = .fixed }
-                }}))
-                .toggleStyle(InspectorPaintSwitch())
-                .accessibilityIdentifier("inspector.stackWrap")
-            if layout.wraps == true {
-                HStack {
-                    Text(L10n.text("行间距"))
-                    InspectorExpressionField("0", session: session, value: layout.lineSpacing ?? layout.spacing) { value in
-                        session.update(node.id) { $0.stackLayout?.lineSpacing = value }
-                    }.textFieldStyle(.roundedBorder)
-                }
-                Picker(L10n.text("行分布"), selection: Binding(get: { layout.lineDistribution ?? .leading }, set: { value in
-                    session.update(node.id) { $0.stackLayout?.lineDistribution = value }
-                })) {
-                    Text(L10n.text("起始")).tag(StackDistribution.leading)
-                    Text(L10n.text("居中")).tag(StackDistribution.center)
-                    Text(L10n.text("结束")).tag(StackDistribution.trailing)
-                    Text(L10n.text("两端分布")).tag(StackDistribution.spaceBetween)
-                    Text(L10n.text("环绕分布")).tag(StackDistribution.spaceAround)
-                    Text(L10n.text("均匀分布")).tag(StackDistribution.spaceEvenly)
-                }
-                Toggle(L10n.text("适应行高"), isOn: Binding(get: { layout.fitCrossAxis == true }, set: { value in
-                    session.update(node.id) { $0.stackLayout?.fitCrossAxis = value }
-                }))
-            }
-            Picker(L10n.text("尺寸"), selection: Binding(get: { layout.sizing }, set: { value in session.update(node.id) {
-                $0.stackLayout?.sizing = value
-                if value == .fit { $0.stackLayout?.wraps = nil }
-            } })) {
-                Text(L10n.text("固定")).tag(StackSizing.fixed)
-                Text(L10n.text("适应")).tag(StackSizing.fit)
-                Text(L10n.text("填充")).tag(StackSizing.fill)
-            }
-            ForEach(["top", "right", "bottom", "left"], id: \.self) { edge in
-                let key: WritableKeyPath<StackPadding, Double> = switch edge {
-                case "top": \.top
-                case "right": \.right
-                case "bottom": \.bottom
-                default: \.left
-                }
-                HStack {
-                    Text(L10n.text("内边距") + " " + edge)
-                    InspectorExpressionField("0", session: session, value: layout.padding[keyPath: key]) { value in
-                        session.update(node.id) { $0.stackLayout?.padding[keyPath: key] = max(0, value) }
-                    }.textFieldStyle(.roundedBorder)
-                }
-            }
-        }
     }
 
     private func blendControl(_ node: DesignNode) -> some View {

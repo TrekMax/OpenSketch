@@ -665,7 +665,7 @@ struct CanvasHost: NSViewRepresentable {
             finishLayerMove()
         } else if start != nil {
             // Ordinary frames still use their layout constraints on resize.
-            let transformed = resizing?.box.node.kind == .group ? resizing?.box.roots : nil
+            let transformed = resizing?.box.node.kind == .group && resizing?.box.node.stackLayout == nil ? resizing?.box.roots : nil
             session.commitGesture(transformedRoots: transformed ?? [])
             if resizing?.selection != nil { session.rememberSelectionFrame() }
         }

@@ -792,3 +792,10 @@
 "搜索图层或文字" = "Search layers or text";
 "替换图像" = "Replace Image";
 "没有匹配的图层" = "No matching layers";
+"自动布局" = "Stack";
+"创建自动布局" = "Create Stack";
+"脱离布局" = "Ignore Stack";
+"独立设置内边距" = "Edit padding separately";
+"联动四边，沿用上边距" = "Link all edges using the top padding";
+"联动内边距" = "Link padding";
+"主轴分布" = "Distribute";

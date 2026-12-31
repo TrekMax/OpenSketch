@@ -229,7 +229,20 @@ extension DesignNode {
                 scale = CGAffineTransform(scaleX: frame.width > 0 ? target.frame.width / frame.width : 1,
                                           y: frame.height > 0 ? target.frame.height / frame.height : 1)
                 if kind == .path { result.path = path.mappedForJoin(by: scale) }
-                if kind == .group { result.children = children.map { $0.transformedInParent(by: scale) } }
+                if var stack = stackLayout {
+                    // Explicitly resizing a fitted axis fixes that dimension.
+                    // Other axes remain content-driven, including in live previews.
+                    let widthChanges = frame.width != target.frame.width
+                    let heightChanges = frame.height != target.frame.height
+                    if stack.sizing == .fit && (stack.axis == .horizontal ? widthChanges : heightChanges) {
+                        stack.sizing = .fixed
+                    }
+                    if stack.axis == .horizontal ? heightChanges : widthChanges { stack.fitCrossAxis = nil }
+                    result.stackLayout = stack
+                    StackLayoutEngine.arrange(&result)
+                } else if kind == .group {
+                    result.children = children.map { $0.transformedInParent(by: scale) }
+                }
             }
         }
         let fixed = anchor.applying(SceneGeometry.localTransform(for: self))

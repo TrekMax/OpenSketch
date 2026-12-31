@@ -46,7 +46,7 @@ public enum StackLayoutEngine {
             guard nodes[i].stackLayout != nil else { continue }
             if old?.stackLayout != nodes[i].stackLayout || old?.frame.size != nodes[i].frame.size ||
                 children.count != nodes[i].children.count || !zip(children, nodes[i].children).allSatisfy({
-                    $0.id == $1.id && $0.frame == $1.frame && $0.isVisible == $1.isVisible && $0.constraints == $1.constraints
+                    $0.id == $1.id && $0.frame == $1.frame && $0.isVisible == $1.isVisible && $0.constraints == $1.constraints && $0.stackLayout == $1.stackLayout
                 }) {
                 arrange(&nodes[i])
             }
@@ -71,7 +71,7 @@ public enum StackLayoutEngine {
 
     /// Lay out one stack in its parent's coordinate system. Paint order is unchanged.
     public static func arrange(_ node: inout DesignNode) {
-        guard let layout = node.stackLayout, !node.children.isEmpty else { return }
+        guard let layout = node.stackLayout else { return }
         let horizontal = layout.axis == .horizontal
         let pad = layout.padding
         let before = horizontal ? pad.left : pad.top
@@ -83,14 +83,26 @@ public enum StackLayoutEngine {
         let children = node.children
         func main(_ n: DesignNode) -> Double { horizontal ? n.frame.width : n.frame.height }
         func cross(_ n: DesignNode) -> Double { horizontal ? n.frame.height : n.frame.width }
-        func fills(_ n: DesignNode) -> Bool {
-            layout.sizing != .fit && (horizontal ? n.constraints?.fixedWidth : n.constraints?.fixedHeight) == false
+        func wantsFill(_ child: DesignNode, along axis: StackAxis) -> Bool {
+            if let own = child.stackLayout {
+                if own.axis == axis {
+                    if own.sizing == .fit { return false }
+                    if own.sizing == .fill { return true }
+                } else if own.fitCrossAxis == true { return false }
+            }
+            return (axis == .horizontal ? child.constraints?.fixedWidth : child.constraints?.fixedHeight) == false
+        }
+        func fills(_ child: DesignNode) -> Bool {
+            layout.sizing != .fit && wantsFill(child, along: layout.axis)
+        }
+        func stretches(_ child: DesignNode) -> Bool {
+            layout.alignment == .fill || wantsFill(child, along: horizontal ? .vertical : .horizontal)
         }
         var indices = children.indices.filter { i in
-            flow == nil || (children[i].constraints?.ignoresStack != true &&
-                (children[i].isVisible || children[i].constraints?.reservesHiddenSpace == true))
+            children[i].constraints?.ignoresStack != true &&
+                (children[i].isVisible || children[i].constraints?.reservesHiddenSpace == true)
         }
-        if flow != nil {
+        if indices.contains(where: { children[$0].constraints?.layoutOrder != nil }) {
             indices.sort { (children[$0].constraints?.layoutOrder ?? $0) < (children[$1].constraints?.layoutOrder ?? $1) }
         }
 
@@ -140,8 +152,7 @@ public enum StackLayoutEngine {
             for i in line {
                 var child = children[i]
                 let length = fills(child) ? max(0.1, free / fillCount) : main(child)
-                let stretch = layout.alignment == .fill || (flow != nil &&
-                    (horizontal ? child.constraints?.fixedHeight : child.constraints?.fixedWidth) == false)
+                let stretch = stretches(child)
                 if wrapping && (fills(child) || stretch) && child.constraints?.wrapBasis == nil {
                     var pins = child.constraints ?? NodeConstraints()
                     pins.wrapBasis = child.frame.size
@@ -171,8 +182,7 @@ public enum StackLayoutEngine {
             let crossSpace = wrapping ? heights[index] : space
             for i in line {
                 var child = node.children[i]
-                let stretch = layout.alignment == .fill || (flow != nil &&
-                    (horizontal ? child.constraints?.fixedHeight : child.constraints?.fixedWidth) == false)
+                let stretch = stretches(child)
                 let thickness = stretch ? max(0.1, crossSpace) : cross(child)
                 var offset = origin
                 if layout.preserveCrossPosition == true && !wrapping { offset = horizontal ? child.frame.minY : child.frame.minX }
