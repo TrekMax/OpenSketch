@@ -536,6 +536,13 @@ final class SketchImporter {
         paint.strokes = strokes
     }
 
+    private static func tracking(_ raw: Any?) -> Double? {
+        // JSON booleans also bridge to NSNumber. Never turn true into 1 pt.
+        guard let value = raw as? NSNumber, CFGetTypeID(value) == CFNumberGetTypeID(),
+              TextRun.characterSpacingRange.contains(value.doubleValue) else { return nil }
+        return value.doubleValue
+    }
+
     /// Sketch indexes text by UTF-16 code unit, just like TextKit. Keep the
     /// first face as the layer default, and store only differences. Explicit
     /// layer paints take precedence over the color carried by each span.
@@ -546,6 +553,7 @@ final class SketchImporter {
         var output: [TextRun] = []
         var end = 0
         var approximated = false
+        var invalidTracking = false
         for item in spans {
             let range = NSRange(location: item["location"] as? Int ?? (spans.count == 1 ? 0 : -1),
                                 length: item["length"] as? Int ?? (spans.count == 1 ? value.length : 0))
@@ -560,16 +568,20 @@ final class SketchImporter {
             let size = font?["size"] as? Double
             let ink = useColors ? color(attributes["MSAttributedStringColorAttribute"]) : nil
             if let size, !(0.1...1e5).contains(size) { note(node.name, "richText.size"); return nil }
+            let spacing = Self.tracking(attributes["kerning"])
+            if attributes["kerning"] != nil && spacing == nil { invalidTracking = true }
             let run = TextRun(range: range, fontName: face == node.fontName ? nil : face,
                               fontSize: size == node.fontSize ? nil : size, color: ink == node.style.fill ? nil : ink,
                               underline: (attributes["underlineStyle"] as? Int ?? 0) != 0,
-                              strikethrough: (attributes["strikethroughStyle"] as? Int ?? 0) != 0)
+                              strikethrough: (attributes["strikethroughStyle"] as? Int ?? 0) != 0,
+                              characterSpacing: spacing == node.characterSpacing ? nil : spacing)
             if !run.isPlain { output.append(run) }
-            if spans.count > 1 && ((attributes["kerning"] as? Double) != (initial["kerning"] as? Double) ||
-                (attributes["paragraphStyle"] as? NSDictionary) != (initial["paragraphStyle"] as? NSDictionary)) {
+            if spans.count > 1,
+               (attributes["paragraphStyle"] as? NSDictionary) != (initial["paragraphStyle"] as? NSDictionary) {
                 approximated = true
             }
         }
+        if invalidTracking { note(node.name, "richText.kerning") }
         if approximated { note(node.name, "richText.paragraph") }
         return output.isEmpty ? nil : output
     }
@@ -716,9 +728,7 @@ final class SketchImporter {
             }
             result.fontName = font?["name"] as? String ?? "Helvetica Neue"
             result.fontSize = font?["size"] as? Double ?? 14
-            if let tracking = attrs?["kerning"] as? Double, (-1e4...1e4).contains(tracking), tracking != 0 {
-                result.characterSpacing = tracking
-            }
+            result.characterSpacing = Self.tracking(attrs?["kerning"])
             if let paragraph = attrs?["paragraphStyle"] as? Object {
                 if let height = paragraph["maximumLineHeight"] as? Double ?? paragraph["minimumLineHeight"] as? Double,
                    (0.1...1e5).contains(height) { result.lineHeight = height }
@@ -735,8 +745,12 @@ final class SketchImporter {
                string.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) }),
                NSFont(name: result.fontName, size: result.fontSize) == nil {
                 let line = NSMutableAttributedString(string: string, attributes: [.font: FontWeights.font(result)])
+                if let value = result.characterSpacing {
+                    line.addAttribute(.kern, value: value, range: NSRange(location: 0, length: line.length))
+                }
                 for run in result.textRuns ?? [] {
                     line.addAttribute(.font, value: FontWeights.font(result, run: run), range: run.range)
+                    if let value = run.characterSpacing { line.addAttribute(.kern, value: value, range: run.range) }
                 }
                 let width = CTLineGetTypographicBounds(CTLineCreateWithAttributedString(line), nil, nil, nil)
                 if w > 1, width > w, w >= 0.8 * width {
