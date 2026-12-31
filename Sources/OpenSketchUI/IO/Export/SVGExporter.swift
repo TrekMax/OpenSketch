@@ -14,7 +14,7 @@ import OpenSketchCore
             output += "<defs>\(gradients)</defs>\n"
         }
         output += "<defs>\(filterDefinitions(page.nodes))</defs>\n"
-        output += patternDefinitions(page.nodes)
+        output += try patternDefinitions(page.nodes)
         output += maskDefinitions(page.nodes)
         output += nodes(page.nodes, parent: .identity)
         output += "</svg>\n"
@@ -222,7 +222,7 @@ import OpenSketchCore
         return values.joined(separator: ";")
     }
 
-    private static func patternDefinitions(_ nodes: [DesignNode]) -> String {
+    private static func patternDefinitions(_ nodes: [DesignNode]) throws -> String {
         var defs = ""
         for node in SceneGeometry.traversal(in: DesignPage(nodes: nodes)) {
             var patterns = [("gradient-", node.style.fillPattern)]
@@ -231,12 +231,17 @@ import OpenSketchCore
             }
             for (prefix, resource) in patterns {
                 guard let pattern = resource else { continue }
+                // A pattern can share an uncropped source with other fills.
+                // Never fall back to that source if the edited raster fails.
+                guard let visible = CanvasRenderer.visibleBitmap(pattern.image) else {
+                    throw EditorError.invalid("无法分配导出图像")
+                }
                 let rect = CGRect(origin: .zero, size: node.frame.size)
                 let box = pattern.mode == .tile ? pattern.destination(in: rect) : rect
                 let size = "width=\"\(number(box.width))\" height=\"\(number(box.height))\""
                 let aspect = pattern.mode == .fill ? "xMidYMid slice" : pattern.mode == .fit ? "xMidYMid meet" : "none"
                 defs += "<pattern id=\"pattern-\(prefix)\(node.id.uuidString)\" patternUnits=\"userSpaceOnUse\" \(size)>"
-                defs += "<image \(size) preserveAspectRatio=\"\(aspect)\" href=\"data:\(pattern.image.mimeType);base64,\(pattern.image.data.base64EncodedString())\"/></pattern>"
+                defs += "<image \(size) preserveAspectRatio=\"\(aspect)\" href=\"data:\(visible.mimeType);base64,\(visible.data.base64EncodedString())\"/></pattern>"
             }
         }
         return defs.isEmpty ? "" : "<defs>\(defs)</defs>\n"

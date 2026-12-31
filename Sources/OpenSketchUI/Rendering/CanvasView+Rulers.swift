@@ -12,6 +12,7 @@ struct RulerDrag {
 
 extension CanvasView {
     private static let bar: CGFloat = 20
+    var rulerInset: CGFloat { session.showsRulers ? Self.bar : 0 }
 
     private func ruler(at p: CGPoint) -> LayerAxis? {
         guard session.showsRulers, bounds.contains(p) else { return nil }

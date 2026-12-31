@@ -70,6 +70,7 @@ public enum CanvasEditing {
         private let bounds: CGRect?
         private let references: [CGRect]
         private let peers: [CGRect]
+        private let frameLines: [RulerGuide]
         private let layoutLines: [RulerGuide]
         private let container: CGRect?
         private let ancestors: Set<UUID>
@@ -102,14 +103,24 @@ public enum CanvasEditing {
                 let world = SceneGeometry.localTransform(for: board.node).concatenating(board.parentTransform)
                 container = abs(world.b) < 1e-10 && abs(world.c) < 1e-10 ? board.fullBounds : nil
                 layoutLines = board.node.layoutGrid?.guides(size: board.node.frame.size, transform: world) ?? []
-            } else { container = nil; layoutLines = [] }
+                if container != nil {
+                    frameLines = (board.node.frameGuides ?? []).compactMap { line in
+                        let x = line.axis == .vertical
+                        let length = x ? board.node.frame.width : board.node.frame.height
+                        guard line.position >= 0, line.position <= length else { return nil }
+                        let value = x ? world.tx + world.a * line.position : world.ty + world.d * line.position
+                        return RulerGuide(axis: line.axis, position: value)
+                    }
+                } else { frameLines = [] }
+            } else { container = nil; layoutLines = []; frameLines = [] }
         }
 
         package func snap(_ translation: CGSize, tolerance: CGFloat, lockedAxis: LayerAxis? = nil,
                           includeGuides: Bool = true, includeLayouts: Bool = true) -> MovementSnap {
             CanvasEditing.snap(bounds: bounds, references: references, peers: peers, translation: translation,
                                tolerance: tolerance, lockedAxis: lockedAxis,
-                               lines: (includeGuides ? page.rulerGuides ?? [] : []) + (includeLayouts ? layoutLines : []))
+                               lines: (includeGuides ? (page.rulerGuides ?? []) + frameLines : [])
+                                   + (includeLayouts ? layoutLines : []))
         }
 
         package func distances(at translation: CGSize) -> [SnapGuide] {

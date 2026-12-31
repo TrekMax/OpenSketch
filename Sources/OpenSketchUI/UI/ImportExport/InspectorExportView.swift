@@ -1,4 +1,17 @@
 import SwiftUI
+import OpenSketchCore
+
+extension EditorSession {
+    func useSourceExportFormat(_ preset: SourceExportFormat, for id: UUID) {
+        guard let layer = selected, layer.id == id, let formats = layer.sourceExportFormats,
+              formats.contains(preset), let target = ExportFormat(rawValue: preset.format.rawValue) else { return }
+        exportOptions.scope = .selection
+        exportOptions.format = target
+        exportOptions.scale = preset.scale
+        let densities = formats.filter { $0.format == .png }.map(\.scale)
+        if !densities.isEmpty { exportOptions.deliveryScales = Set(densities) }
+    }
+}
 
 struct InspectorExportView: View {
     @Bindable var session: EditorSession
@@ -11,6 +24,15 @@ struct InspectorExportView: View {
         let preview = preview
         VStack(alignment: .leading, spacing: 10) {
             Text(L10n.text("导出")).font(.system(size: 11, weight: .semibold))
+            if let layer = session.selected, let formats = layer.sourceExportFormats, !formats.isEmpty {
+                Menu(L10n.text("使用 Sketch 导出设置")) {
+                    ForEach(formats.indices, id: \.self) { index in
+                        let preset = formats[index]
+                        let label = preset.format.rawValue.uppercased() + "  " + preset.scale.formatted(.number.locale(L10n.locale)) + "×"
+                        Button(label) { session.useSourceExportFormat(preset, for: layer.id) }
+                    }
+                }.accessibilityIdentifier("export.sourceFormats")
+            }
             if !session.selection.isEmpty {
                 HStack {
                     Button(L10n.text("从选区创建切片")) { session.makeSliceFromSelection() }

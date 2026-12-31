@@ -94,3 +94,30 @@ import OpenSketchCore
         #expect(s.selected?.image == photo.image)
     }
 }
+
+extension ImageEditingTests {
+    @Test func svgPatternsOnlyEmbedCroppedAndAdjustedPixels() throws {
+        var fill = ImageFillPreset.checker.pattern
+        let original = fill.image.data
+        fill.image.adjustment = PhotoAdjustment(crop: CGRect(x: 0.5, y: 0, width: 0.5, height: 1),
+                                                brightness: 1)
+        var layer = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        layer.style.topFill = FillLayer(pattern: fill)
+        layer.style.lowerFills = [FillLayer(pattern: fill)]
+        let doc = DesignDocument(pages: [.init(nodes: [layer])])
+        let saved = try DocumentCodec.decode(DocumentCodec.encode(doc))
+        let svg = try SVGExporter.data(page: saved.pages[0], bounds: layer.frame)
+        let text = String(decoding: svg, as: UTF8.self)
+        #expect(!text.contains(original.base64EncodedString()))
+        let payloads = text.components(separatedBy: "data:image/png;base64,").dropFirst()
+        #expect(payloads.count == 2)
+        for payload in payloads {
+            let bytes = try #require(Data(base64Encoded: String(payload.prefix { $0 != "\"" })))
+            let bitmap = try #require(NSBitmapImageRep(data: bytes))
+            #expect(bitmap.pixelsWide == 16 && bitmap.pixelsHigh == 32)
+            let color = try #require(bitmap.colorAt(x: 6, y: 4)?.usingColorSpace(.sRGB))
+            #expect(min(color.redComponent, color.greenComponent, color.blueComponent) > 0.98)
+        }
+        #expect(saved.pages[0].nodes[0].style.fillPattern?.image.data == original)
+    }
+}

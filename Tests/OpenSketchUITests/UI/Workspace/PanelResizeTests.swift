@@ -63,6 +63,13 @@ import OpenSketchCore
         }
         try drag(2000)
         #expect(frame(canvas).width >= 360 && frame(list).height >= 100)
+        if pane == "pages" {
+            session.layerBrowser.search.query = "Button"
+            layout()
+            #expect(frame(list).height >= 100)
+            session.layerBrowser.search.query = ""
+            layout()
+        }
         try drag(-2000)
         #expect(frame(list).width >= 150 && frame(canvas).maxX <= host.bounds.width - 230)
         try drag(0, clicks: 2)

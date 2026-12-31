@@ -5,7 +5,7 @@ enum ExportFormat: String, CaseIterable { case png, jpg, pdf, svg, html, assets 
 enum ExportScope: String, CaseIterable { case selection, page }
 
 struct ExportOptions: Equatable {
-    static let densities = [0.5, 1, 1.5, 2, 3, 4]
+    static let densities = SourceExportFormat.scales
     var deliveryScales: Set<Double> = [1, 2, 3]
     var format: ExportFormat = .png
     var scope: ExportScope = .selection

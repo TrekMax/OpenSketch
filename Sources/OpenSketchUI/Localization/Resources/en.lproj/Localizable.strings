@@ -920,3 +920,4 @@
 "无法写入剪贴板。" = "Unable to write to the clipboard.";
 "PNG 导出倍率" = "PNG export scales";
 "含 PNG、SVG、CSS、清单与可编辑源文件。" = "Includes PNG, SVG, CSS, a manifest and editable source.";
+"使用 Sketch 导出设置" = "Use Sketch Export Settings";

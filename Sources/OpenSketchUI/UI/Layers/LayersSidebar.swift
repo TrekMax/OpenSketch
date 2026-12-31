@@ -6,6 +6,17 @@ struct LayersSidebar: View {
     @Binding var pageHeight: CGFloat?
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            lists
+            LayerSearchControls(session: session)
+        }
+        .padding(12)
+        .onDisappear { session.finishSidebarRename(); session.sidebarLayerDrag = nil }
+    }
+
+    // Leave the search field and optional results row outside the space
+    // allocated to the resizable lists, including when filtering mid-drag.
+    private var lists: some View {
         GeometryReader { proxy in
             let maximum = max(28, proxy.size.height - 228)
             let automatic = min(140, CGFloat(session.document.pages.count) * 28)
@@ -36,11 +47,9 @@ struct LayersSidebar: View {
                              reset: { pageHeight = nil }, resize: { pageHeight = $0 })
                 LayerListHeader(session: session)
                 NativeLayerTree(session: session)
-                LayerSearchControls(session: session)
                 if session.page.nodes.isEmpty { Text(L10n.text("暂无图层\n在画布上绘制第一个对象")).font(.caption).foregroundStyle(.secondary) }
             }
-        }.padding(12)
-        .onDisappear { session.finishSidebarRename(); session.sidebarLayerDrag = nil }
+        }
     }
     private func pageRow(_ page: DesignPage) -> some View {
         let selected = session.selectedPageIDs.contains(page.id)

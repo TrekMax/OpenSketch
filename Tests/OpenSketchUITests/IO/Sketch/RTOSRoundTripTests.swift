@@ -11,8 +11,18 @@ import Testing
         let path = try #require(ProcessInfo.processInfo.environment["OPENSKETCH_RTO_SKETCH"])
         let original = try timed("import") { try SketchImporter(URL(fileURLWithPath: path)).load().document }
         try #require(original.pages.count == 2)
-        let counts = original.pages.map { SceneGeometry.traversal(in: $0).count }
-        #expect(counts == [1694, 588])
+        let pages = original.pages.map { SceneGeometry.traversal(in: $0) }
+        // Compare to the actual archive, before relying on native round trips.
+        // Only the source page and master own explicit slice objects.
+        #expect(pages.map { $0.filter { !$0.isSliceGuide }.count } == [1694, 588])
+        let guides = pages[0].compactMap(\.frameGuides)
+        #expect(guides.count == 32)
+        #expect(guides.flatMap { $0 }.filter { $0.axis == .horizontal }.count == 90)
+        #expect(guides.flatMap { $0 }.filter { $0.axis == .vertical }.count == 58)
+        let sampleSlices = pages.flatMap { $0 }.filter(\.isSliceGuide)
+        #expect(pages.map { $0.filter(\.isSliceGuide).count } == [3, 19])
+        #expect(sampleSlices.allSatisfy { $0.sourceExportFormats?.contains { $0.format == .png && $0.scale == 2 } == true })
+        #expect(pages[1].contains { node in node.sourceExportFormats?.contains { $0.format == .jpg } == true })
         // Four source captions mix two font faces or two point sizes.
         let labels = original.pages.flatMap { SceneGeometry.traversal(in: $0) }.filter { $0.kind == .text }
         let faceCount = labels.filter { $0.textRuns?.contains { $0.fontName == "ArialMT" } == true }.count

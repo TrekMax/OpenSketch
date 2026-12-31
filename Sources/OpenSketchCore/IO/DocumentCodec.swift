@@ -401,6 +401,11 @@ public enum DocumentCodec {
                 try gradient(fill.gradient)
             }
         }
+        func validateGuides(_ guides: [RulerGuide]) throws {
+            guard guides.count <= RulerGuide.limit else { throw DocumentCodecError.limitExceeded("rulerGuides") }
+            for guide in guides { try number(guide.position, in: -1e9...1e9, field: "guidePosition") }
+        }
+
         func validateNodes(_ nodes: [DesignNode], depth: Int) throws {
             // A DesignNode can hold multiple paints and effects. Keep tree depth
             // off the thread stack, including mask subtrees, even in debug builds.
@@ -486,6 +491,16 @@ public enum DocumentCodec {
                 if let basis = node.constraints?.wrapBasis {
                     try number(basis.width, in: 0...1e7, field: "wrapWidth")
                     try number(basis.height, in: 0...1e7, field: "wrapHeight")
+                }
+                if let lines = node.frameGuides {
+                    guard node.kind == .frame else { throw DocumentCodecError.invalidContent("frameGuides") }
+                    try validateGuides(lines)
+                }
+                if let formats = node.sourceExportFormats {
+                    guard formats.count <= SourceExportFormat.limit,
+                          formats.allSatisfy({ SourceExportFormat.scales.contains($0.scale) }) else {
+                        throw DocumentCodecError.invalidContent("sourceExportFormats")
+                    }
                 }
                 if let grid = node.layoutGrid {
                     guard node.kind == .frame else { throw DocumentCodecError.invalidContent("layoutGrid") }
@@ -609,10 +624,7 @@ public enum DocumentCodec {
         for page in document.pages {
             try unique(page.id)
             try string(page.name)
-            if let guides = page.rulerGuides {
-                guard guides.count <= RulerGuide.limit else { throw DocumentCodecError.limitExceeded("rulerGuides") }
-                for guide in guides { try number(guide.position, in: -1e9...1e9, field: "guidePosition") }
-            }
+            if let guides = page.rulerGuides { try validateGuides(guides) }
             try number(page.size.width, in: 0.1...1e7, field: "pageSize")
             try number(page.size.height, in: 0.1...1e7, field: "pageSize")
             try validateNodes(page.nodes, depth: 1)

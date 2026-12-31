@@ -74,12 +74,15 @@ final class SketchImporter {
         guard let refs = document["pages"] as? [Object], !refs.isEmpty,
               refs.count <= DocumentCodec.maximumPageCount else { throw invalid }
         var sources: [(String, [SketchLayer])] = []
+        var pageGuides: [[RulerGuide]?] = []
         var seen = Set<String>()
         for entry in refs {
             guard let ref = entry["_ref"] as? String, ref.hasPrefix("pages/"), seen.insert(ref).inserted else { throw invalid }
             let page = try object(ref + ".json")
             guard page["_class"] as? String == "page", let layers = page["layers"] as? [Object] else { throw invalid }
-            sources.append((page["name"] as? String ?? ref, try layers.map { try symbols.index($0) }))
+            let name = page["name"] as? String ?? ref
+            sources.append((name, try layers.map { try symbols.index($0) }))
+            pageGuides.append(readGuides(page, name: name))
         }
         for foreign in document["foreignSymbols"] as? [Object] ?? [] {
             guard let master = foreign["symbolMaster"] as? Object, master["_class"] as? String == "symbolMaster",
@@ -95,7 +98,9 @@ final class SketchImporter {
                 size.width = max(size.width, layer.frame.maxX)
                 size.height = max(size.height, layer.frame.maxY)
             }
-            pages.append(DesignPage(name: name, size: size, nodes: nodes))
+            var page = DesignPage(name: name, size: size, nodes: nodes)
+            page.rulerGuides = pageGuides[pages.count]
+            pages.append(page)
         }
         var result = DesignDocument(name: url.deletingPathExtension().lastPathComponent, pages: pages)
         result.sharedStyles = styles
@@ -180,13 +185,16 @@ final class SketchImporter {
         var masks = SketchShapes.MaskChain()
         return try layers.compactMap { layer in
             guard var node = try expand(layer) else { return nil }
-            if !masks.apply(layer, to: &node) { note(layer.name, "mask") }
+            if layer.type != "slice", !masks.apply(layer, to: &node) { note(layer.name, "mask") }
             return node
         }
     }
 
     private func expand(_ layer: SketchLayer, depth: Int = 1, stack: [String] = [],
-                        scope: SketchOverrides? = nil, template: Bool = false) throws -> DesignNode? {
+                        scope: SketchOverrides? = nil, template: Bool = false, insideInstance: Bool = false) throws -> DesignNode? {
+        // A master owns its slices. Repeating them in each instance creates
+        // spurious batch targets and invisible hit areas above the artwork.
+        if insideInstance && layer.type == "slice" { return nil }
         layerCount += 1
         guard layerCount <= DocumentCodec.maximumNodeCount, depth <= DocumentCodec.maximumDepth else {
             throw DocumentCodecError.limitExceeded("Sketch layers")
@@ -221,7 +229,8 @@ final class SketchImporter {
                 guard overrideCount <= 500_000 else { throw DocumentCodecError.limitExceeded("Sketch overrides") }
                 let overrides = SketchOverrides(raw, inherited: inherited) { symbolNote(layer.name, $0) }
                 node.children = try siblings(source.children) {
-                    try expand($0, depth: depth + 1, stack: stack + [key], scope: overrides, template: template && master)
+                    try expand($0, depth: depth + 1, stack: stack + [key], scope: overrides,
+                               template: template && master, insideInstance: insideInstance || instance)
                 }
                 if let unused = overrides.unused { symbolNote(layer.name, "overrideTarget " + unused) }
                 if instance {
@@ -261,7 +270,7 @@ final class SketchImporter {
         } else if node.kind == .group || node.kind == .frame {
             if layer.type == "symbolMaster" { symbolNote(layer.name, "missingSymbolID") }
             node.children = try siblings(layer.children) {
-                try expand($0, depth: depth + 1, stack: stack, scope: scope, template: template)
+                try expand($0, depth: depth + 1, stack: stack, scope: scope, template: template, insideInstance: insideInstance)
             }
         }
         if layer.type == "shapeGroup" {
@@ -565,6 +574,44 @@ final class SketchImporter {
         return output.isEmpty ? nil : output
     }
 
+    private func readGuides(_ object: Object, name: String) -> [RulerGuide]? {
+        var lines = [RulerGuide]()
+        for axis in LayerAxis.allCases {
+            let key = axis.rawValue + "RulerData"
+            guard let ruler = object[key] as? Object, let values = ruler["guides"] as? [Any] else { continue }
+            guard values.count <= RulerGuide.limit - lines.count else {
+                note(name, "rulerGuideLimit")
+                return nil
+            }
+            for value in values {
+                guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                      abs(n.doubleValue) <= 1e9 else { note(name, "guidePosition"); continue }
+                lines.append(.init(axis: axis, position: n.doubleValue))
+            }
+        }
+        return lines.isEmpty ? nil : lines
+    }
+
+    private func readExportFormats(_ object: Object, name: String) -> [SourceExportFormat]? {
+        guard let options = object["exportOptions"] as? Object,
+              let formats = options["exportFormats"] as? [Object], !formats.isEmpty else { return nil }
+        var result = [SourceExportFormat]()
+        if formats.count > SourceExportFormat.limit { note(name, "exportFormatLimit") }
+        for record in formats.prefix(SourceExportFormat.limit) {
+            let ext = (record["fileFormat"] as? String)?.lowercased()
+            guard let ext, let format = SourceExportFormat.Format(rawValue: ext == "jpeg" ? "jpg" : ext),
+                  record["visibleScaleType"] as? Int ?? 0 == 0,
+                  let n = record["scale"] as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(),
+                  SourceExportFormat.scales.contains(n.doubleValue) else {
+                note(name, "exportFormat")
+                continue
+            }
+            let value = SourceExportFormat(format: format, scale: n.doubleValue)
+            if !result.contains(value) { result.append(value) }
+        }
+        return result.isEmpty ? nil : result
+    }
+
     private func baseNode(_ source: Object) throws -> DesignNode? {
         var item = source
         let shared = layerStyles.isEmpty ? nil : sharedStyleKey(item).flatMap { layerStyles[$0] }
@@ -583,7 +630,7 @@ final class SketchImporter {
         case "symbolMaster": kind = clips ? .frame : .group
         case "symbolInstance": kind = .group
         case "shapeGroup": kind = .group
-        case "rectangle", "bitmap": kind = .rectangle
+        case "rectangle", "bitmap", "slice": kind = .rectangle
         case "oval": kind = .ellipse
         case "text": kind = .text
         case "shapePath", "polygon", "star": kind = .path
@@ -632,6 +679,13 @@ final class SketchImporter {
         var result = DesignNode(name: name, kind: kind, frame: frame, rotation: -(item["rotation"] as? Double ?? 0),
             isVisible: item["isVisible"] as? Bool ?? true, isLocked: item["isLocked"] as? Bool ?? false,
             clipsContent: type == "artboard" || (kind == .frame && clips), style: paint)
+        result.sourceExportFormats = readExportFormats(item, name: name)
+        if kind == .frame { result.frameGuides = readGuides(item, name: name) }
+        if type == "slice" {
+            result.isExportSlice = true
+            result.style = .init(fill: nil)
+            return result
+        }
         result.selectsChildren = type == "group" && kind == .group
         if (type == "symbolMaster" || type == "group" || type == "artboard"),
            item["includeBackgroundColorInExport"] as? Bool == false {

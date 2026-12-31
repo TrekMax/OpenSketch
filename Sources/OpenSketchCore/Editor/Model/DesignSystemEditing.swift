@@ -151,6 +151,7 @@ public extension DesignDocument {
             inherit(\.lineHeight); inherit(\.characterSpacing); inherit(\.paragraphSpacing)
             inherit(\.textStyleID)
             inherit(\.textBaseline); inherit(\.textSizing)
+            inherit(\.frameGuides); inherit(\.sourceExportFormats); inherit(\.isExportSlice)
             inherit(\.layoutGrid); inherit(\.clipsContent); inherit(\.isVisible); inherit(\.prototypeLink)
             inherit(\.filter)
             inherit(\.clip)

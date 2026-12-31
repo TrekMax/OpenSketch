@@ -116,10 +116,13 @@ import OpenSketchCore
                 self?.needsDisplay = true
             }
         }
-        let size = CGSize(width: min(180, canvas.bounds.width * 0.42), height: min(130, canvas.bounds.height * 0.42))
+        let inset = canvas.rulerInset
+        let room = canvas.bounds.insetBy(dx: 12, dy: 12)
+        let size = CGSize(width: min(180, canvas.bounds.width * 0.42, room.width - inset),
+                          height: min(130, canvas.bounds.height * 0.42, room.height - inset))
         let p = preferences.position
-        let rect = CGRect(x: 12 + p.x * (canvas.bounds.width - size.width - 24),
-                          y: 12 + p.y * (canvas.bounds.height - size.height - 24),
+        let rect = CGRect(x: 12 + inset + p.x * (room.width - size.width - inset),
+                          y: 12 + inset + p.y * (room.height - size.height - inset),
                           width: size.width, height: size.height)
         if frame != rect { frame = rect }
         isHidden = false
@@ -237,7 +240,7 @@ import OpenSketchCore
         case .window(let grab):
             let p = canvas.convert(event.locationInWindow, from: nil)
             func ratio(_ distance: CGFloat, _ room: CGFloat) -> CGFloat {
-                min(1, max(0, (distance - 12) / max(1, room - 24)))
+                min(1, max(0, (distance - 12 - canvas.rulerInset) / max(1, room - 24 - canvas.rulerInset)))
             }
             preferences.position = CGPoint(x: ratio(p.x - grab.x, canvas.bounds.width - frame.width),
                                            y: ratio(p.y - grab.y, canvas.bounds.height - frame.height))

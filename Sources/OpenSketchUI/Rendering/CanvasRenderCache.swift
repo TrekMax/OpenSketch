@@ -8,6 +8,7 @@ import OpenSketchCore
     var benefitsFromRaster: Bool { hasBackdrops || bounds.count >= 250 }
     /// Conservative world-space extent, including text overhang and effects.
     private(set) var contentBounds = CGRect.null
+    private(set) var guidedFrames = Set<UUID>()
     private(set) var layoutFrames = Set<UUID>()
     private var previous: DesignPage?
     private(set) var sliceGuides: [UUID: CGRect] = [:]
@@ -23,6 +24,7 @@ import OpenSketchCore
         guard !hasBackdrops, let old = previous, old.id == page.id, old.nodes.count == page.nodes.count,
               old.nodes.indices.allSatisfy({ old.nodes[$0].id == page.nodes[$0].id }) else {
             hasBackdrops = false
+            guidedFrames.removeAll(keepingCapacity: true)
             layoutFrames.removeAll(keepingCapacity: true)
             bounds.removeAll(keepingCapacity: true)
             sliceGuides.removeAll(keepingCapacity: true)
@@ -65,6 +67,7 @@ import OpenSketchCore
     }
 
     private func forget(_ node: DesignNode) {
+        guidedFrames.remove(node.id)
         layoutFrames.remove(node.id)
         bounds[node.id] = nil
         sliceGuides[node.id] = nil
@@ -80,6 +83,7 @@ import OpenSketchCore
     private func measure(_ node: DesignNode, parent: CGAffineTransform) -> CGRect {
         guard node.isVisible else { bounds[node.id] = .null; return .null }
         let world = SceneGeometry.localTransform(for: node).concatenating(parent)
+        if node.frameGuides != nil { guidedFrames.insert(node.id) }
         if node.layoutGrid != nil { layoutFrames.insert(node.id) }
         if node.isSliceGuide { sliceGuides[node.id] = CGRect(origin: .zero, size: node.frame.size).applying(world) }
         // A changed sibling can alter this material beyond its own paint bounds.
