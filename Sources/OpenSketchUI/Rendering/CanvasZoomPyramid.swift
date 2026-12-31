@@ -63,7 +63,13 @@ struct CanvasZoomTile: Hashable {
     func remember(_ image: CGImage, source: CanvasArtwork.Key) {
         let item = Surface(image: image, key: source)
         guard matches(source), item.bytes <= surfaceBudget else { return }
-        surfaces.removeAll { $0.image === image }
+        // Evict an older viewport only when every one of its native samples
+        // is covered on the same pixel grid. Fractional pans must stay distinct.
+        surfaces.removeAll { old in
+            if old.image === image { return true }
+            guard let shift = source.translation(from: old.key) else { return false }
+            return source.bounds.contains(old.key.bounds.offsetBy(dx: shift.x, dy: shift.y))
+        }
         surfaces.append(item)
         while surfaceBytes > surfaceBudget || surfaces.count > 12 { surfaces.removeFirst() }
     }

@@ -136,14 +136,21 @@ extension CanvasMapTests {
         let (_, view, window) = fixture.host([fixture.board], preferences: prefs)
         defer { window.contentView = nil; window.close() }
         let map = try #require(view.overview)
+        // Task.sleep is a lower bound. A busy runner can resume after the
+        // idle deadline even when we requested just 15 ms between events.
+        let start = ContinuousClock.now
+        var elapsed = 0
+        map.panTime = { start + .milliseconds(elapsed) }
         let initial = map.viewport
         let wheel = try CanvasScrollTests().scroll(.pixel, x: -4, y: 2)
         for _ in 0..<5 {
             view.scrollWheel(with: wheel)
+            elapsed += 15
             try await Task.sleep(for: .milliseconds(15))
         }
         #expect(!map.isHidden && map.viewport != initial)
         #expect(map.renderCount == 0)
+        elapsed += 100
         for _ in 0..<100 where map.renderCount == 0 { try await Task.sleep(for: .milliseconds(10)) }
         #expect(map.renderCount == 1)
     }

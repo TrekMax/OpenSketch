@@ -106,6 +106,7 @@ extension CanvasView {
     private func presentZoom(_ zoom: CGFloat, _ pan: CGPoint) {
         guard liveZoom.page == session.page else { liveZoom.cancel(); return }
         guard zoom != session.zoom || pan != session.pan else { return }
+        overview?.deferThumbnailForPan()
         liveZoom.tiles.growth = log2(zoom / session.zoom)
         liveZoom.active = true
         session.zoom = zoom

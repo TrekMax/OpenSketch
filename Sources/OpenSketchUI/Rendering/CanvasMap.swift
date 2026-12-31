@@ -41,6 +41,7 @@ import OpenSketchCore
     private var extent = CGRect.null
     private var thumbnail: CGImage?
     private var pending: Task<Void, Never>?
+    var panTime: () -> ContinuousClock.Instant = { .now }
     private var resumeAfterPan: ContinuousClock.Instant?
     private(set) var renderCount = 0
     private enum Drag {
@@ -82,8 +83,24 @@ import OpenSketchCore
 
     // Keep the viewport interactive while giving scroll events priority over
     // the thumbnail. A new event moves one deadline, without restarting work.
-    func deferThumbnailForPan() {
-        if pending != nil { resumeAfterPan = .now + .milliseconds(100) }
+    func deferThumbnailForPan(phase: NSEvent.Phase = [], momentum: NSEvent.Phase = []) {
+        guard pending != nil else { return }
+        // Precision gestures can pause between two events. Keep a fallback
+        // deadline for an interrupted stream that never sends an end event.
+        let active: NSEvent.Phase = [.began, .changed, .stationary, .mayBegin]
+        let tracking = !phase.intersection(active).isEmpty || !momentum.intersection(active).isEmpty
+        resumeAfterPan = panTime() + (tracking ? .seconds(2) : .milliseconds(100))
+    }
+
+    private func awaitIdle() async -> Bool {
+        while let deadline = resumeAfterPan {
+            let delay = panTime().duration(to: deadline)
+            if delay <= .zero { break }
+            // A zero-delta end can shorten the wait while suspended.
+            do { try await Task.sleep(for: min(delay, .milliseconds(100))) }
+            catch { return false }
+        }
+        return !Task.isCancelled
     }
 
     @objc private func changed() { update() }
@@ -103,7 +120,7 @@ import OpenSketchCore
                 // Leave the first display interval available for input on a new page.
                 // Edits keep the longer debounce so a drag builds just one thumbnail.
                 try? await Task.sleep(for: .milliseconds(switching ? 16 : 140))
-                guard !Task.isCancelled else { return }
+                guard await self?.awaitIdle() == true else { return }
                 let box = switching ? self?.extent ?? .null : CanvasRenderer.bounds(page: current)
                 let rendered = await self?.render(current, in: box)
                 guard !Task.isCancelled else { return }
@@ -145,11 +162,6 @@ import OpenSketchCore
         let cache = FilterRenderer.Cache()
         var start = ContinuousClock.now
         for node in page.nodes where node.isVisible {
-            while let deadline = resumeAfterPan, deadline > .now {
-                do { try await Task.sleep(until: deadline, clock: .continuous) }
-                catch { return nil }
-                start = .now
-            }
             guard !Task.isCancelled else { return nil }
             autoreleasepool {
                 NSGraphicsContext.saveGraphicsState()
@@ -161,6 +173,7 @@ import OpenSketchCore
                 // A yield alone can immediately resume on the main actor before
                 // AppKit has a chance to dispatch the next scroll event.
                 try? await Task.sleep(for: .milliseconds(1))
+                guard await awaitIdle() else { return nil }
                 start = .now
             }
         }

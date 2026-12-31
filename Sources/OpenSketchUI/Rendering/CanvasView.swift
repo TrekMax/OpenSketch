@@ -970,8 +970,10 @@ struct CanvasHost: NSViewRepresentable {
         // the content translation, in screen points, independent of zoom.
         let unit = event.hasPreciseScrollingDeltas ? CGSize(width: 1, height: 1) : Self.wheelLineSize
         let dx = event.scrollingDeltaX * unit.width, dy = event.scrollingDeltaY * unit.height
+        if dx != 0 || dy != 0 || !event.phase.isEmpty || !event.momentumPhase.isEmpty {
+            overview?.deferThumbnailForPan(phase: event.phase, momentum: event.momentumPhase)
+        }
         guard dx != 0 || dy != 0 else { return }
-        overview?.deferThumbnailForPan()
         prepareForNavigation()
         session.pan = CGPoint(x: session.pan.x + dx, y: session.pan.y + dy)
     }
