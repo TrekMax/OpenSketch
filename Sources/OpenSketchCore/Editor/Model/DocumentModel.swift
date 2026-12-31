@@ -442,7 +442,8 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         get { switch storedStyle { case .value(let style): return style } }
         set { storedStyle = .value(newValue) }
     }
-    public var text: String
+    public var text: String { didSet { adjustTextRuns(from: oldValue) } }
+    public var textRuns: [TextRun]?
     public var fontName: String
     public var fontWeight: Int?
     public var fontSize: Double
@@ -495,6 +496,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, frame, rotation, isVisible, isLocked, clipsContent, style, text, fontName
+        case textRuns
         case lineHeight, characterSpacing, paragraphSpacing
         case textSizing, fontWeight, fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID
         case stackLayout, constraints, selectsChildren, componentSourceID, prototypeLink, omitsBackgroundOnExport, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform, isSVGContainer, svgContainerBaseSize
@@ -528,6 +530,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         clipsContent = try c.decodeIfPresent(Bool.self, forKey: .clipsContent) ?? false
         storedStyle = try Self.decodeStyle(c, kind: kind)
         text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        textRuns = try c.decodeIfPresent([TextRun].self, forKey: .textRuns)
         fontName = try c.decodeIfPresent(String.self, forKey: .fontName) ?? "Helvetica Neue"
         fontWeight = try c.decodeIfPresent(Int.self, forKey: .fontWeight)
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 24
@@ -565,6 +568,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         try c.encode(isVisible, forKey: .isVisible); try c.encode(isLocked, forKey: .isLocked)
         try c.encode(clipsContent, forKey: .clipsContent); try c.encode(style, forKey: .style)
         try c.encode(text, forKey: .text); try c.encode(fontName, forKey: .fontName)
+        try c.encodeIfPresent(textRuns, forKey: .textRuns)
         try c.encodeIfPresent(fontWeight, forKey: .fontWeight)
         try c.encode(fontSize, forKey: .fontSize); try c.encode(textAlignment, forKey: .textAlignment)
         try c.encodeIfPresent(textBaseline, forKey: .textBaseline)

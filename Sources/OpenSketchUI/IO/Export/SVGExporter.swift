@@ -184,7 +184,7 @@ import OpenSketchCore
             let alignment = node.textAlignment
             let x = alignment == .center ? rect.midX : alignment == .right ? rect.maxX : 0
             let anchor = alignment == .center ? "middle" : alignment == .right ? "end" : "start"
-            return "<text x=\"\(number(x))\" text-anchor=\"\(anchor)\"\(weight)\(tracking) y=\"\(number(node.textBaseline ?? node.fontSize))\" xml:space=\"preserve\" font-family=\"\(escape(node.fontName))\" font-size=\"\(number(node.fontSize))\">\(escape(node.text))</text>"
+            return "<text x=\"\(number(x))\" text-anchor=\"\(anchor)\"\(weight)\(tracking) y=\"\(number(node.textBaseline ?? node.fontSize))\" xml:space=\"preserve\" font-family=\"\(escape(node.fontName))\" font-size=\"\(number(node.fontSize))\">\(richText(node))</text>"
         }
     }
 
@@ -323,5 +323,28 @@ import OpenSketchCore
         if let integer = Int(exactly: value) { return String(integer) }
         return String(value)
     }
+    private static func richText(_ node: DesignNode) -> String {
+        guard let runs = node.textRuns else { return escape(node.text) }
+        let text = node.text as NSString
+        var start = 0
+        var output = ""
+        for run in runs {
+            guard run.range.location >= start, run.range.length > 0, run.range.length <= text.length,
+                  run.range.location <= text.length - run.range.length else { continue }
+            output += escape(text.substring(with: NSRange(location: start, length: run.range.location - start)))
+            var attributes = ""
+            if let font = run.fontName { attributes += " font-family=\"\(escape(font))\"" }
+            if let size = run.fontSize { attributes += " font-size=\"\(number(size))\"" }
+            if let ink = run.color {
+                attributes += " fill=\"\(color(ink))\" fill-opacity=\"\(number(ink.alpha))\""
+            }
+            let lines = [run.underline ? "underline" : nil, run.strikethrough ? "line-through" : nil].compactMap { $0 }
+            if !lines.isEmpty { attributes += " text-decoration=\"\(lines.joined(separator: " "))\"" }
+            output += "<tspan\(attributes)>\(escape(text.substring(with: run.range)))</tspan>"
+            start = NSMaxRange(run.range)
+        }
+        return output + escape(text.substring(from: start))
+    }
+
     private static func escape(_ value: String) -> String { value.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;") }
 }

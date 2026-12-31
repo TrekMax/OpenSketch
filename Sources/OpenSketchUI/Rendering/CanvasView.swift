@@ -905,6 +905,12 @@ struct CanvasHost: NSViewRepresentable {
         view.setAccessibilityLabel(L10n.text("编辑文字，Command Return 完成，Escape 取消"))
         addSubview(view)
         editor = view
+        view.requestFormat = { [weak self, weak view] action in
+            guard let self, let view, self.editor === view, self.textID == id, self.session.editable(id),
+                  let layer = self.session.node(id) else { return }
+            view.format(action, relativeTo: layer)
+        }
+        session.formatSelection = view.requestFormat
         window?.makeFirstResponder(view)
         if selectingPlaceholder { view.selectAll(nil) }
         else {
@@ -914,6 +920,11 @@ struct CanvasHost: NSViewRepresentable {
         }
         session.message = "Command Return 完成文字编辑 · Escape 取消"
         needsDisplay = true
+    }
+
+    func textViewDidChangeSelection(_ notification: Notification) {
+        guard let view = notification.object as? InlineTextView, view === editor else { return }
+        session.textSelectionFormat = view.selectionFormat
     }
 
     func textDidChange(_ notification: Notification) {
@@ -929,9 +940,12 @@ struct CanvasHost: NSViewRepresentable {
         // sampling, opacity and transforms stay identical to the committed layer.
         textOverlay = nil
         var preview = node
-        if node.text == editor.string { textPreview = nil }
+        session.textSelectionFormat = (editor as? InlineTextView)?.selectionFormat
+        let runs = TextLayout.runs(in: editor.attributedString(), relativeTo: node, composing: editor.markedRange())
+        if node.text == editor.string && runs == node.textRuns { textPreview = nil }
         else {
             preview.text = editor.string
+            preview.textRuns = runs
             FontWeights.fit(&preview)
             renderCache.update(session.page)
             textOverlay = CanvasTextOverlay(label: preview, session: session, cache: renderCache)
@@ -950,8 +964,17 @@ struct CanvasHost: NSViewRepresentable {
     func finishText(commit: Bool) {
         guard let editor, let id = textID else { return }
         let shouldRestoreCanvasFocus = window?.firstResponder === editor
-        if commit, session.editable(id), session.node(id)?.text != editor.string {
-            session.updateOnPage(id) { $0.text = editor.string; FontWeights.fit(&$0) }
+        session.formatSelection = nil
+        session.textSelectionFormat = nil
+        if commit, session.editable(id), let node = session.node(id) {
+            let runs = TextLayout.runs(in: editor.attributedString(), relativeTo: node, composing: editor.markedRange())
+            if node.text != editor.string || node.textRuns != runs {
+                session.updateOnPage(id) {
+                    $0.text = editor.string
+                    $0.textRuns = runs
+                    FontWeights.fit(&$0)
+                }
+            }
             session.commitGesture()
         } else { session.cancelGesture() }
         self.editor = nil; textID = nil; textPreview = nil; textOverlay = nil

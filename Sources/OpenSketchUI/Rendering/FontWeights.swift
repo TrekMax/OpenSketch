@@ -31,12 +31,9 @@ enum FontWeights {
             return
         }
         let face = font(node)
-        func advance(_ text: String) -> CGFloat {
-            let string = NSAttributedString(string: text, attributes: TextLayout.attributes(node))
-            return CTLineGetTypographicBounds(CTLineCreateWithAttributedString(string), nil, nil, nil)
-        }
         guard let baseline = node.textBaseline else { return }
-        let width = advance(node.text)
+        let line = CTLineCreateWithAttributedString(TextLayout.attributedString(node))
+        let width = CTLineGetTypographicBounds(line, nil, nil, nil)
         // Keep the SVG anchor fixed in parent space, including rotated labels.
         let factor: CGFloat = node.textAlignment == .center ? 0.5 : node.textAlignment == .right ? 1 : 0
         let previous = CGPoint(x: node.frame.width * factor, y: baseline).applying(SceneGeometry.localTransform(for: node))

@@ -738,3 +738,12 @@
 "搜索字体" = "Search fonts";
 "未找到字体" = "No fonts found";
 "选择字体" = "Choose Font";
+"选中文字" = "Selection";
+"粗体" = "Bold";
+"斜体" = "Italic";
+"下划线" = "Underline";
+"删除线" = "Strikethrough";
+"清除局部格式" = "Clear local formatting";
+"选区字体" = "Selection font";
+"选区字号" = "Selection size";
+"选区颜色" = "Selection color";

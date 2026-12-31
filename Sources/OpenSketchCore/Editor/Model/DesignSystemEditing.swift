@@ -95,7 +95,11 @@ public extension DesignDocument {
                 result.style = new.style
                 result.sharedStyleID = new.sharedStyleID
             }
-            inherit(\.text); inherit(\.fontName); inherit(\.fontSize); inherit(\.fontWeight)
+            if instance.text == old.text {
+                result.text = new.text
+                if instance.textRuns == old.textRuns { result.textRuns = new.textRuns }
+            }
+            inherit(\.fontName); inherit(\.fontSize); inherit(\.fontWeight)
             inherit(\.textAlignment); inherit(\.path); inherit(\.stackLayout); inherit(\.constraints)
             inherit(\.lineHeight); inherit(\.characterSpacing); inherit(\.paragraphSpacing)
             inherit(\.textBaseline); inherit(\.textSizing)

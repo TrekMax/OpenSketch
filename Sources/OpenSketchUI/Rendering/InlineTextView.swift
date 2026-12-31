@@ -11,6 +11,7 @@ private final class InputLayoutManager: NSLayoutManager {
 }
 
 @MainActor final class InlineTextView: NSTextView {
+    var requestFormat: ((TextFormatAction) -> Void)?
     var commitEditing: (() -> Void)?
     var markedTextChanged: (() -> Void)?
 
@@ -37,6 +38,12 @@ private final class InputLayoutManager: NSLayoutManager {
     }
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if commitsEditing(event) { commitEditing?(); return true }
+        if event.modifierFlags.intersection([.command, .shift, .control, .option]) == .command,
+           selectionFormat != nil, let key = event.charactersIgnoringModifiers?.lowercased(),
+           let action = ["b": TextFormatAction.bold, "i": .italic, "u": .underline][key] {
+            requestFormat?(action)
+            return true
+        }
         return super.performKeyEquivalent(with: event)
     }
     override func keyDown(with event: NSEvent) {
@@ -48,7 +55,8 @@ private final class InputLayoutManager: NSLayoutManager {
         let (storage, _, container) = TextLayout.layout(node, manager: InputLayoutManager())
         let size = node.frame.size
         let view = InlineTextView(frame: CGRect(origin: .zero, size: size), textContainer: container)
-        view.isRichText = false
+        view.isRichText = true
+        view.importsGraphics = false
         view.allowsUndo = true
         view.drawsBackground = false
         view.backgroundColor = .clear

@@ -43,7 +43,7 @@ private final class OutlineLayoutManager: NSLayoutManager {
         return result
     }
     static func layout(_ node: DesignNode, manager: NSLayoutManager = NSLayoutManager()) -> (NSTextStorage, NSLayoutManager, NSTextContainer) {
-        let storage = NSTextStorage(string: node.text, attributes: attributes(node))
+        let storage = NSTextStorage(attributedString: attributedString(node))
         // Explicit leading already includes the face's own line gap.
         if node.lineHeight != nil { manager.usesFontLeading = false }
         let container = NSTextContainer(size: node.frame.size)
@@ -75,7 +75,7 @@ private final class OutlineLayoutManager: NSLayoutManager {
     static func outline(_ node: DesignNode) -> CGPath {
         let result = CGMutablePath()
         if let baseline = node.textBaseline {
-            append(NSAttributedString(string: node.text, attributes: attributes(node)),
+            append(attributedString(node),
                    at: CGPoint(x: 0, y: baseline), snap: false, to: result)
         } else {
             // Use the same line fragments and baselines as the editable text,
@@ -119,7 +119,7 @@ private final class OutlineLayoutManager: NSLayoutManager {
             context.saveGState(); defer { context.restoreGState() }
             context.translateBy(x: 0, y: baseline); context.scaleBy(x: 1, y: -1)
             context.textMatrix = .identity; context.textPosition = .zero
-            CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: node.text, attributes: attributes(node))), context)
+            CTLineDraw(CTLineCreateWithAttributedString(attributedString(node)), context)
             return
         }
         if node.text.unicodeScalars.contains(where: { (0x3400...0x9fff).contains($0.value) }),

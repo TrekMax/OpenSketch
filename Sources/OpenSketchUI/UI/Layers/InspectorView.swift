@@ -138,6 +138,9 @@ struct InspectorView: View {
                 materialControls(node)
                 if node.kind == .text {
                     sectionTitle(L10n.text("文字"))
+                    if let format = session.textSelectionFormat {
+                        RichTextControls(session: session, format: format)
+                    }
                     TextSizingControl(session: session, node: node)
                     TextField(L10n.text("文字内容"), text: textBinding(node, \.text), axis: .vertical)
                         .lineLimit(3...8).modifier(EditorFieldStyle(roundedInDark: true))
