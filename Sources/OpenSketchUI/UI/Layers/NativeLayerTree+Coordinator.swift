@@ -9,6 +9,7 @@ extension NativeLayerTree {
         private(set) var items: [UUID: LayerTreeItem] = [:]
         private let footer = LayerTreeItem(node: nil)
         private weak var tree: NativeLayerOutline?
+        private var search = LayerSearch()
         private var page: DesignPage?
         private var collapsed: Set<UUID> = []
         private var synchronizing = false
@@ -47,7 +48,9 @@ extension NativeLayerTree {
             tree.menuForItem = { [weak self] in self?.menu(for: $0) }
             tree.deleteSelection = { [weak session] in session?.deleteSelection() }
             tree.renameSelection = { [weak self] in
-                guard let self, self.session.selection.count == 1, let id = self.session.selection.first else { return }
+                guard let self else { return }
+                if self.session.selection.count > 1 { self.session.startLayerBatchRename(); return }
+                guard let id = self.session.selection.first else { return }
                 self.rename(id)
             }
             tree.registerForDraggedTypes([Self.pasteboardType])
@@ -67,8 +70,13 @@ extension NativeLayerTree {
             guard let tree else { return }
             synchronizing = true
             defer { synchronizing = false }
+            if search != session.layerBrowser.search {
+                search = session.layerBrowser.search
+                page = nil
+                if dragID != nil { endDrag() }
+            }
             if page != session.page || session.sidebarRename != nil { tree.clearPreview() }
-            if let old = page, old.id == session.page.id, old != session.page {
+            if !search.active, let old = page, old.id == session.page.id, old != session.page {
                 // Preserve expansion, scrolling and field editors for scalar edits.
                 func refresh(_ before: [DesignNode], _ after: [DesignNode]) -> Bool {
                     guard before.count == after.count else { return false }
@@ -85,10 +93,12 @@ extension NativeLayerTree {
                 let previous = items
                 var next: [UUID: LayerTreeItem] = [:]
                 func build(_ nodes: [DesignNode]) -> [LayerTreeItem] {
-                    nodes.reversed().map { node in
+                    nodes.reversed().compactMap { node in
+                        let children = build(node.children)
+                        guard !search.active || !children.isEmpty || search.matches(node) else { return nil }
                         let item = previous[node.id] ?? LayerTreeItem(node: node)
                         item.node = node
-                        item.children = build(node.children)
+                        item.children = children
                         next[node.id] = item
                         return item
                     }
@@ -99,7 +109,8 @@ extension NativeLayerTree {
                 page = session.page
                 tree.reloadData()
                 func expand(_ nodes: [LayerTreeItem]) {
-                    for item in nodes where !collapsed.contains(item.id!) {
+                    for item in nodes {
+                        if !search.active, collapsed.contains(item.id!) { tree.collapseItem(item); continue }
                         if item.isContainer { tree.expandItem(item); expand(item.children) }
                     }
                 }
@@ -169,20 +180,20 @@ extension NativeLayerTree {
             return true
         }
         func outlineViewItemDidCollapse(_ notification: Notification) {
-            guard !synchronizing, let id = (notification.userInfo?["NSObject"] as? LayerTreeItem)?.id else { return }
+            guard !synchronizing, !search.active, let id = (notification.userInfo?["NSObject"] as? LayerTreeItem)?.id else { return }
             tree?.clearPreview()
             collapsed.insert(id)
             tree?.needsDisplay = true
         }
         func outlineViewItemDidExpand(_ notification: Notification) {
-            guard !synchronizing, let id = (notification.userInfo?["NSObject"] as? LayerTreeItem)?.id else { return }
+            guard !synchronizing, !search.active, let id = (notification.userInfo?["NSObject"] as? LayerTreeItem)?.id else { return }
             tree?.clearPreview()
             collapsed.remove(id)
             tree?.needsDisplay = true
         }
 
         func outlineView(_ outlineView: NSOutlineView, pasteboardWriterForItem item: Any) -> NSPasteboardWriting? {
-            guard let id = (item as? LayerTreeItem)?.id, session.sidebarRename == nil,
+            guard !search.active, let id = (item as? LayerTreeItem)?.id, session.sidebarRename == nil,
                   LayerTreeEditing.canDrag(session.document, pageID: session.pageID, selection: session.contextMenuSelection(for: id)) else { return nil }
             let writer = NSPasteboardItem()
             writer.setString(id.uuidString, forType: Self.pasteboardType)
@@ -194,7 +205,7 @@ extension NativeLayerTree {
         @discardableResult func beginDrag(_ items: [Any]) -> Bool {
             endDrag()
             let ids = items.compactMap { ($0 as? LayerTreeItem)?.id }
-            guard ids.count == items.count, let id = ids.first,
+            guard !search.active, ids.count == items.count, let id = ids.first,
                   let request = session.beginSidebarLayerDrag(id) else { return false }
             tree?.clearPreview()
             dragID = request.id
@@ -211,6 +222,7 @@ extension NativeLayerTree {
             return dragID
         }
         func destination(item: LayerTreeItem?, childIndex: Int) -> LayerDropDestination? {
+            guard !search.active else { return nil }
             if item === footer { return .pageEnd }
             let parentID = item?.id
             if let item, !item.isContainer { return nil }

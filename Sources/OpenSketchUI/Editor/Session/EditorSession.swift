@@ -224,6 +224,7 @@ struct PathInspectorState: Equatable {
     var nudgePreferences = NudgePreferences.shared
     var inspectorAnchor: InspectorAnchor = .topLeft
     var inspectorAspectLocked = false
+    let layerBrowser = LayerBrowser()
     var sidebarRename: SidebarRenameEdit?
     var sidebarLayerDrag: SidebarLayerDrag?
     // Hover is transient. Deliver it directly instead of invalidating the document UI.

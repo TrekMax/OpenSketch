@@ -34,8 +34,9 @@ struct LayersSidebar: View {
                 }
                 PanelDivider(pane: .pages, value: height, limits: 28...maximum,
                              reset: { pageHeight = nil }, resize: { pageHeight = $0 })
-                Text(L10n.text("图层")).font(.headline)
+                LayerListHeader(session: session)
                 NativeLayerTree(session: session)
+                LayerSearchControls(session: session)
                 if session.page.nodes.isEmpty { Text(L10n.text("暂无图层\n在画布上绘制第一个对象")).font(.caption).foregroundStyle(.secondary) }
             }
         }.padding(12)

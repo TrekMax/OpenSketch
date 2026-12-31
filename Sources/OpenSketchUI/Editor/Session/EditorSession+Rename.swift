@@ -67,14 +67,7 @@ extension EditorSession {
         guard currentName == request.originalName else {
             throw EditorError.invalid("名称已被修改，请取消后重新打开重命名。")
         }
-        let name = proposedName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw EditorError.invalid("名称不能为空。") }
-        guard !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
-            throw EditorError.invalid("名称不能包含换行或控制字符。")
-        }
-        guard name.utf8.count <= DocumentCodec.maximumStringBytes else {
-            throw EditorError.invalid("名称过长，请缩短后重试。")
-        }
+        let name = try Self.validatedLayerName(proposedName)
         guard name != currentName else { return }
 
         var candidate = document
@@ -90,5 +83,17 @@ extension EditorSession {
         history.begin(document: document)
         document = candidate
         history.commit(document: document)
+    }
+
+    nonisolated static func validatedLayerName(_ proposedName: String) throws -> String {
+        let name = proposedName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw EditorError.invalid("名称不能为空。") }
+        guard !name.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
+            throw EditorError.invalid("名称不能包含换行或控制字符。")
+        }
+        guard name.utf8.count <= DocumentCodec.maximumStringBytes else {
+            throw EditorError.invalid("名称过长，请缩短后重试。")
+        }
+        return name
     }
 }

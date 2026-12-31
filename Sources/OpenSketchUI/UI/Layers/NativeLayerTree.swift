@@ -10,6 +10,7 @@ struct NativeLayerTree: NSViewRepresentable {
     func makeNSView(context: Context) -> NSScrollView { context.coordinator.makeScrollView() }
     func updateNSView(_ view: NSScrollView, context: Context) {
         _ = locale
+        _ = session.layerBrowser.search
         // Read observable values here so native views receive document/selection edits.
         _ = session.page; _ = session.selection; _ = session.sidebarRename?.request.id
         context.coordinator.update()

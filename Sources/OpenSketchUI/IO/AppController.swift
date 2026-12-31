@@ -144,6 +144,9 @@ import OpenSketchCore
         add(exports, L10n.text("批量导出交付包…"), #selector(exportDelivery(_:)))
         add(exports, L10n.text("导出交互原型…"), #selector(exportPrototype(_:)))
         let edit = menu(L10n.text("编辑")); add(edit,L10n.text("撤销"),#selector(undo(_:)),"z"); add(edit,L10n.text("重做"),#selector(redo(_:)),"z",shift:true); add(edit,L10n.text("剪切"),#selector(NSText.cut(_:)),"x",responder:true); add(edit,L10n.text("拷贝"),#selector(copy(_:)),"c",responder:true); add(edit,L10n.text("粘贴"),#selector(paste(_:)),"v",responder:true); add(edit,L10n.text("全选"),#selector(NSText.selectAll(_:)),"a",responder:true); add(edit,L10n.text("复制图层"),#selector(duplicate(_:)),"d"); add(edit,L10n.text("删除图层"),#selector(delete(_:)))
+        edit.addItem(.separator())
+        add(edit, L10n.text("搜索图层…"), #selector(findLayers(_:)), "f")
+        add(edit, L10n.text("批量重命名…"), #selector(renameLayers(_:)), "r", shift: true)
         let layers = NSMenuItem(title: L10n.text("图层"), action: nil, keyEquivalent: "")
         layers.submenu = makeLayerMenu()
         bar.addItem(layers)
@@ -163,6 +166,11 @@ import OpenSketchCore
         view.addItem(appearanceItem)
         NSApp.nextResponder = self
     }
+    @objc func findLayers(_ sender: Any?) {
+        if let field = session.layerBrowser.field { field.window?.makeFirstResponder(field); field.selectText(nil) }
+    }
+    @objc func renameLayers(_ sender: Any?) { session.startLayerBatchRename() }
+
     public func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         validateMenuItem(menuItem, focusedWindow: NSApp.keyWindow)
     }
@@ -179,6 +187,8 @@ import OpenSketchCore
             return !isSettingsWindow(target) && (window == nil || target === window)
                 && command.validate(menuItem, session: session, responder: target?.firstResponder)
         }
+        if menuItem.action == #selector(findLayers(_:)) { return session.layerBrowser.field != nil && !isSettingsWindow(focusedWindow) }
+        if menuItem.action == #selector(renameLayers(_:)) { return session.selection.count > 1 && !isSettingsWindow(focusedWindow) }
         if menuItem.action == #selector(duplicate(_:)) { return canDuplicate(in: focusedWindow) }
         if menuItem.action == #selector(clearRecent(_:)) { return !recents.urls.isEmpty }
         if menuItem.action == #selector(revealDocument(_:)) {
