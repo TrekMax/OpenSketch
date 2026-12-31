@@ -658,12 +658,36 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-public enum PrototypeTransition: String, Codable, CaseIterable, Sendable { case instant, fade }
+public enum PrototypeTransition: String, Codable, CaseIterable, Sendable {
+    case instant, fade, fromLeft, fromRight, fromTop, fromBottom
+}
+
+public enum PrototypeDuration: Int, Codable, CaseIterable, Sendable {
+    case quick = 120, regular = 200, slow = 400
+}
+
+/// Row-major anchor indices are part of the document format.
+public enum GridAnchor: Int, Codable, CaseIterable, Sendable {
+    case topLeft = 0, top, topRight, left, center, right, bottomLeft, bottom, bottomRight
+}
+
+public struct PrototypeOverlay: Codable, Equatable, Sendable {
+    public enum Trigger: String, Codable, Sendable { case tap, hover, press }
+    public var trigger = Trigger.tap
+    public var anchor = GridAnchor.center
+    public var dimmed = true
+    public var closeOutside = true
+    public init() {}
+}
+
 public struct PrototypeLink: Codable, Equatable, Sendable {
     public var targetPageID: UUID
     public var transition: PrototypeTransition
     public var targetFrameID: UUID?
     public var goesBack: Bool?
+    /// Missing keys retain a regular 200 ms duration and full-screen navigation.
+    public var duration: PrototypeDuration?
+    public var overlay: PrototypeOverlay?
     public init(targetPageID: UUID, targetFrameID: UUID? = nil, transition: PrototypeTransition = .instant, goesBack: Bool = false) {
         self.targetPageID = targetPageID
         self.targetFrameID = targetFrameID

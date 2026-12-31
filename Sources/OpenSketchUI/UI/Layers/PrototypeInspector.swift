@@ -82,11 +82,57 @@ struct PrototypeInspector: View {
             }
         }
         if let link = node.prototypeLink, link.goesBack != true {
+            if link.targetFrameID != nil {
+                Toggle(L10n.text("显示为浮层"), isOn: Binding(get: { link.overlay != nil }, set: { value in
+                    session.update(node.id) { $0.prototypeLink?.overlay = value ? PrototypeOverlay() : nil }
+                }))
+                .accessibilityIdentifier("prototype.overlay")
+                if let overlay = link.overlay { overlayControls(node.id, overlay) }
+            }
             Picker(L10n.text("转场"), selection: Binding(get: { link.transition }, set: { value in
                 session.update(node.id) { $0.prototypeLink?.transition = value }
             })) {
                 Text(L10n.text("立即")).tag(PrototypeTransition.instant)
                 Text(L10n.text("淡入")).tag(PrototypeTransition.fade)
+                Text(L10n.text("从左滑入")).tag(PrototypeTransition.fromLeft)
+                Text(L10n.text("从右滑入")).tag(PrototypeTransition.fromRight)
+                Text(L10n.text("从上滑入")).tag(PrototypeTransition.fromTop)
+                Text(L10n.text("从下滑入")).tag(PrototypeTransition.fromBottom)
+            }
+            if link.transition != .instant {
+                Picker(L10n.text("时长"), selection: Binding(get: { link.duration ?? .regular }, set: { value in
+                    session.update(node.id) { $0.prototypeLink?.duration = value == .regular ? nil : value }
+                })) {
+                    ForEach(PrototypeDuration.allCases, id: \.self) { item in
+                        Text(verbatim: "\(item.rawValue) ms").tag(item)
+                    }
+                }
+            }
+        }
+    }
+
+    private func overlayControls(_ id: UUID, _ overlay: PrototypeOverlay) -> some View {
+        func field<T>(_ key: WritableKeyPath<PrototypeOverlay, T>) -> Binding<T> {
+            Binding(get: { overlay[keyPath: key] }, set: { value in
+                session.update(id) { $0.prototypeLink?.overlay?[keyPath: key] = value }
+            })
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            Picker(L10n.text("触发"), selection: field(\.trigger)) {
+                Text(L10n.text("点击")).tag(PrototypeOverlay.Trigger.tap)
+                Text(L10n.text("悬停")).tag(PrototypeOverlay.Trigger.hover)
+                Text(L10n.text("按住")).tag(PrototypeOverlay.Trigger.press)
+            }
+            .accessibilityIdentifier("prototype.trigger")
+            HStack {
+                VStack(alignment: .leading, spacing: 6) {
+                    Toggle(L10n.text("背景变暗"), isOn: field(\.dimmed))
+                    if overlay.trigger == .tap {
+                        Toggle(L10n.text("点击外部关闭"), isOn: field(\.closeOutside))
+                    }
+                }
+                Spacer()
+                InspectorAnchorGrid(selection: field(\.anchor), label: "浮层位置 · %@", identifier: "prototype.anchor")
             }
         }
     }

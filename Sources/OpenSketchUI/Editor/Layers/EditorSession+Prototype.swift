@@ -46,12 +46,18 @@ struct PrototypeScene {
         visit(page.nodes, parent: .identity, frameID: nil)
     }
 
+    func startFrame(explicit: UUID?, selection: UUID?) -> Layer? {
+        let selected = selection.flatMap { layers[$0] }
+        let candidate = selected?.node.kind == .frame ? selected?.node.id : selected?.enclosingFrameID
+        return frames.first { $0.node.id == explicit } ?? frames.first { $0.node.id == candidate } ?? frames.first
+    }
+
     func frame(at point: CGPoint) -> Layer? {
         frames.last { $0.contains(point) && isInsideAncestors(point, of: $0) }
     }
 
-    func link(at point: CGPoint) -> PrototypeLink? {
-        interactions.last { $0.node.prototypeLink != nil && $0.contains(point) && isInsideAncestors(point, of: $0) }?.node.prototypeLink
+    func interaction(at point: CGPoint) -> Layer? {
+        interactions.last { $0.node.prototypeLink != nil && $0.contains(point) && isInsideAncestors(point, of: $0) }
     }
 
     private func isInsideAncestors(_ point: CGPoint, of layer: Layer) -> Bool {
@@ -105,8 +111,12 @@ extension EditorSession {
             guard frame != source, PrototypeScene(target).frames.contains(where: { $0.node.id == frame }) else { return }
         }
         update(source) { node in
-            node.prototypeLink = PrototypeLink(targetPageID: page, targetFrameID: frame,
-                                               transition: node.prototypeLink?.transition ?? .instant, goesBack: back)
+            var link = node.prototypeLink ?? PrototypeLink(targetPageID: page)
+            link.targetPageID = page
+            link.targetFrameID = back ? nil : frame
+            link.goesBack = back ? true : nil
+            if back || frame == nil { link.overlay = nil }
+            node.prototypeLink = link
         }
         prototypeMode = .review
     }

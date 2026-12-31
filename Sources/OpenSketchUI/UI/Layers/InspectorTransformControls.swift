@@ -35,7 +35,8 @@ struct InspectorTransformControls: View {
                     HStack(spacing: 6) { number(.x); number(.y) }
                     HStack(spacing: 6) { number(.width); number(.height) }
                 }
-                InspectorAnchorGrid(session: session)
+                InspectorAnchorGrid(selection: Binding(get: { session.inspectorAnchor }, set: session.setInspectorAnchor),
+                                    label: "变换锚点 · %@", identifier: "inspector.anchor")
             }
             GeometryReader { geometry in
                 HStack(spacing: 4) {
@@ -101,8 +102,10 @@ struct InspectorTransformControls: View {
     }
 }
 
-private struct InspectorAnchorGrid: View {
-    let session: EditorSession
+struct InspectorAnchorGrid: View {
+    @Binding var selection: InspectorAnchor
+    let label: String
+    let identifier: String
     @State private var hovered: InspectorAnchor?
     private let surface = Color(nsColor: EditorPalette.inspectorControl)
     private let accent = Color(nsColor: EditorPalette.accent)
@@ -121,10 +124,10 @@ private struct InspectorAnchorGrid: View {
     }
 
     private func point(_ anchor: InspectorAnchor) -> some View {
-        let selected = session.inspectorAnchor == anchor
+        let selected = selection == anchor
         let active = selected || hovered == anchor
-        let title = L10n.format("变换锚点 · %@", anchor.positionName)
-        return Button { session.setInspectorAnchor(anchor) } label: {
+        let title = L10n.format(label, anchor.positionName)
+        return Button { selection = anchor } label: {
             InspectorAnchorMark(anchor: anchor)
                 .stroke(active ? accent : Color.secondary.opacity(0.7),
                         style: StrokeStyle(lineWidth: selected ? 2.5 : 1.5, lineCap: .round))
@@ -140,7 +143,7 @@ private struct InspectorAnchorGrid: View {
         .help(title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("inspector.anchor.\(anchor.rawValue)")
+        .accessibilityIdentifier("\(identifier).\(anchor.rawValue)")
     }
 }
 

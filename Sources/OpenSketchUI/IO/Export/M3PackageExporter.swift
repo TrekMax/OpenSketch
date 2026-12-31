@@ -6,11 +6,14 @@ import OpenSketchCore
         try html(document: DesignDocument(pages: [page]), startPageID: page.id, bounds: [page.id: bounds])
     }
 
-    static func html(document: DesignDocument, startPageID: UUID, bounds: [UUID: CGRect] = [:]) throws -> Data {
+    static func html(document: DesignDocument, startPageID: UUID, selection: UUID? = nil,
+                     bounds: [UUID: CGRect] = [:]) throws -> Data {
         struct Link: Encodable {
             let node: String, target: String, transition: String
             let frame: String?
             let back: Bool
+            let duration: PrototypeDuration
+            let overlay: PrototypeOverlay?
             let width: CGFloat, height: CGFloat
         }
         struct Page: Encodable {
@@ -29,7 +32,8 @@ import OpenSketchCore
         }
         let pages = try document.pages.enumerated().map { index, page in
             let svg = try SVGExporter.data(page: page, bounds: bounds[page.id] ?? CGRect(origin: .zero, size: page.size))
-            let links = PrototypeScene(page).interactions.compactMap { layer -> Link? in
+            let scene = PrototypeScene(page)
+            let links = scene.interactions.compactMap { layer -> Link? in
                 let node = layer.node
                 guard let link = node.prototypeLink else { return nil }
                 if link.goesBack != true {
@@ -38,69 +42,23 @@ import OpenSketchCore
                 }
                 return Link(node: node.id.uuidString, target: link.targetPageID.uuidString,
                             transition: link.transition.rawValue, frame: link.targetFrameID?.uuidString,
-                            back: link.goesBack == true, width: node.frame.width, height: node.frame.height)
+                            back: link.goesBack == true, duration: link.duration ?? .regular, overlay: link.overlay,
+                            width: node.frame.width, height: node.frame.height)
+            }
+            // Match the native player's entry point for interactive boards.
+            // Static exports, page-level hotspots and explicit crops keep the full viewport.
+            var start = page.prototypeStartFrameID?.uuidString
+            if page.id == startPageID, bounds[page.id] == nil,
+               scene.interactions.contains(where: {
+                   $0.node.prototypeLink != nil && ($0.node.kind == .frame || $0.enclosingFrameID != nil)
+               }) {
+                start = scene.startFrame(explicit: page.prototypeStartFrameID, selection: selection)?.node.id.uuidString
             }
             return Page(id: page.id.uuidString, name: page.name, svg: svg.base64EncodedString(),
-                        links: links, frames: frameBoxes[index], start: page.prototypeStartFrameID?.uuidString)
+                        links: links, frames: frameBoxes[index], start: start)
         }
         let payload = try JSONEncoder().encode(pages).base64EncodedString()
-        return Data("""
-        <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>OpenSketch Preview</title>
-        <style>body{margin:0;background:#eee;font:14px system-ui}nav{position:sticky;top:0;background:white;padding:8px;z-index:1}main{overflow:auto;height:calc(100vh - 48px)}svg{display:block;max-width:100%;height:auto;margin:auto}.fade{animation:fade .2s}@keyframes fade{from{opacity:0}to{opacity:1}}[role=link]{cursor:pointer}</style></head>
-        <body><nav><button id="back" aria-label="Back">←</button> <select id="pages" aria-label="Page"></select></nav><main id="preview"></main>
-        <script>
-        const decode=s=>new TextDecoder().decode(Uint8Array.from(atob(s),c=>c.charCodeAt(0)));
-        const pages=JSON.parse(decode('\(payload)')), select=document.getElementById('pages'), view=document.getElementById('preview'), history=[];
-        let current=null;
-        for(const p of pages){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;select.append(o)}
-        function back(){
-          const prior=history.pop();
-          if(prior)show(prior.id,prior.frame,'instant',false);
-        }
-        function show(id,frame=null,transition='instant',remember=true){
-          const p=pages.find(item=>item.id===id);
-          if(!p)return;
-          if(current&&remember)history.push(current);
-          current={id,frame};
-          select.value=id;
-          const xml=new DOMParser().parseFromString(decode(p.svg),'image/svg+xml');
-          const svg=document.importNode(xml.documentElement,true);
-          const bounds=p.frames[frame];
-          if(bounds){
-            svg.setAttribute('viewBox',bounds.join(' '));
-            svg.setAttribute('width',bounds[2]);
-            svg.setAttribute('height',bounds[3]);
-            const target=svg.querySelector('[data-node-id="'+frame+'"]');
-            for(const item of svg.querySelectorAll('[data-node-id]')){
-              if(target&&!item.contains(target)&&!target.contains(item))item.setAttribute('display','none');
-            }
-          }
-          view.replaceChildren(svg);
-          view.className=transition==='fade'?'fade':'';
-          view.scrollTop=0;
-          for(const link of p.links){
-            const node=svg.querySelector('[data-node-id="'+link.node+'"]');
-            if(!node)continue;
-            const hit=document.createElementNS('http://www.w3.org/2000/svg','rect');
-            hit.setAttribute('width',link.width);
-            hit.setAttribute('height',link.height);
-            hit.setAttribute('fill','transparent');
-            hit.setAttribute('pointer-events','all');
-            node.prepend(hit);
-            node.setAttribute('role','link');
-            node.setAttribute('tabindex','0');
-            node.setAttribute('aria-label',link.back?'Back':pages.find(item=>item.id===link.target)?.name||'Page');
-            const go=e=>{e.stopPropagation();if(link.back)back();else show(link.target,link.frame,link.transition)};
-            node.addEventListener('click',go);
-            node.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();go(e)}});
-          }
-        }
-        select.onchange=()=>show(select.value);
-        document.getElementById('back').onclick=back;
-        const first=pages.find(item=>item.id==='\(startPageID.uuidString)');
-        if(first)show(first.id,first.start,'instant',false);
-        </script></body></html>
-        """.utf8)
+        return prototypeHTML(payload: payload, startPageID: startPageID)
     }
 
     static func assets(page: DesignPage, colorVariables: [ColorVariable]? = nil,

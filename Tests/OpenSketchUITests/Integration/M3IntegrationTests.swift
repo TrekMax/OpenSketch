@@ -8,9 +8,12 @@ import OpenSketchCore
     @Test func offlinePrototypeRendersUnicodeAndNavigatesHotspot() async throws {
         _ = NSApplication.shared
         let destination = DesignPage(name: "目标页面")
-        var button = DesignNode(kind: .text, text: "你好 🙂")
+        var button = DesignNode(kind: .text, frame: CGRect(x: 20, y: 20, width: 160, height: 48), text: "你好 🙂")
         button.prototypeLink = PrototypeLink(targetPageID: destination.id, transition: .fade)
-        let start = DesignPage(name: "开始", nodes: [button])
+        let cover = DesignNode(kind: .rectangle, frame: button.frame, style: NodeStyle(fill: .white))
+        let frame = DesignNode(kind: .frame, frame: CGRect(x: -300, y: -500, width: 240, height: 320),
+                               children: [button, cover])
+        let start = DesignPage(name: "开始", nodes: [frame])
         let document = DesignDocument(pages: [start, destination])
         let html = try M3PackageExporter.html(document: document, startPageID: start.id)
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 400, height: 600))
@@ -23,7 +26,19 @@ import OpenSketchCore
         #expect(ready)
         let text = try await web.evaluateJavaScript("document.querySelector('#preview').textContent") as? String
         #expect(text?.contains("你好 🙂") == true)
-        _ = try await web.evaluateJavaScript("document.querySelector('[role=link]').dispatchEvent(new MouseEvent('click',{bubbles:true}))")
+        // Dispatch at the actual hit-tested point. Dispatching directly on the
+        // link group would not detect a decorative sibling blocking its hit.
+        let tapped = try await web.evaluateJavaScript("""
+            (() => {
+              const svg = document.querySelector('#base svg');
+              const box = svg.getBoundingClientRect();
+              const hit = document.elementFromPoint(box.x + box.width / 3, box.y + box.height / 8);
+              if (!hit?.closest('[role=link]')) return false;
+              hit.dispatchEvent(new MouseEvent('click', {bubbles:true}));
+              return true;
+            })()
+            """)
+        #expect(tapped as? Bool == true)
         #expect(try await web.evaluateJavaScript("document.getElementById('pages').value") as? String == destination.id.uuidString)
         _ = try await web.evaluateJavaScript("document.getElementById('back').click()")
         #expect(try await web.evaluateJavaScript("document.getElementById('pages').value") as? String == start.id.uuidString)

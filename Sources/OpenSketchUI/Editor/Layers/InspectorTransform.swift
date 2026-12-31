@@ -1,9 +1,9 @@
 import AppKit
 import OpenSketchCore
 
-enum InspectorAnchor: Int, CaseIterable {
-    case topLeft, top, topRight, left, center, right, bottomLeft, bottom, bottomRight
+typealias InspectorAnchor = GridAnchor
 
+extension InspectorAnchor {
     /// Mirrored local axes must not swap the inspector's visible left/right
     /// or top/bottom anchors when a dimension changes.
     func localPoint(in node: DesignNode) -> CGPoint {
