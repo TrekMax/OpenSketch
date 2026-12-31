@@ -26,7 +26,7 @@ struct InspectorColorPopover: View {
                 } else if source.layer != nil {
                     HStack(spacing: 0) {
                         ForEach(InspectorFillMode.allCases, id: \.self) { mode in
-                            if source.paint != .stroke || mode != .image {
+                            if !source.paint.isStroke || mode != .image {
                                 segment(mode.title, active: mode == source.mode) {
                                     if mode == .gradient {
                                         Circle().strokeBorder(lineWidth: 1.2).overlay {
@@ -79,7 +79,7 @@ struct InspectorColorPopover: View {
                                             applied: { variables = false })
                 } else {
                     editor(target)
-                    if let layer = source.layer, source.paint != .stroke {
+                    if let layer = source.layer {
                         Divider()
                         InspectorBlendMenu(mode: layer.blend, action: source.setBlend)
                     }

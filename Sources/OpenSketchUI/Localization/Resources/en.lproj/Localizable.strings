@@ -658,3 +658,10 @@
 "反转渐变" = "Reverse gradient";
 "渐变色标" = "Gradient stops";
 "点按添加色标，拖移调整位置" = "Click to add a stop. Drag to reposition it.";
+"样式不透明度" = "Style Opacity";
+"添加%@" = "Add %@";
+"移除%@" = "Remove %@";
+"拖动调整顺序" = "Drag to reorder";
+"阴影" = "Shadows";
+"水平偏移" = "Horizontal Offset";
+"垂直偏移" = "Vertical Offset";

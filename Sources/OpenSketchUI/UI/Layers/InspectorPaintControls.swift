@@ -70,7 +70,7 @@ struct PaintFieldSurface: ViewModifier {
     }
 
     func setBlend(_ mode: FillBlend) {
-        guard session.selection == [nodeID], layer != nil, paint != .stroke else { return }
+        guard session.selection == [nodeID], layer != nil else { return }
         session.update(nodeID) { node in
             guard var value = paint.layer(in: node.style) else { return }
             value.blend = mode
@@ -150,7 +150,7 @@ struct InspectorColorWell: View {
                     Circle().fill(Color(nsColor: source.color.nsColor))
                         .overlay(Circle().strokeBorder(.primary.opacity(0.12), lineWidth: 1))
                 }
-                if source.paint == .stroke {
+                if source.paint.isStroke {
                     Circle().fill(Color(nsColor: EditorPalette.panel)).padding(5)
                 }
             }
@@ -199,6 +199,7 @@ struct Checkerboard: View {
 struct PaintColorFields: View {
     let source: InspectorColorSource
     var inPopover = false
+    var compact = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -208,7 +209,7 @@ struct PaintColorFields: View {
             }
             .modifier(PaintFieldSurface())
             PaintChannelField(source: source, channel: .alpha, identifier: prefix + ".alpha")
-                .frame(width: inPopover ? 78 : 66)
+                .frame(width: inPopover ? 78 : compact ? 52 : 66)
         }
     }
 

@@ -338,7 +338,27 @@ public enum DocumentCodec {
             try number(pattern.opacity, in: 0...1, field: "patternOpacity")
             try validateImage(pattern.image)
         }
+        func validateStroke(width: Double, miter: Double, dashes: [Double]?, offset: Double?) throws {
+            try number(width, in: 0...1e5, field: "strokeWidth")
+            try number(miter, in: 1...1e5, field: "miterLimit")
+            if let dashes {
+                guard dashes.count <= 256 else { throw DocumentCodecError.limitExceeded("strokeDashes") }
+                for value in dashes { try number(value, in: 0...1e7, field: "strokeDash") }
+            }
+            if let offset { try number(offset, in: -1e9...1e9, field: "strokeDashOffset") }
+        }
         func validatePaints(_ style: NodeStyle) throws {
+            if let opacity = style.fillOpacity { try number(opacity, in: 0...1, field: "fillOpacity") }
+            if let opacity = style.strokeOpacity { try number(opacity, in: 0...1, field: "strokeOpacity") }
+            try validateStroke(width: style.strokeWidth, miter: style.miterLimit, dashes: style.dashArray, offset: style.dashOffset)
+            guard (style.lowerStrokes?.count ?? 0) < 64 else { throw DocumentCodecError.limitExceeded("strokes") }
+            for stroke in style.lowerStrokes ?? [] {
+                guard (stroke.color == nil) != (stroke.gradient == nil) else { throw DocumentCodecError.invalidContent("stroke") }
+                try color(stroke.color)
+                try gradient(stroke.gradient)
+                try number(stroke.opacity, in: 0...1, field: "strokeOpacity")
+                try validateStroke(width: stroke.width, miter: stroke.miterLimit, dashes: stroke.dashArray, offset: stroke.dashOffset)
+            }
             try color(style.fill); try color(style.stroke)
             try gradient(style.linearGradient); try gradient(style.strokeGradient)
             if let radii = style.cornerRadii {
@@ -350,6 +370,7 @@ public enum DocumentCodec {
             }
             for shadow in style.shadows ?? [] {
                 try color(shadow.color)
+                try number(shadow.opacity, in: 0...1, field: "shadowOpacity")
                 try number(shadow.blur, in: 0...1024, field: "shadowBlur")
                 try number(shadow.spread, in: -1024...1024, field: "shadowSpread")
                 try number(shadow.offset.width, in: -16384...16384, field: "shadowX")
@@ -371,6 +392,7 @@ public enum DocumentCodec {
             guard fills.count < 64 else { throw DocumentCodecError.limitExceeded("fills") }
             for fill in fills {
                 try validatePattern(fill.pattern)
+                try number(fill.opacity, in: 0...1, field: "fillOpacity")
                 guard [fill.color != nil, fill.gradient != nil, fill.pattern != nil].filter({ $0 }).count == 1 else { throw DocumentCodecError.invalidContent("fill") }
                 try color(fill.color)
                 try gradient(fill.gradient)
@@ -420,15 +442,8 @@ public enum DocumentCodec {
                 if let weight = node.fontWeight, !(1...1000).contains(weight) {
                     throw DocumentCodecError.invalidContent("fontWeight")
                 }
-                try number(node.style.strokeWidth, in: 0...1e5, field: "strokeWidth")
                 try number(node.style.cornerRadius, in: 0...1e7, field: "cornerRadius")
-                try number(node.style.miterLimit, in: 1...1e5, field: "miterLimit")
                 try number(node.style.opacity, in: 0...1, field: "opacity")
-                if let dashes = node.style.dashArray {
-                    guard dashes.count <= 256 else { throw DocumentCodecError.limitExceeded("strokeDashes") }
-                    for value in dashes { try number(value, in: 0...1e7, field: "strokeDash") }
-                }
-                if let offset = node.style.dashOffset { try number(offset, in: -1e9...1e9, field: "strokeDashOffset") }
                 try node.filter?.validate()
                 if let basis = node.constraints?.wrapBasis {
                     try number(basis.width, in: 0...1e7, field: "wrapWidth")
@@ -480,14 +495,8 @@ public enum DocumentCodec {
             try unique(shared.id); try string(shared.name)
             try validatePaints(shared.style)
             try number(shared.style.opacity, in: 0...1, field: "opacity")
-            try number(shared.style.strokeWidth, in: 0...1e5, field: "strokeWidth")
             try number(shared.style.cornerRadius, in: 0...1e7, field: "cornerRadius")
-            try number(shared.style.miterLimit, in: 1...1e5, field: "miterLimit")
-            if let dashes = shared.style.dashArray {
-                guard dashes.count <= 256 else { throw DocumentCodecError.limitExceeded("strokeDashes") }
-                for value in dashes { try number(value, in: 0...1e7, field: "strokeDash") }
-            }
-            if let offset = shared.style.dashOffset { try number(offset, in: -1e9...1e9, field: "strokeDashOffset") }
+            try number(shared.style.opacity, in: 0...1, field: "opacity")
         }
         // Templates and editable page nodes have independent, bounded trees.
         nodeCount = 0

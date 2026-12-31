@@ -10,7 +10,7 @@ struct MultiPaintControls: View {
         let paint: InspectorPaint = stroke ? .stroke : .fill
         let ids = Set(nodes.map(\.id))
         let title = L10n.text(stroke ? "边框" : "填充")
-        let enabled = nodes.filter { paint.color(in: $0.style) != nil }.count
+        let enabled = nodes.filter { paint.layer(in: $0.style)?.enabled == true }.count
         let active = enabled == nodes.count
         let source = InspectorColorSource(session: session, nodeID: nodes[0].id, paint: paint,
                                           title: L10n.text(stroke ? "描边颜色" : "填充颜色"), ids: ids)
@@ -21,9 +21,14 @@ struct MultiPaintControls: View {
         }
         if solid {
             let toggle = Toggle(isOn: Binding(get: { active }, set: { on in
-                let snapshot = session.document
-                session.updateStyleSelection(ids) {
-                    session.paintMemory.setEnabled(on, stroke: stroke, on: &$0, document: snapshot)
+                session.updateStyleSelection(ids) { node in
+                    if var layer = paint.layer(in: node.style) {
+                        layer.enabled = on
+                        paint.writeLayer(layer, to: &node.style)
+                    } else if on {
+                        if stroke { node.style.topStroke = StrokeLayer(color: .black) }
+                        else { node.style.topFill = FillLayer(color: .white) }
+                    }
                 }
             })) { EmptyView() }
                 .toggleStyle(InspectorPaintSwitch()).accessibilityLabel(title)

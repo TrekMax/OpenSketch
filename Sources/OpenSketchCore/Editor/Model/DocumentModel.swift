@@ -178,12 +178,31 @@ public struct FillLayer: Codable, Equatable, Sendable {
     public var color: RGBAColor?
     public var gradient: LinearGradient?
     public var pattern: ImagePattern?
+    // Keep the legacy encoding for default values, even in documents
+    // with many thousands of component instances.
+    private var storedOpacity: Double?
+    private var storedEnabled: Bool?
+    private enum CodingKeys: String, CodingKey {
+        case color, gradient, pattern, blend
+        case storedOpacity = "opacity", storedEnabled = "enabled"
+    }
+    public var opacity: Double {
+        get { storedOpacity ?? 1 }
+        set { storedOpacity = newValue == 1 ? nil : newValue }
+    }
+    public var enabled: Bool {
+        get { storedEnabled ?? true }
+        set { storedEnabled = newValue ? nil : false }
+    }
     public var blend: FillBlend
-    public init(color: RGBAColor? = nil, gradient: LinearGradient? = nil, pattern: ImagePattern? = nil, blend: FillBlend = .normal) {
+    public init(color: RGBAColor? = nil, gradient: LinearGradient? = nil, pattern: ImagePattern? = nil, blend: FillBlend = .normal,
+                opacity: Double = 1, enabled: Bool = true) {
         self.color = color
         self.gradient = gradient
         self.pattern = pattern
         self.blend = blend
+        self.opacity = opacity
+        self.enabled = enabled
     }
 }
 
@@ -196,6 +215,12 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     public var cornerRadii: [Double]?
     public var contentTints: [RGBAColor]?
     public var lowerFills: [FillLayer]?
+    public var lowerStrokes: [StrokeLayer]?
+    public var fillOpacity: Double?
+    public var fillEnabled: Bool?
+    public var strokeBlend: FillBlend?
+    public var strokeOpacity: Double?
+    public var strokeEnabled: Bool?
     public var fillBlend: FillBlend?
     public var compositeBlend: FillBlend?
     public var fill: RGBAColor?
@@ -235,6 +260,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
         case strokePosition
         case cornerRadii
         case contentTints
+        case lowerStrokes, fillOpacity, fillEnabled, strokeBlend, strokeOpacity, strokeEnabled
         case lowerFills, fillBlend, compositeBlend, fill, linearGradient, strokeGradient, stroke, strokeWidth, opacity, cornerRadius
         case strokeLineCap, strokeLineJoin, miterLimit, dashArray, dashOffset, evenOddFill, nonScalingStroke
     }
@@ -247,6 +273,12 @@ public struct NodeStyle: Codable, Equatable, Sendable {
         strokePosition = try container.decodeIfPresent(StrokePosition.self, forKey: .strokePosition)
         cornerRadii = try container.decodeIfPresent([Double].self, forKey: .cornerRadii)
         contentTints = try container.decodeIfPresent([RGBAColor].self, forKey: .contentTints)
+        lowerStrokes = try container.decodeIfPresent([StrokeLayer].self, forKey: .lowerStrokes)
+        fillOpacity = try container.decodeIfPresent(Double.self, forKey: .fillOpacity)
+        fillEnabled = try container.decodeIfPresent(Bool.self, forKey: .fillEnabled)
+        strokeBlend = try container.decodeIfPresent(FillBlend.self, forKey: .strokeBlend)
+        strokeOpacity = try container.decodeIfPresent(Double.self, forKey: .strokeOpacity)
+        strokeEnabled = try container.decodeIfPresent(Bool.self, forKey: .strokeEnabled)
         lowerFills = try container.decodeIfPresent([FillLayer].self, forKey: .lowerFills)
         compositeBlend = try container.decodeIfPresent(FillBlend.self, forKey: .compositeBlend)
         fillBlend = try container.decodeIfPresent(FillBlend.self, forKey: .fillBlend)

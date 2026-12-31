@@ -56,7 +56,12 @@ import OpenSketchCore
         var count: Int { entries.count }
 
         fileprivate func index(for shadow: LayerShadow, path: CGPath, scale: CGFloat) -> Int? {
-            entries.lastIndex { $0.scale == scale && $0.shadow == shadow && $0.path == path }
+            // A mask stores coverage only. Previewing a new color, opacity or
+            // blend mode should reuse the blur, even for very large shadows.
+            entries.lastIndex {
+                $0.scale == scale && $0.shadow.inner == shadow.inner && $0.shadow.offset == shadow.offset &&
+                $0.shadow.blur == shadow.blur && $0.shadow.spread == shadow.spread && $0.path == path
+            }
         }
 
         func image(for shadow: LayerShadow, path: CGPath, scale: CGFloat) -> CGImage? {
@@ -105,7 +110,7 @@ import OpenSketchCore
             if node.kind == .rectangle, let shadows = node.style.shadows, node.style.evenOddFill != true {
                 let path = SceneGeometry.rectanglePath(CGRect(origin: .zero, size: node.frame.size), style: node.style)
                 let bounds = path.boundingBoxOfPath
-                for shadow in shadows where shadow.color.alpha > 0 && shadow.blur <= 4 {
+                for shadow in shadows where shadow.isVisible && shadow.blur <= 4 {
                     let region = shadowRegion(shadow, bounds: bounds)
                     // Restrict speculation to masks that saturate by 10x on Retina.
                     guard !region.isEmpty, !region.isInfinite else { continue }
@@ -131,7 +136,7 @@ import OpenSketchCore
 
     static func shadow(_ shadow: LayerShadow, path: CGPath, in c: CGContext, cache: ShadowCache? = nil,
                        viewport: CGRect? = nil) {
-        guard shadow.color.alpha > 0, !path.isEmpty else { return }
+        guard shadow.isVisible, !path.isEmpty else { return }
         let bounds = path.boundingBoxOfPath
         let region = shadowRegion(shadow, bounds: bounds)
         let scale = max(hypot(c.ctm.a, c.ctm.b), hypot(c.ctm.c, c.ctm.d))
@@ -162,6 +167,7 @@ import OpenSketchCore
         let rect = CGRect(origin: .zero, size: region.size)
         c.clip(to: rect, mask: alpha)
         c.setBlendMode(CanvasRenderer.modes[shadow.blend.rawValue])
+        if shadow.opacity != 1 { c.setAlpha(shadow.opacity) }
         c.setFillColor(shadow.color.nsColor.cgColor)
         c.fill(rect)
     }

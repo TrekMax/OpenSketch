@@ -146,8 +146,13 @@ public enum LayerEditing {
             guard roots.count >= 3 else { throw LayerEditError.invalidSelection }
         case .ungroup:
             guard roots.allSatisfy({ $0.node.kind == .group }) else { throw LayerEditError.invalidSelection }
-            guard roots.allSatisfy({ $0.node.mask == nil && $0.node.clip == nil && $0.node.filter == nil && $0.node.style.fill == nil && $0.node.style.stroke == nil &&
-                $0.node.style.opacity == 1 }) else { throw LayerEditError.styledGroup }
+            guard roots.allSatisfy({ entry in
+                let node = entry.node, style = node.style
+                return node.mask == nil && node.clip == nil && node.filter == nil &&
+                    style.topFill == nil && style.lowerFills?.isEmpty != false &&
+                    style.topStroke == nil && style.lowerStrokes?.isEmpty != false &&
+                    style.shadows?.isEmpty != false && style.opacity == 1
+            }) else { throw LayerEditError.styledGroup }
         case .order: break
         case .boolean, .booleanRestore: break
         }

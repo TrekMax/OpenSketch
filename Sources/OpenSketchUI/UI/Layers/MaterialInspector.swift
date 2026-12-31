@@ -3,23 +3,6 @@ import OpenSketchCore
 
 extension InspectorView {
     @ViewBuilder func materialControls(_ node: DesignNode) -> some View {
-        let shadows = node.style.shadows ?? []
-        ForEach(shadows.indices, id: \.self) { index in
-            let shadow = shadows[index]
-            let binding = effectBinding(node, \.shadows, index, shadow)
-            DisclosureGroup(L10n.text(shadow.inner ? "内阴影" : "外阴影")) {
-                let source = InspectorColorSource(session: session, nodeID: node.id, paint: .shadow(index),
-                                                  title: L10n.text("阴影颜色"))
-                HStack(spacing: 6) {
-                    InspectorColorWell(source: source)
-                    PaintColorFields(source: source)
-                }
-                effectNumber("X", binding.offset.width, -16384...16384)
-                effectNumber("Y", binding.offset.height, -16384...16384)
-                effectNumber(L10n.text("模糊半径"), binding.blur, 0...1024)
-                effectNumber(L10n.text("扩展"), binding.spread, -1024...1024)
-            }
-        }
         let effects = node.style.backdrops ?? []
         ForEach(effects.indices, id: \.self) { index in
             let effect = effects[index]
@@ -49,11 +32,6 @@ extension InspectorView {
                 current.style[keyPath: key]?[index] = value
             }
         })
-    }
-
-    private func effectNumber(_ title: String, _ value: Binding<CGFloat>, _ range: ClosedRange<Double>) -> some View {
-        effectNumber(title, Binding<Double>(get: { Double(value.wrappedValue) },
-                                            set: { value.wrappedValue = CGFloat($0) }), range)
     }
 
     private func effectNumber(_ title: String, _ value: Binding<Double>, _ range: ClosedRange<Double>,

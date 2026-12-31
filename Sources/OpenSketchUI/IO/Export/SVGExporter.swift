@@ -26,9 +26,11 @@ import OpenSketchCore
             let transform = SceneGeometry.localTransform(for: node)
             let matrix = "matrix(\(number(transform.a)) \(number(transform.b)) \(number(transform.c)) \(number(transform.d)) \(number(transform.tx)) \(number(transform.ty)))"
             let shape = paintedShape(node)
+            let shadows = shadowShapes(node)
             let blend = node.style.compositeBlend.map { " style=\"mix-blend-mode:\($0.cssName)\"" } ?? ""
             let leaf = node.children.isEmpty && node.kind != .group && node.kind != .frame
-            let marker = leaf ? " data-opensketch-paints=\"\(node.image == nil ? (node.style.lowerFills?.count ?? 0) + 1 : 1)\"" : ""
+            let paintCount = node.image == nil ? 1 + (node.style.lowerFills ?? []).filter(\.enabled).count : 1
+            let marker = leaf ? " data-opensketch-paints=\"\(paintCount)\"" : ""
             let children = nodes(node.children, parent: .identity)
             let clipID = "clip-\(node.id.uuidString)"
             let clip = node.clipsContent ? "<defs><clipPath id=\"\(clipID)\"><rect width=\"\(number(node.frame.width))\" height=\"\(number(node.frame.height))\"/></clipPath></defs>" : ""
@@ -38,47 +40,108 @@ import OpenSketchCore
             let nodeClipDefinition = node.clip.map { "<defs><clipPath id=\"\(nodeClipID)\" clipPathUnits=\"userSpaceOnUse\"><path d=\"\(path($0.path))\"/></clipPath></defs>" } ?? ""
             let nodeClip = node.clip == nil ? "" : " clip-path=\"url(#\(nodeClipID))\""
             let mask = node.mask == nil ? "" : " mask=\"url(#mask-\(node.id.uuidString))\""
-            return "<g data-node-id=\"\(node.id.uuidString)\" transform=\"\(matrix)\" opacity=\"\(number(node.style.opacity))\" data-layer-name=\"\(escape(node.name))\"\(marker)\(blend)\(filter)\(nodeClip)\(mask)>\(nodeClipDefinition)\(clip)\(shape)\(content)</g>\n"
+            return "<g data-node-id=\"\(node.id.uuidString)\" transform=\"\(matrix)\" opacity=\"\(number(node.style.opacity))\" data-layer-name=\"\(escape(node.name))\"\(marker)\(blend)\(filter)\(nodeClip)\(mask)>\(nodeClipDefinition)\(clip)\(shadows.outer)\(shape)\(content)\(shadows.inner)</g>\n"
         }.joined()
+    }
+
+    /// Draw each shadow from a copy of the silhouette, so its mask never
+    /// incorporates an earlier shadow, a translucent fill, or child content.
+    private static func shadowShapes(_ node: DesignNode) -> (outer: String, inner: String) {
+        guard let shadows = node.style.shadows, shadows.contains(where: \.isVisible) else { return ("", "") }
+        var silhouette = node
+        silhouette.image = nil
+        if silhouette.kind == .group { silhouette.kind = .rectangle }
+        guard let shape = shape(for: silhouette), let split = shape.firstIndex(of: " ") else { return ("", "") }
+        let bounds = node.kind == .path ? SceneGeometry.cgPath(for: node.path).boundingBoxOfPath
+            : CGRect(origin: .zero, size: node.frame.size)
+        guard !bounds.isEmpty else { return ("", "") }
+        var outer = "", inner = ""
+        for (index, shadow) in shadows.enumerated() where shadow.isVisible {
+            let id = "shadow-\(node.id.uuidString)-\(index)"
+            // Leave room for the blurred mask both before and after its offset.
+            let pad = ceil(shadow.blur * 1.5 + abs(shadow.spread) + 1)
+            let box = bounds.insetBy(dx: -pad, dy: -pad)
+            let r = box.union(box.offsetBy(dx: shadow.offset.width, dy: shadow.offset.height))
+            var filter = "<defs><filter id=\"\(id)\" filterUnits=\"userSpaceOnUse\" color-interpolation-filters=\"sRGB\""
+            filter += " x=\"\(number(r.minX))\" y=\"\(number(r.minY))\" width=\"\(number(r.width))\" height=\"\(number(r.height))\">"
+            var source = "SourceAlpha"
+            if shadow.spread != 0 {
+                let mode = (shadow.spread > 0) != shadow.inner ? "dilate" : "erode"
+                filter += "<feMorphology in=\"SourceAlpha\" operator=\"\(mode)\" radius=\"\(number(abs(shadow.spread)))\" result=\"spread\"/>"
+                source = "spread"
+            }
+            if shadow.blur > 0 {
+                filter += "<feGaussianBlur in=\"\(source)\" stdDeviation=\"\(number(shadow.blur / 2))\" result=\"blur\"/>"
+                source = "blur"
+            }
+            filter += "<feOffset in=\"\(source)\" dx=\"\(number(shadow.offset.width))\" dy=\"\(number(shadow.offset.height))\" result=\"shift\"/>"
+            let (a, b) = shadow.inner ? ("SourceAlpha", "shift") : ("shift", "SourceAlpha")
+            filter += "<feComposite in=\"\(a)\" in2=\"\(b)\" operator=\"out\" result=\"band\"/>"
+            filter += "<feFlood flood-color=\"\(color(shadow.color))\" flood-opacity=\"\(number(shadow.color.alpha * shadow.opacity))\" result=\"tint\"/>"
+            filter += "<feComposite in=\"tint\" in2=\"band\" operator=\"in\"/></filter></defs>"
+            let blend = shadow.blend == .normal ? "" : " style=\"mix-blend-mode:\(shadow.blend.cssName)\""
+            let rule = node.style.evenOddFill == true ? " fill-rule=\"evenodd\"" : ""
+            let item = filter + shape[..<split] + " filter=\"url(#\(id))\"\(blend)\(rule)" + shape[split...]
+            if shadow.inner { inner += item } else { outer += item }
+        }
+        return (outer, inner)
     }
 
     private static func paintedShape(_ node: DesignNode) -> String {
         guard let shape = shape(for: node), let split = shape.firstIndex(of: " ") else { return "" }
-        func styled(_ paint: DesignNode, prefix: String) -> String {
-            let attributes = style(for: paint, gradientPrefix: prefix)
+        if node.image != nil {
+            guard node.style.hasVisibleFill || node.style.hasVisibleStroke else { return shape }
+            var overlay = node
+            overlay.image = nil
+            return shape + paintedShape(overlay)
+        }
+        func styled(_ paint: DesignNode, prefix: String, strokePrefix: String = "stroke-gradient-") -> String {
+            let attributes = style(for: paint, gradientPrefix: prefix, strokePrefix: strokePrefix)
             return String(shape[..<split]) + " style=\"\(attributes)\"" + shape[split...]
         }
         var output = ""
-        if node.image == nil {
-            for (index, fill) in (node.style.lowerFills ?? []).enumerated() {
-                var paint = node
-                paint.style.fillPattern = fill.pattern
-                paint.style.fill = fill.color
-                paint.style.linearGradient = fill.gradient
-                paint.style.fillBlend = fill.blend
-                paint.style.stroke = nil
-                paint.style.strokeGradient = nil
-                output += styled(paint, prefix: "paint-\(index)-")
+        var paint = node
+        paint.style.topStroke = nil
+        for (index, fill) in (node.style.lowerFills ?? []).enumerated() where fill.enabled {
+            paint.style.topFill = fill
+            output += styled(paint, prefix: "paint-\(index)-")
+        }
+        paint.style.topFill = node.style.fillEnabled == false ? nil : node.style.topFill
+        let borders = node.style.strokes
+        // Keep a single editable SVG element when both paints share its compositing mode.
+        if borders.count == 1, let stroke = borders.first, stroke.enabled, stroke.position == .center,
+           stroke.blend == (paint.style.fillBlend ?? .normal) {
+            paint.style.topStroke = stroke
+            return output + styled(paint, prefix: "gradient-")
+        }
+        output += styled(paint, prefix: "gradient-")
+        paint.style.topFill = nil
+        for (index, border) in borders.enumerated() where border.enabled {
+            let prefix = index < (node.style.lowerStrokes?.count ?? 0) ? "border-\(index)-" : "stroke-gradient-"
+            paint.style.topStroke = border
+            if border.position == .center {
+                output += styled(paint, prefix: "gradient-", strokePrefix: prefix)
+            } else if border.width > 0 {
+                output += strokeBand(paint, border: border, prefix: prefix)
             }
         }
-        // SVG strokes are centered. An explicit band preserves inside and
-        // outside alignment, including the original corner radii and dashes.
-        if let position = node.style.strokePosition, position != .center,
-           let stroke = node.style.stroke, node.style.strokeGradient == nil, node.style.strokeWidth > 0 {
-            let rect = CGRect(origin: .zero, size: node.frame.size)
-            let geometry: CGPath = switch node.kind {
-            case .ellipse: CGPath(ellipseIn: rect, transform: nil)
-            case .path: SceneGeometry.cgPath(for: node.path)
-            case .text: TextLayout.outline(node)
-            default: SceneGeometry.rectanglePath(rect, style: node.style)
-            }
-            var content = node
-            content.style.stroke = nil
-            let band = SceneGeometry.strokeOutline(geometry, style: node.style)
-            return output + styled(content, prefix: "gradient-") +
-                "<path d=\"\(path(NodeClip.vectorPath(band)))\" fill=\"\(color(stroke))\" fill-opacity=\"\(number(stroke.alpha))\"/>"
+        return output
+    }
+
+    // SVG strokes are centered. Explicit bands preserve each alignment and dash pattern.
+    private static func strokeBand(_ node: DesignNode, border: StrokeLayer, prefix: String) -> String {
+        let rect = CGRect(origin: .zero, size: node.frame.size)
+        let geometry: CGPath = switch node.kind {
+        case .ellipse: CGPath(ellipseIn: rect, transform: nil)
+        case .path: SceneGeometry.cgPath(for: node.path)
+        case .text: TextLayout.outline(node)
+        default: SceneGeometry.rectanglePath(rect, style: node.style)
         }
-        return output + styled(node, prefix: "gradient-")
+        let band = SceneGeometry.strokeOutline(geometry, style: node.style)
+        let blend = border.blend == .normal ? "" : " style=\"mix-blend-mode:\(border.blend.cssName)\""
+        let fill = border.gradient == nil ? (border.color.map(color) ?? "none") : "url(#\(prefix)\(node.id.uuidString))"
+        let alpha = border.opacity * (border.gradient == nil ? border.color?.alpha ?? 0 : 1)
+        return "<path d=\"\(path(NodeClip.vectorPath(band)))\" fill=\"\(fill)\" fill-opacity=\"\(number(alpha))\"\(blend)/>"
     }
 
     private static func shape(for node: DesignNode) -> String? {
@@ -94,7 +157,7 @@ import OpenSketchCore
                 let geometry = SceneGeometry.rectanglePath(rect, style: node.style)
                 return "<path d=\"\(path(NodeClip.vectorPath(geometry)))\"/>"
             }
-            return node.kind == .group && node.style.fill == nil && node.style.fillPattern == nil && node.style.linearGradient == nil && node.style.lowerFills == nil && node.style.stroke == nil ? nil : "<rect x=\"0\" y=\"0\" width=\"\(number(rect.width))\" height=\"\(number(rect.height))\" rx=\"\(number(min(node.style.cornerRadius, min(rect.width, rect.height) / 2)))\"/>"
+            return node.kind == .group && node.style.topFill == nil && node.style.lowerFills == nil && node.style.topStroke == nil && node.style.lowerStrokes == nil ? nil : "<rect x=\"0\" y=\"0\" width=\"\(number(rect.width))\" height=\"\(number(rect.height))\" rx=\"\(number(min(node.style.cornerRadius, min(rect.width, rect.height) / 2)))\"/>"
         case .ellipse:
             return "<ellipse cx=\"\(number(rect.midX))\" cy=\"\(number(rect.midY))\" rx=\"\(number(rect.width / 2))\" ry=\"\(number(rect.height / 2))\"/>"
         case .path:
@@ -108,22 +171,28 @@ import OpenSketchCore
         }
     }
 
-    private static func style(for node: DesignNode, gradientPrefix: String) -> String {
+    private static func style(for node: DesignNode, gradientPrefix: String, strokePrefix: String) -> String {
         var values = [String]()
-        if let blend = node.style.fillBlend, blend != .normal { values.append("mix-blend-mode:\(blend.cssName)") }
+        if let blend = node.style.fillBlend ?? node.style.strokeBlend, blend != .normal { values.append("mix-blend-mode:\(blend.cssName)") }
         if node.style.evenOddFill == true { values.append("fill-rule:evenodd") }
         if node.style.nonScalingStroke == true { values.append("vector-effect:non-scaling-stroke") }
         if let pattern = node.style.fillPattern {
             values.append("fill:url(#pattern-\(gradientPrefix)\(node.id.uuidString))")
-            values.append("fill-opacity:\(number(pattern.opacity))")
-        } else if node.style.linearGradient != nil { values.append("fill:url(#\(gradientPrefix)\(node.id.uuidString))") }
-        else if let fill = node.style.fill { values.append("fill:\(color(fill))"); values.append("fill-opacity:\(number(fill.alpha))") }
+            values.append("fill-opacity:\(number(pattern.opacity * (node.style.fillOpacity ?? 1)))")
+        } else if node.style.linearGradient != nil {
+            values.append("fill:url(#\(gradientPrefix)\(node.id.uuidString))")
+            if let alpha = node.style.fillOpacity { values.append("fill-opacity:\(number(alpha))") }
+        }
+        else if let fill = node.style.fill { values.append("fill:\(color(fill))"); values.append("fill-opacity:\(number(fill.alpha * (node.style.fillOpacity ?? 1)))") }
         else { values.append("fill:none") }
         if node.style.stroke != nil || node.style.strokeGradient != nil {
-            if node.style.strokeGradient != nil { values.append("stroke:url(#stroke-gradient-\(node.id.uuidString))") }
+            if node.style.strokeGradient != nil {
+                values.append("stroke:url(#\(strokePrefix)\(node.id.uuidString))")
+                if let alpha = node.style.strokeOpacity { values.append("stroke-opacity:\(number(alpha))") }
+            }
             else if let stroke = node.style.stroke {
                 values.append("stroke:\(color(stroke))")
-                values.append("stroke-opacity:\(number(stroke.alpha))")
+                values.append("stroke-opacity:\(number(stroke.alpha * (node.style.strokeOpacity ?? 1)))")
             }
             values.append("stroke-width:\(number(node.style.strokeWidth))")
             values.append("stroke-linecap:\(node.style.strokeLineCap.rawValue)")
@@ -160,6 +229,9 @@ import OpenSketchCore
           var paints = [("gradient-", node.style.linearGradient), ("stroke-gradient-", node.style.strokeGradient)]
           for (i, layer) in (node.style.lowerFills ?? []).enumerated() {
               paints.append(("paint-\(i)-", layer.gradient))
+          }
+          for (i, layer) in (node.style.lowerStrokes ?? []).enumerated() {
+              paints.append(("border-\(i)-", layer.gradient))
           }
           return paints.compactMap { prefix, gradient -> String? in
             guard let gradient, gradient.stops.count >= 2 else { return nil }

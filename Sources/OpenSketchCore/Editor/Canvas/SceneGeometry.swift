@@ -58,33 +58,39 @@ public enum SceneGeometry {
                 if including?(node.id) == false { continue }
                 let local: CGPoint
                 if node.rotation == 0 && node.affineTransform == nil {
-                    if node.kind != .path && node.children.isEmpty && !node.frame.contains(parentPoint) { continue }
+                    if node.kind != .path && node.children.isEmpty && !node.frame.contains(parentPoint),
+                       !mayHitBorder(parentPoint, of: node, in: node.frame) { continue }
                     local = CGPoint(x: parentPoint.x - node.frame.minX, y: parentPoint.y - node.frame.minY)
                 } else {
                     local = parentPoint.applying(localTransform(for: node).inverted())
                 }
                 if let clip = node.clip, !cgPath(for: clip.path).contains(local) { continue }
                 let bounds = CGRect(origin: .zero, size: node.frame.size)
-                if node.kind == .frame && node.clipsContent && !bounds.contains(local) { continue }
-                if !node.children.isEmpty, let child = hit(in: node.children, parentPoint: local) { return child }
-                if node.kind != .path && !bounds.contains(local) { continue }
+                // A frame clips its contents, not its own outside borders.
+                let inside = bounds.contains(local)
+                if !node.children.isEmpty, inside || node.kind != .frame || !node.clipsContent,
+                   let child = hit(in: node.children, parentPoint: local) { return child }
+                if node.kind != .path && !inside, !mayHitBorder(local, of: node, in: bounds) { continue }
                 let contains: Bool
                 switch node.kind {
                 case .ellipse:
                     guard bounds.width > 0, bounds.height > 0 else { continue }
                     let dx = (local.x - bounds.midX) / (bounds.width / 2)
                     let dy = (local.y - bounds.midY) / (bounds.height / 2)
-                    contains = dx * dx + dy * dy <= 1
+                    contains = dx * dx + dy * dy <= 1 ||
+                        (node.style.hasVisibleStroke && strokeHit(local, path: CGPath(ellipseIn: bounds, transform: nil), style: node.style))
                 case .rectangle:
-                    contains = rectanglePath(bounds, style: node.style).contains(local)
+                    let path = rectanglePath(bounds, style: node.style)
+                    contains = path.contains(local) || strokeHit(local, path: path, style: node.style)
+                case .group, .frame:
+                    contains = inside || strokeHit(local, path: rectanglePath(bounds, style: node.style), style: node.style)
                 case .path:
                     if pathProximity?(node) == true { return node.id }
                     let path = cgPath(for: node.path)
-                    let fillHit = (node.style.fill != nil || node.style.fillPattern != nil || node.style.linearGradient != nil || node.style.lowerFills?.isEmpty == false) && path.contains(local, using: node.style.evenOddFill == true ? .evenOdd : .winding)
-                    let strokeHit = (node.style.stroke != nil || node.style.strokeGradient != nil) && node.style.strokeWidth > 0 &&
-                        strokeOutline(path, style: node.style).contains(local)
-                    contains = fillHit || strokeHit
-                default: contains = true
+                    let fillHit = node.style.hasVisibleFill &&
+                        path.contains(local, using: node.style.evenOddFill == true ? .evenOdd : .winding)
+                    contains = fillHit || strokeHit(local, path: path, style: node.style)
+                case .text: contains = true
                 }
                 if contains { return node.id }
             }
@@ -116,6 +122,25 @@ public enum SceneGeometry {
             }
         }
         return result
+    }
+
+    // Reject distant points before building a shape or container's exact dashed outline.
+    private static func mayHitBorder(_ point: CGPoint, of node: DesignNode, in rect: CGRect) -> Bool {
+        guard node.kind != .text else { return false }
+        func candidate(_ stroke: StrokeLayer) -> Bool {
+            guard stroke.position != .inside, stroke.isVisible else { return false }
+            let extent = stroke.width * (stroke.position == .center ? 0.5 : 1)
+            return rect.insetBy(dx: -extent, dy: -extent).contains(point)
+        }
+        return node.style.topStroke.map(candidate) == true || node.style.lowerStrokes?.contains(where: candidate) == true
+    }
+
+    private static func strokeHit(_ point: CGPoint, path: CGPath, style: NodeStyle) -> Bool {
+        if style.topStroke?.isVisible == true, strokeOutline(path, style: style).contains(point) { return true }
+        for stroke in style.lowerStrokes ?? [] where stroke.isVisible {
+            if strokeOutline(path, style: stroke.applying(to: style)).contains(point) { return true }
+        }
+        return false
     }
 
     public static func strokeOutline(_ path: CGPath, style: NodeStyle) -> CGPath {

@@ -185,11 +185,7 @@ final class SketchImporter {
                                 includeBackground = source.includesInstanceBackground
                             }
                             if source.includesInstanceBackground {
-                                node.style.fill = base.style.fill
-                                node.style.fillPattern = base.style.fillPattern
-                                node.style.linearGradient = base.style.linearGradient
-                                node.style.lowerFills = base.style.lowerFills
-                                node.style.fillBlend = base.style.fillBlend
+                                node.style.fills = base.style.fills
                             }
                         }
                         if !SketchLayout.apply(to: &node, source: source, instance: true, reflow: overrides.affectsLayout) {
@@ -215,8 +211,7 @@ final class SketchImporter {
                 // Never paint the group's bounding rectangle as a silhouette.
                 note(node.name, "shapeGroup")
                 node.removeBackgroundPaints()
-                node.style.stroke = nil
-                node.style.strokeGradient = nil
+                node.style.strokes = []
             }
         }
         if !instance, !node.children.isEmpty {
@@ -344,13 +339,12 @@ final class SketchImporter {
         }
     }
 
-    private func gradient(_ layer: Object, item: Object, opacity: Double) throws -> OpenSketchCore.LinearGradient? {
+    private func gradient(_ layer: Object, item: Object) throws -> OpenSketchCore.LinearGradient? {
         guard let raw = layer["gradient"] as? Object, let kind = raw["gradientType"] as? Int,
               kind == 0 || kind == 1, let stops = raw["stops"] as? [Object],
               let start = point(raw["from"]), let end = point(raw["to"]) else { return nil }
         var paint = LinearGradient(start: start, end: end, stops: try stops.map {
-            guard var c = color($0["color"]), let position = $0["position"] as? Double else { throw invalid }
-            c.alpha *= opacity
+            guard let c = color($0["color"]), let position = $0["position"] as? Double else { throw invalid }
             return GradientStop(position: position, color: c)
         })
         if kind == 1 {
@@ -367,6 +361,13 @@ final class SketchImporter {
         return paint
     }
 
+    // Disabled paints can point to stale resources. Keep usable entries without
+    // making an inactive reference a new reason to reject an existing file.
+    private func readPaint<T>(enabled: Bool, _ read: () throws -> T?) throws -> T? {
+        if enabled { return try read() }
+        return try? read()
+    }
+
     private func installFills(_ item: Object, overrides: Object, name: String, on paint: inout NodeStyle,
                               includeBackground: Bool = true) throws {
         let styles = item["style"] as? Object
@@ -380,15 +381,16 @@ final class SketchImporter {
         // Standalone shape paints retain their existing underlay ordering.
         let background = raw.indices.filter { raw[$0]["layeringType"] as? Int == 2 }
         let regular = raw.indices.filter { raw[$0]["layeringType"] as? Int != 2 }
-        for index in background + regular where raw[index]["isEnabled"] as? Bool != false {
+        for index in background + regular {
             let layer = raw[index]
+            let enabled = layer["isEnabled"] as? Bool != false
             if container && layer["layeringType"] as? Int == 2 { continue }
             let tint = container && layer["layeringType"] as? Int == 1
-            if !includeBackground && !tint { continue }
+            if tint ? !enabled : !includeBackground { continue }
             let context = layer["contextSettings"] as? Object
             let opacity = context?["opacity"] as? Double ?? 1
             let blend = FillBlend(rawValue: context?["blendMode"] as? Int ?? 0)
-            if blend == nil { note(name, "fill.blendMode") }
+            if enabled && blend == nil { note(name, "fill.blendMode") }
             let type = layer["fillType"] as? Int ?? 0
             let replacement = color(overrides["color:fill-\(index)"])
             if tint {
@@ -398,26 +400,47 @@ final class SketchImporter {
                 }
                 c.alpha *= opacity
                 tints.append(c)
-            } else if var c = replacement ?? (type == 0 ? color(layer["color"]) : nil) {
-                c.alpha *= opacity
-                paints.append(FillLayer(color: c, blend: blend ?? .normal))
+            } else if let c = replacement ?? (type == 0 ? color(layer["color"]) : nil) {
+                paints.append(FillLayer(color: c, blend: blend ?? .normal, opacity: opacity, enabled: enabled))
             } else if type == 4, let ref = (layer["image"] as? Object)?["_ref"] as? String,
                       let mode = ImagePattern.Mode(rawValue: layer["patternFillType"] as? Int ?? 0),
-                      let image = try bitmap(ref) {
+                      let image = try readPaint(enabled: enabled, { try bitmap(ref) }) {
                 let pattern = ImagePattern(image: image, mode: mode,
-                                           scale: layer["patternTileScale"] as? Double ?? 1, opacity: opacity)
-                paints.append(FillLayer(pattern: pattern, blend: blend ?? .normal))
-            } else if type == 1, let gradient = try gradient(layer, item: item, opacity: opacity) {
-                paints.append(FillLayer(gradient: gradient, blend: blend ?? .normal))
-            } else { note(name, "fill.\(type)") }
+                                           scale: layer["patternTileScale"] as? Double ?? 1, opacity: 1)
+                paints.append(FillLayer(pattern: pattern, blend: blend ?? .normal, opacity: opacity, enabled: enabled))
+            } else if type == 1, let gradient = try readPaint(enabled: enabled, { try gradient(layer, item: item) }) {
+                paints.append(FillLayer(gradient: gradient, blend: blend ?? .normal, opacity: opacity, enabled: enabled))
+            } else if enabled { note(name, "fill.\(type)") }
         }
         if !tints.isEmpty { paint.contentTints = tints }
-        guard let top = paints.last else { return }
-        paint.lowerFills = paints.count > 1 ? Array(paints.dropLast()) : nil
-        paint.fillBlend = top.blend == .normal ? nil : top.blend
-        paint.fillPattern = top.pattern
-        paint.fill = top.color
-        paint.linearGradient = top.gradient
+        // A disabled stack must not suppress the original background or attributed text.
+        if !paints.contains(where: \.enabled) && (paint.topFill != nil || item["_class"] as? String == "text") { return }
+        if !paints.isEmpty { paint.fills = paints }
+    }
+
+    private func installBorders(_ item: Object, name: String, on paint: inout NodeStyle) throws {
+        guard let layers = (item["style"] as? Object)?["borders"] as? [Object], !layers.isEmpty else { return }
+        guard layers.count <= 64 else { throw DocumentCodecError.limitExceeded("borders") }
+        var strokes: [StrokeLayer] = []
+        for layer in layers {
+            let type = layer["fillType"] as? Int ?? 0
+            let enabled = layer["isEnabled"] as? Bool != false
+            let solid = type == 0 ? color(layer["color"]) : nil
+            let ramp = type == 1 ? try readPaint(enabled: enabled, { try gradient(layer, item: item) }) : nil
+            guard solid != nil || ramp != nil else {
+                if enabled { note(name, "borders") }
+                continue
+            }
+            let context = layer["contextSettings"] as? Object
+            let blend = FillBlend(rawValue: context?["blendMode"] as? Int ?? 0)
+            let position = StrokePosition(rawValue: layer["position"] as? Int ?? 0)
+            if blend == nil { note(name, "border.blendMode") }
+            if position == nil { note(name, "border.position") }
+            strokes.append(StrokeLayer(color: solid, gradient: ramp, width: layer["thickness"] as? Double ?? 1,
+                                       position: position ?? .center, blend: blend ?? .normal,
+                                       opacity: context?["opacity"] as? Double ?? 1, enabled: enabled))
+        }
+        paint.strokes = strokes
     }
 
     private func baseNode(_ item: Object) throws -> DesignNode? {
@@ -447,25 +470,7 @@ final class SketchImporter {
         var paint = NodeStyle(opacity: context?["opacity"] as? Double ?? 1)
         if item["hasBackgroundColor"] as? Bool == true { paint.fill = color(item["backgroundColor"]) }
         try installFills(item, overrides: [:], name: name, on: &paint)
-        let key = "borders"
-        if let enabled = (style[key] as? [Object])?.filter({ $0["isEnabled"] as? Bool != false }),
-           let layer = enabled.last {
-            if enabled.count > 1 { note(name, key) }
-            let opacity = (layer["contextSettings"] as? Object)?["opacity"] as? Double ?? 1
-            if (layer["fillType"] as? Int ?? 0) == 0, var c = color(layer["color"]) {
-                c.alpha *= opacity
-                paint.stroke = c
-            } else if layer["fillType"] as? Int == 1 {
-                paint.strokeGradient = try gradient(layer, item: item, opacity: opacity)
-            }
-            if paint.stroke != nil || paint.strokeGradient != nil {
-                paint.strokeWidth = layer["thickness"] as? Double ?? 1
-                if let raw = layer["position"] as? Int, raw != 0 {
-                    paint.strokePosition = StrokePosition(rawValue: raw)
-                    if paint.strokePosition == nil { note(name, "border.position") }
-                }
-            } else { note(name, key) }
-        }
+        try installBorders(item, name: name, on: &paint)
         let points = item["points"] as? [Object] ?? []
         let corners = style["corners"] as? Object
         let radii = corners?["radii"] as? [Double] ?? points.compactMap { $0["cornerRadius"] as? Double }
@@ -564,17 +569,17 @@ final class SketchImporter {
     private func installEffects(_ style: Object, on node: inout DesignNode) throws {
         var shadows: [LayerShadow] = []
         for key in ["shadows", "innerShadows"] {
-            for layer in style[key] as? [Object] ?? [] where layer["isEnabled"] as? Bool != false {
+            for layer in style[key] as? [Object] ?? [] {
+                let enabled = layer["isEnabled"] as? Bool != false
                 guard shadows.count < 32 else { throw DocumentCodecError.limitExceeded("shadows") }
-                guard var tint = color(layer["color"]) else { note(node.name, key); continue }
+                guard let tint = color(layer["color"]) else { note(node.name, key); continue }
                 let context = layer["contextSettings"] as? Object
-                tint.alpha *= context?["opacity"] as? Double ?? 1
                 let blend = FillBlend(rawValue: context?["blendMode"] as? Int ?? 0)
                 if blend == nil { note(node.name, "shadow.blendMode") }
                 shadows.append(LayerShadow(inner: key == "innerShadows" || layer["isInnerShadow"] as? Bool == true,
                     offset: CGSize(width: layer["offsetX"] as? Double ?? 0, height: layer["offsetY"] as? Double ?? 0),
                     blur: layer["blurRadius"] as? Double ?? 0, spread: layer["spread"] as? Double ?? 0,
-                    color: tint, blend: blend ?? .normal))
+                    color: tint, blend: blend ?? .normal, opacity: context?["opacity"] as? Double ?? 1, enabled: enabled))
             }
         }
         if !shadows.isEmpty { node.style.shadows = shadows }

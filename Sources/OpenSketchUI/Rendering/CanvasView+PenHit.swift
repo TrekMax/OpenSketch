@@ -66,14 +66,13 @@ extension CanvasView {
         // filled layer stops it as well, leaving no editable target behind it.
         _ = renderCache.hitTest(point, in: session.page, radius: (selecting ? 4 : 8) / zoom) { node in
             let style = node.style
-            let stroke = style.strokeWidth > 0 && ((style.stroke?.alpha ?? 0) > 0 || style.strokeGradient != nil)
+            let stroke = style.hasVisibleStroke
             let selected = !selecting && self.session.selection.contains(node.id)
             if !selected {
                 guard style.opacity > 0 else { return false }
                 if !stroke {
                     // A two-point fill-only line has no visible surface.
-                    guard !selecting, (style.fill?.alpha ?? 0) > 0 || style.fillPattern != nil ||
-                            style.linearGradient != nil || style.lowerFills?.isEmpty == false else { return false }
+                    guard !selecting, style.hasVisibleFill else { return false }
                     if node.path.commands.count == 2, case .line = node.path.commands.last { return false }
                 }
             }
@@ -107,14 +106,18 @@ extension CanvasView {
     /// stroke, respecting dashes, nonuniform scale and stroke alignment.
     private func edgeTolerance(_ minimum: CGFloat, at point: CGPoint, layer: CanvasPathEdit.Layer) -> CGFloat {
         let style = layer.node.style
-        guard style.strokeWidth > 0, (style.stroke?.alpha ?? 0) > 0 || style.strokeGradient != nil else { return minimum }
         let t = layer.transform
-        let width = style.strokeWidth * ((style.strokePosition ?? .center) == .center ? 0.5 : 1)
-        let bound = width * hypot(hypot(t.a, t.b), hypot(t.c, t.d))
-        guard bound > minimum else { return minimum }
-        let local = point.applying(t.inverted())
-        let stroke = SceneGeometry.strokeOutline(SceneGeometry.cgPath(for: layer.path), style: style)
-        return stroke.contains(local) ? bound : minimum
+        let scale = hypot(hypot(t.a, t.b), hypot(t.c, t.d))
+        var tolerance = minimum
+        style.forEachVisibleStroke { stroke in
+            let width = stroke.strokeWidth * ((stroke.strokePosition ?? .center) == .center ? 0.5 : 1)
+            let bound = width * scale
+            guard bound > tolerance else { return }
+            let local = point.applying(t.inverted())
+            let outline = SceneGeometry.strokeOutline(SceneGeometry.cgPath(for: layer.path), style: stroke)
+            if outline.contains(local) { tolerance = bound }
+        }
+        return tolerance
     }
 
     private func contourHit(at point: CGPoint, layer: CanvasPathEdit.Layer, selecting: Bool,

@@ -2,6 +2,19 @@ import AppKit
 import ImageIO
 import OpenSketchCore
 
+extension NodeStyle {
+    /// Share the same paint order and stroke geometry across the canvas,
+    /// picking and export. Keep the common single-border path allocation-free.
+    func forEachVisibleStroke(_ body: (NodeStyle) -> Void) {
+        if let lowerStrokes {
+            for stroke in lowerStrokes where stroke.isVisible {
+                body(stroke.applying(to: self))
+            }
+        }
+        if topStroke?.isVisible == true { body(self) }
+    }
+}
+
 @MainActor enum CanvasRenderer {
     struct SelectionGeometry {
         let transform: CGAffineTransform
@@ -12,12 +25,24 @@ import OpenSketchCore
     static func localBounds(_ node: DesignNode) -> CGRect {
         if let mask = node.mask { return mask.region }
         if let filter = node.filter { return filter.region }
-        let path = node.kind == .path ? SceneGeometry.cgPath(for: node.path) : CGPath(rect: CGRect(origin: .zero, size: node.localEditingSize), transform: nil)
-        var bounds = path.boundingBoxOfPath
-        for shadow in node.style.shadows ?? [] where !shadow.inner {
-            bounds = bounds.union(shadow.bounds(for: path.boundingBoxOfPath))
+        let rect = CGRect(origin: .zero, size: node.localEditingSize)
+        let vector = node.kind == .path ? SceneGeometry.cgPath(for: node.path) : nil
+        let extent = vector?.boundingBoxOfPath ?? rect
+        var bounds = extent
+        for shadow in node.style.shadows ?? [] where !shadow.inner && shadow.isVisible {
+            bounds = bounds.union(shadow.bounds(for: extent))
         }
-        if node.style.stroke != nil || node.style.strokeGradient != nil, node.style.strokeWidth > 0 { bounds = bounds.union(SceneGeometry.strokeOutline(path, style: node.style).boundingBoxOfPath) }
+        // Dashes follow the actual contour. A bounding rectangle starts a
+        // dash at a different point and can clip an ellipse's outside ink.
+        lazy var strokePath: CGPath = {
+            if let vector { return vector }
+            if node.kind == .ellipse { return CGPath(ellipseIn: rect, transform: nil) }
+            if node.kind == .text { return CGPath(rect: rect, transform: nil) }
+            return SceneGeometry.rectanglePath(rect, style: node.style)
+        }()
+        node.style.forEachVisibleStroke { style in
+            bounds = bounds.union(SceneGeometry.strokeOutline(strokePath, style: style).boundingBoxOfPath)
+        }
         return bounds
     }
     static func selectionGeometry(id: UUID, page: DesignPage) -> SelectionGeometry? {
@@ -64,7 +89,8 @@ import OpenSketchCore
         // A plain source-over leaf needs no viewport-sized intermediate.
         // Preserve isolation for paints that blend with each other.
         let blendsPaints = node.style.shadows != nil || node.style.lowerFills != nil ||
-            node.style.backdrops != nil || (node.style.fillBlend ?? .normal) != .normal
+            node.style.lowerStrokes != nil || node.style.backdrops != nil ||
+            (node.style.fillBlend ?? .normal) != .normal || (node.style.strokeBlend ?? .normal) != .normal
         let isolate = (node.children.isEmpty && blendsPaints) || node.style.opacity != 1 || node.style.compositeBlend != nil ||
             node.mask != nil || node.filter != nil
         if isolate {
@@ -103,19 +129,21 @@ import OpenSketchCore
         case .text:
             node.style.backdrops != nil || node.style.shadows != nil || node.style.fillPattern != nil ||
                 node.style.lowerFills != nil || node.style.linearGradient != nil || node.style.stroke != nil ||
-                node.style.strokeGradient != nil ? TextLayout.outline(node) : CGMutablePath()
+                node.style.strokeGradient != nil || node.style.lowerStrokes != nil ? TextLayout.outline(node) : CGMutablePath()
         default: SceneGeometry.rectanglePath(rect, style: node.style)
         }
         let silhouette = node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path
-        for shadow in node.style.shadows ?? [] where !shadow.inner {
+        for shadow in node.style.shadows ?? [] where !shadow.inner && shadow.isVisible {
             MaterialRenderer.shadow(shadow, path: silhouette, in: c, cache: filters?.shadows, viewport: localViewport)
         }
         var tinted = false
         if let effects = node.style.backdrops, let background {
             let simple = node.image == nil && node.style.lowerFills == nil && node.style.linearGradient == nil &&
-                node.style.fillPattern == nil && node.style.stroke == nil && node.style.strokeGradient == nil
+                node.style.fillPattern == nil && !node.style.hasVisibleStroke
+            var tint = simple && node.style.fillEnabled != false ? node.style.fill : nil
+            if let opacity = node.style.fillOpacity { tint?.alpha *= opacity }
             tinted = MaterialRenderer.backdrop(effects, path: silhouette, source: background, in: c,
-                tint: simple ? node.style.fill : nil, blend: node.style.fillBlend ?? .normal)
+                tint: tint, blend: node.style.fillBlend ?? .normal)
         }
         if !tinted { drawPaints(node, rect: rect, path: path, in: c, cache: filters) }
         if node.kind == .frame && node.clipsContent { c.clip(to: rect) }
@@ -134,7 +162,7 @@ import OpenSketchCore
             }
             c.endTransparencyLayer()
         }
-        for shadow in node.style.shadows ?? [] where shadow.inner {
+        for shadow in node.style.shadows ?? [] where shadow.inner && shadow.isVisible {
             MaterialRenderer.shadow(shadow, path: silhouette, in: c, cache: filters?.shadows, viewport: localViewport)
         }
     }
@@ -162,39 +190,57 @@ import OpenSketchCore
             c.clip(to:CGRect(origin:.zero,size:image.viewportSize ?? rect.size)); c.concatenate(mapping)
             c.translateBy(x: 0, y: image.pixelSize.height); c.scaleBy(x: 1, y: -1)
             c.draw(cgImage, in: CGRect(origin: .zero, size: image.pixelSize)); c.restoreGState()
-        } else if node.kind == .text && node.style.fillPattern == nil && node.style.lowerFills == nil && node.style.linearGradient == nil && node.style.stroke == nil && node.style.strokeGradient == nil {
-            if let blend = node.style.fillBlend { c.setBlendMode(modes[blend.rawValue]) }
-            TextLayout.draw(node)
         }
-        else {
-            func paint(_ layer: FillLayer) {
-                c.saveGState()
-                defer { c.restoreGState() }
-                c.setBlendMode(modes[layer.blend.rawValue])
-                if let pattern = layer.pattern {
-                    guard let image = decoded(pattern.image, cache: cache) else { return }
-                    let box = pattern.destination(in: rect)
-                    c.addPath(path)
-                    c.clip(using: node.style.evenOddFill == true ? .evenOdd : .winding)
-                    c.setAlpha(pattern.opacity)
-                    c.translateBy(x: box.minX, y: box.maxY)
-                    c.scaleBy(x: 1, y: -1)
-                    c.draw(image, in: CGRect(origin: .zero, size: box.size), byTiling: pattern.mode == .tile)
-                } else if let gradient = layer.gradient, gradient.stops.count >= 2 {
-                    drawGradient(gradient, clippedTo: node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path, rect: rect, in: c)
+        let style = node.style
+        if node.kind == .text && style.fillPattern == nil && style.lowerFills == nil && style.linearGradient == nil &&
+            style.stroke == nil && style.strokeGradient == nil && style.lowerStrokes == nil {
+            guard style.fillEnabled != false else { return }
+            c.saveGState()
+            defer { c.restoreGState() }
+            if let blend = style.fillBlend { c.setBlendMode(modes[blend.rawValue]) }
+            if let opacity = style.fillOpacity { c.setAlpha(opacity) }
+            TextLayout.draw(node)
+            return
+        }
+        func paint(_ layer: FillLayer) {
+            guard layer.isVisible else { return }
+            c.saveGState()
+            defer { c.restoreGState() }
+            c.setBlendMode(modes[layer.blend.rawValue])
+            if let pattern = layer.pattern {
+                guard let image = decoded(pattern.image, cache: cache) else { return }
+                let box = pattern.destination(in: rect)
+                c.addPath(path)
+                c.clip(using: style.evenOddFill == true ? .evenOdd : .winding)
+                c.setAlpha(pattern.opacity * layer.opacity)
+                c.translateBy(x: box.minX, y: box.maxY)
+                c.scaleBy(x: 1, y: -1)
+                c.draw(image, in: CGRect(origin: .zero, size: box.size), byTiling: pattern.mode == .tile)
+            } else {
+                if layer.opacity != 1 { c.setAlpha(layer.opacity) }
+                if let gradient = layer.gradient, gradient.stops.count >= 2 {
+                    drawGradient(gradient, clippedTo: style.evenOddFill == true ? path.normalized(using: .evenOdd) : path, rect: rect, in: c)
                 } else if let fill = layer.color {
                     c.setFillColor(fill.nsColor.cgColor)
                     c.addPath(path)
-                    c.fillPath(using: node.style.evenOddFill == true ? .evenOdd : .winding)
+                    c.fillPath(using: style.evenOddFill == true ? .evenOdd : .winding)
                 }
             }
-            for layer in node.style.lowerFills ?? [] { paint(layer) }
-            paint(FillLayer(color: node.style.fill, gradient: node.style.linearGradient, pattern: node.style.fillPattern, blend: node.style.fillBlend ?? .normal))
-            if let gradient = node.style.strokeGradient, node.style.strokeWidth > 0 {
-                let outline = SceneGeometry.strokeOutline(path, style: node.style)
+        }
+        for layer in style.lowerFills ?? [] { paint(layer) }
+        if let top = style.topFill { paint(top) }
+        style.forEachVisibleStroke { stroke in
+            c.saveGState()
+            defer { c.restoreGState() }
+            if let blend = stroke.strokeBlend { c.setBlendMode(modes[blend.rawValue]) }
+            if let opacity = stroke.strokeOpacity { c.setAlpha(opacity) }
+            let outline = SceneGeometry.strokeOutline(path, style: stroke)
+            if let gradient = stroke.strokeGradient {
                 drawGradient(gradient, clippedTo: outline, rect: rect, in: c)
-            } else if let stroke = node.style.stroke, node.style.strokeWidth > 0 {
-                c.setFillColor(stroke.nsColor.cgColor); c.addPath(SceneGeometry.strokeOutline(path, style: node.style)); c.fillPath()
+            } else if let color = stroke.stroke {
+                c.setFillColor(color.nsColor.cgColor)
+                c.addPath(outline)
+                c.fillPath()
             }
         }
     }
@@ -270,8 +316,8 @@ import OpenSketchCore
                     inheritedClip = bounds.intersection(clip ?? .infinite)
                 }
                 let emptyGroup = n.kind == .group && n.filter == nil && n.mask == nil &&
-                    n.style.fill == nil && n.style.fillPattern == nil && n.style.linearGradient == nil &&
-                    n.style.lowerFills == nil && n.style.shadows == nil && n.style.backdrops == nil && n.style.stroke == nil
+                    !n.style.hasVisibleFill && !n.style.hasVisibleStroke && n.style.backdrops == nil &&
+                    n.style.shadows?.contains(where: { $0.isVisible }) != true
                 var b = emptyGroup ? CGRect.null : localBounds(n).applying(world)
                 if let inheritedClip { b = b.intersection(inheritedClip) }; result = result.union(b)
                 let childClip = n.kind == .frame && n.clipsContent ? CGRect(origin: .zero, size: n.frame.size).applying(world).intersection(inheritedClip ?? .infinite) : inheritedClip

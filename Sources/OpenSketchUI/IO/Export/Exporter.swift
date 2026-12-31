@@ -75,11 +75,7 @@ import OpenSketchCore
 
 extension DesignNode {
     mutating func removeBackgroundPaints() {
-        style.fill = nil
-        style.fillPattern = nil
-        style.linearGradient = nil
-        style.lowerFills = nil
-        style.fillBlend = nil
+        style.fills = []
     }
 }
 

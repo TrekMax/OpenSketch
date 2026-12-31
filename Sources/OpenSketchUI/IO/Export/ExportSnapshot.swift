@@ -77,14 +77,10 @@ struct ExportOptions: Equatable {
                 var result = node
                 if !included {
                     // Structural ancestors retain transforms, clip and group opacity only.
-                    result.style.lowerFills = nil
-                    result.style.fillPattern = nil
+                    result.style.fills = []
+                    result.style.strokes = []
                     result.style.shadows = nil
                     result.style.backdrops = nil
-                    result.style.fill = nil
-                    result.style.stroke = nil
-                    result.style.linearGradient = nil
-                    result.style.strokeGradient = nil
                 }
                 result.children = included ? node.children : children
                 return result
@@ -113,15 +109,18 @@ struct ExportOptions: Equatable {
         default: SceneGeometry.rectanglePath(rect, style: node.style)
         }
         var paths: [CGPath] = []
-        if node.image != nil || (node.style.fillPattern?.opacity ?? 0) > 0 ||
-            node.style.lowerFills?.contains(where: { ($0.color?.alpha ?? 0) > 0 || $0.gradient != nil || ($0.pattern?.opacity ?? 0) > 0 }) == true ||
-            node.style.backdrops != nil { paths.append(path) }
-        for shadow in node.style.shadows ?? [] where shadow.color.alpha > 0 {
+        if node.image != nil || node.style.backdrops != nil ||
+            (node.style.hasVisibleFill && (node.kind != .text || !node.text.isEmpty)) {
+            paths.append(node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path)
+        }
+        for shadow in node.style.shadows ?? [] where shadow.isVisible {
             paths.append(shadow.inner ? path : CGPath(rect: shadow.bounds(for: path.boundingBoxOfPath), transform: nil))
         }
-        if ((node.style.fill?.alpha ?? 0) > 0 || node.style.linearGradient != nil), node.kind != .text || !node.text.isEmpty { paths.append(node.style.evenOddFill == true ? path.normalized(using: .evenOdd) : path) }
-        if node.kind != .text, (node.style.stroke?.alpha ?? 0) > 0 || node.style.strokeGradient != nil, node.style.strokeWidth > 0 {
-            paths.append(SceneGeometry.strokeOutline(path, style: node.style))
+        if node.style.hasVisibleStroke {
+            let outline = node.kind == .text ? TextLayout.outline(node) : path
+            node.style.forEachVisibleStroke { stroke in
+                paths.append(SceneGeometry.strokeOutline(outline, style: stroke))
+            }
         }
         return paths
     }

@@ -16,9 +16,13 @@ struct CanvasGradient {
         let current = session.gradientSelection
         let preferred = current?.nodeID == node.id ? current?.paint : nil
         let target: InspectorPaint
-        if let preferred, preferred.gradient(in: node.style) != nil { target = preferred }
-        else if node.style.linearGradient != nil { target = .fill }
-        else { target = .stroke }
+        if let preferred, let layer = preferred.layer(in: node.style), layer.enabled, layer.gradient != nil {
+            target = preferred
+        } else if node.style.linearGradient != nil, node.style.fillEnabled != false {
+            target = .fill
+        } else if node.style.strokeGradient != nil, node.style.strokeEnabled != false {
+            target = .stroke
+        } else { return nil }
         guard let value = target.gradient(in: node.style), !value.stops.isEmpty else { return nil }
 
         guard let transform = session.gradientTransform(for: node, gradient: value) else { return nil }

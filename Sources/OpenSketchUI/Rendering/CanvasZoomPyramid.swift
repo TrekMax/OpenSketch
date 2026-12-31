@@ -161,7 +161,8 @@ extension CanvasZoomPyramid {
                 return node.kind == .frame && node.isVisible && node.frame.contains(region)
                     && node.rotation == 0 && node.affineTransform == nil && node.image == nil
                     && node.mask == nil && node.filter == nil && node.clip == nil
-                    && style.fill?.alpha == 1 && style.opacity == 1 && style.cornerRadius == 0
+                    && style.fill?.alpha == 1 && style.fillEnabled != false && (style.fillOpacity ?? 1) == 1
+                    && style.opacity == 1 && style.cornerRadius == 0
                     && style.cornerRadii == nil && style.linearGradient == nil && style.fillPattern == nil
                     && style.backdrops == nil && (style.fillBlend ?? .normal) == .normal
                     && (style.compositeBlend ?? .normal) == .normal

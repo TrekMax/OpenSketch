@@ -53,6 +53,7 @@ struct PathInspectorState: Equatable {
     var pageID: UUID {
         willSet {
             if newValue != pageID {
+                finishStyleDrag(cancel: true)
                 finishGradientEdit(cancel: true)
                 gradientSelection = nil
                 finishArrangementInput()
@@ -72,6 +73,7 @@ struct PathInspectorState: Equatable {
     @ObservationIgnored var gridCopies = Set<UUID>()
     @ObservationIgnored var gridSelectionChanges: [(before: Set<UUID>, after: Set<UUID>)] = []
     var gradientSelection: GradientSelection?
+    @ObservationIgnored var styleDrag: StyleDrag?
     @ObservationIgnored var gradientEdit: GradientEdit?
     @ObservationIgnored var paintMemory = InspectorPaintMemory()
     @ObservationIgnored var reorderEdit: ReorderEdit?
@@ -82,6 +84,7 @@ struct PathInspectorState: Equatable {
     var selection: Set<UUID> = [] {
         willSet {
             if newValue != selection {
+                finishStyleDrag(cancel: true)
                 finishGradientEdit(cancel: true)
                 gradientSelection = nil
                 finishArrangementInput(cancel: true)
@@ -200,6 +203,7 @@ struct PathInspectorState: Equatable {
                 self?.finishSidebarRename()
                 self?.finishInspectorInput()
                 self?.canvasFinishInput?()
+                self?.finishStyleDrag()
                 self?.finishGradientEdit()
                 self?.finishArrangementInput()
             }
@@ -274,7 +278,7 @@ struct PathInspectorState: Equatable {
     }
     var penHistory: PenHistory?
     var canUndo: Bool {
-        let arranging = spacingDragActive || gridDragActive || reorderDragActive
+        let arranging = spacingDragActive || gridDragActive || reorderDragActive || styleDrag != nil
         return penHistory?.canUndo == true || history.canUndo || (arranging && gestureStart != document)
             || canUndoInspectorEdit || (canUndoPendingNudge?() ?? false)
     }

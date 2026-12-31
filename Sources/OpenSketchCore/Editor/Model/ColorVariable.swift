@@ -82,6 +82,10 @@ private extension NodeStyle {
             lowerFills?[i].color?.updateBinding(resolve)
             lowerFills?[i].gradient?.updateBindings(resolve)
         }
+        for i in 0..<(lowerStrokes?.count ?? 0) {
+            lowerStrokes?[i].color?.updateBinding(resolve)
+            lowerStrokes?[i].gradient?.updateBindings(resolve)
+        }
         for i in 0..<(shadows?.count ?? 0) { shadows?[i].color.updateBinding(resolve) }
         for i in 0..<(contentTints?.count ?? 0) { contentTints?[i].updateBinding(resolve) }
     }

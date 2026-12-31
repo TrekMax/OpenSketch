@@ -54,14 +54,22 @@ struct InspectorPaintMemory {
 }
 
 enum InspectorPaint: Hashable {
-    case fill, stroke, lower(Int), shadow(Int)
+    case fill, stroke, lower(Int), lowerStroke(Int), shadow(Int)
     indirect case stop(InspectorPaint, Int)
+
+    var isStroke: Bool {
+        switch self {
+        case .stroke, .lowerStroke: true
+        default: false
+        }
+    }
 
     var identifier: String {
         switch self {
         case .stop(let paint, let i): "\(paint.identifier).stop.\(i)"
         case .fill: "inspector.fill"
         case .stroke: "inspector.stroke"
+        case .lowerStroke(let i): "inspector.lowerStroke.\(i)"
         case .lower(let i): "inspector.lowerFill.\(i)"
         case .shadow(let i): "inspector.shadow.\(i)"
         }
@@ -84,6 +92,9 @@ enum InspectorPaint: Hashable {
             return value.stops[i].color
         case .fill: return style.fill
         case .stroke: return style.stroke
+        case .lowerStroke(let i):
+            guard let strokes = style.lowerStrokes, strokes.indices.contains(i) else { return nil }
+            return strokes[i].color
         case .lower(let i):
             guard let fills = style.lowerFills, fills.indices.contains(i) else { return nil }
             return fills[i].color
@@ -102,6 +113,7 @@ enum InspectorPaint: Hashable {
             paint.writeGradient(value, to: &style)
         case .fill: style.fill = color
         case .stroke: style.stroke = color
+        case .lowerStroke(let i): style.lowerStrokes?[i].color = color
         case .lower(let i): style.lowerFills?[i].color = color
         case .shadow(let i): style.shadows?[i].color = color
         }

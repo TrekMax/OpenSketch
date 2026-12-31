@@ -14,13 +14,25 @@ enum InspectorFillMode: String, CaseIterable {
 }
 
 extension InspectorPaint {
+    func stroke(in style: NodeStyle) -> StrokeLayer? {
+        switch self {
+        case .stroke: return style.topStroke
+        case .lowerStroke(let i):
+            guard let strokes = style.lowerStrokes, strokes.indices.contains(i) else { return nil }
+            return strokes[i]
+        default: return nil
+        }
+    }
+
     func layer(in style: NodeStyle) -> FillLayer? {
         switch self {
-        case .fill:
-            return FillLayer(color: style.fill, gradient: style.linearGradient, pattern: style.fillPattern,
-                             blend: style.fillBlend ?? .normal)
-        case .stroke:
-            return FillLayer(color: style.stroke, gradient: style.strokeGradient)
+        case .fill: return style.topFill
+        case .stroke, .lowerStroke:
+            guard let border = stroke(in: style) else { return nil }
+            var paint = FillLayer(color: border.color, gradient: border.gradient, blend: border.blend)
+            paint.opacity = border.opacity
+            paint.enabled = border.enabled
+            return paint
         case .lower(let i):
             guard let values = style.lowerFills, values.indices.contains(i) else { return nil }
             return values[i]
@@ -30,15 +42,16 @@ extension InspectorPaint {
 
     func writeLayer(_ layer: FillLayer, to style: inout NodeStyle) {
         switch self {
-        case .fill:
-            style.fill = layer.color
-            style.linearGradient = layer.gradient
-            style.fillPattern = layer.pattern
-            style.fillBlend = layer.blend == .normal ? nil : layer.blend
-        case .stroke:
-            guard layer.pattern == nil else { return }
-            style.stroke = layer.color
-            style.strokeGradient = layer.gradient
+        case .fill: style.topFill = layer
+        case .stroke, .lowerStroke:
+            guard layer.pattern == nil, var border = stroke(in: style) else { return }
+            border.color = layer.color
+            border.gradient = layer.gradient
+            border.blend = layer.blend
+            border.opacity = layer.opacity
+            border.enabled = layer.enabled
+            if case .lowerStroke(let index) = self { style.lowerStrokes?[index] = border }
+            else { style.topStroke = border }
         case .lower(let i):
             guard style.lowerFills?.indices.contains(i) == true else { return }
             style.lowerFills?[i] = layer
@@ -74,13 +87,15 @@ extension EditorSession {
         guard selected?.id == nodeID, editable(nodeID), let style = selected?.style,
               let layer = paint.layer(in: style), layer.inspectorMode != mode,
               layer.color != nil || layer.gradient != nil || layer.pattern != nil,
-              !(paint == .stroke && mode == .image) else { return }
+              !(paint.isStroke && mode == .image) else { return }
         var saved = paintMemory.modes[nodeID]?[paint] ?? FillLayer()
         if let color = layer.color { saved.color = color }
         if let gradient = layer.gradient { saved.gradient = gradient }
         if let pattern = layer.pattern { saved.pattern = pattern }
         let seed = saved.color ?? saved.gradient?.stops.first?.color ?? .white
         var next = FillLayer(blend: layer.blend)
+        next.opacity = layer.opacity
+        next.enabled = layer.enabled
         switch mode {
         case .solid: next.color = seed
         case .gradient:
