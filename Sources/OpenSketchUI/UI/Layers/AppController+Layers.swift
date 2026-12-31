@@ -1,6 +1,39 @@
 import AppKit
 import OpenSketchCore
 
+enum StyleClipboardCommand: String, CaseIterable {
+    case copyStyle, pasteStyle, pasteWithoutCorners
+
+    var identifier: String { "layer." + rawValue }
+    @MainActor var title: String {
+        switch self {
+        case .copyStyle: L10n.text("拷贝样式")
+        case .pasteStyle: L10n.text("粘贴样式")
+        case .pasteWithoutCorners: L10n.text("粘贴样式（不含圆角）")
+        }
+    }
+    var symbol: String { self == .copyStyle ? "paintbrush" : "paintbrush.fill" }
+    var key: String {
+        switch self {
+        case .copyStyle: "c"
+        case .pasteStyle: "v"
+        case .pasteWithoutCorners: ""
+        }
+    }
+
+    @MainActor func enabled(in session: EditorSession, ids: Set<UUID>) -> Bool {
+        self == .copyStyle ? session.canCopyStyle(from: ids) : session.canPasteStyle(to: ids)
+    }
+
+    @MainActor func perform(in session: EditorSession) {
+        switch self {
+        case .copyStyle: session.copyStyle()
+        case .pasteStyle: session.pasteStyle()
+        case .pasteWithoutCorners: session.pasteStyle(includingCorners: false)
+        }
+    }
+}
+
 extension AppController {
     func makeLayerMenu() -> NSMenu {
         let menu = LayerMenu(title: L10n.text("图层"), allowsShortcut: { [weak self] in
@@ -37,6 +70,16 @@ extension AppController {
         grid.target = self
         grid.identifier = .init("layer.grid")
         grid.image = NSImage(systemSymbolName: "square.grid.3x3", accessibilityDescription: nil)
+        menu.addItem(.separator())
+        for command in StyleClipboardCommand.allCases {
+            let item = menu.addItem(withTitle: command.title, action: #selector(performStyleCommand(_:)), keyEquivalent: command.key)
+            item.target = self
+            item.identifier = .init(command.identifier)
+            item.representedObject = command
+            item.image = NSImage(systemSymbolName: command.symbol, accessibilityDescription: nil)
+            if !command.key.isEmpty { item.keyEquivalentModifierMask = [.option, .command] }
+        }
+        menu.addItem(.separator())
         let pipette = menu.addItem(withTitle: L10n.text("屏幕取色"), action: #selector(performEyedropper(_:)), keyEquivalent: "c")
         pipette.target = self
         pipette.identifier = .init("layer.eyedropper")
@@ -81,6 +124,11 @@ extension AppController {
     @objc func performGrid(_ sender: NSMenuItem) {
         guard validateMenuItem(sender) else { return }
         session.makeGrid()
+    }
+
+    @objc func performStyleCommand(_ sender: NSMenuItem) {
+        guard let command = sender.representedObject as? StyleClipboardCommand, validateMenuItem(sender) else { return }
+        command.perform(in: session)
     }
 
     @objc func performEyedropper(_ sender: NSMenuItem) {

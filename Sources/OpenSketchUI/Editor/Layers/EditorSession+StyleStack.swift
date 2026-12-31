@@ -2,12 +2,14 @@ import Foundation
 import OpenSketchCore
 
 enum StyleValue: String, CaseIterable {
-    case opacity, width, x, y, blur, spread
+    case opacity, width, x, y, blur, spread, dash, gap, phase
 
     var range: ClosedRange<Double> {
         switch self {
         case .opacity: 0...1
         case .width: 0...100_000
+        case .dash, .gap: 0...10_000_000
+        case .phase: -1_000_000_000...1_000_000_000
         case .x, .y: -16_384...16_384
         case .blur: 0...1_024
         case .spread: -1_024...1_024
@@ -50,7 +52,7 @@ enum StyleSection: String, CaseIterable {
         }
     }
 
-    private func shadowIndices(in style: NodeStyle) -> [Int] {
+    func shadowIndices(in style: NodeStyle) -> [Int] {
         guard let shadows = style.shadows else { return [] }
         return shadows.indices.reversed().filter { shadows[$0].inner == (self == .innerShadow) }
     }
@@ -88,6 +90,11 @@ enum StyleSection: String, CaseIterable {
         switch field {
         case .opacity: return item?.opacity
         case .width: return (item as? StrokeLayer)?.width
+        case .dash: return (item as? StrokeLayer)?.dashArray?.first
+        case .gap:
+            guard let list = (item as? StrokeLayer)?.dashArray else { return nil }
+            return list.count > 1 ? list[1] : list.first
+        case .phase: return (item as? StrokeLayer).map { $0.dashOffset ?? 0 }
         case .x: return (item as? LayerShadow).map { Double($0.offset.width) }
         case .y: return (item as? LayerShadow).map { Double($0.offset.height) }
         case .blur: return (item as? LayerShadow)?.blur
@@ -112,8 +119,12 @@ enum StyleSection: String, CaseIterable {
         guard let value = field.clamped(number) else { return }
         edit(index, in: &style) { item in
             if field == .opacity { item.opacity = value }
-            else if field == .width, var border = item as? StrokeLayer {
-                border.width = value
+            else if var border = item as? StrokeLayer {
+                switch field {
+                case .width: border.width = value
+                case .dash, .gap, .phase: border.setDashMetric(field, value: value)
+                default: return
+                }
                 item = border
             } else if var shadow = item as? LayerShadow {
                 switch field {
@@ -219,6 +230,8 @@ extension EditorSession {
 
     func setStyleEnabled(_ value: Bool, section: StyleSection, index: Int, nodeID: UUID) {
         editStyle(nodeID) { style in section.edit(index, in: &style) { $0.enabled = value } }
+        if !value, let focus = shadowSelection, focus.nodeID == nodeID,
+           focus.section == section, focus.row == index { shadowSelection = nil }
     }
 
     func setStyleBlend(_ value: FillBlend, section: StyleSection, index: Int, nodeID: UUID) {
@@ -266,6 +279,28 @@ extension EditorSession {
         styleDrag?.reordering = true
         gradientSelection = to == drag.index ? drag.focus : nil
         previewStyle(token) { drag, style in drag.section.move(from: drag.index, to: to, in: &style) }
+    }
+
+    // Publish both axes as a single document change so a diagonal drag
+    // never displays an intermediate horizontal or vertical frame.
+    func previewShadowOffset(_ offset: CGSize, token: UUID) {
+        guard let focus = shadowSelection, let drag = styleDrag,
+              focus.nodeID == drag.nodeID, focus.section == drag.section, focus.row == drag.index,
+              let x = StyleValue.x.clamped(offset.width), let y = StyleValue.y.clamped(offset.height) else { return }
+        previewStyle(token) { _, style in
+            style.shadows?[focus.slot].offset = CGSize(width: x, height: y)
+        }
+    }
+
+    func previewAutomaticGap(token: UUID) {
+        previewStyle(token) { drag, style in
+            guard drag.section == .stroke else { return }
+            StyleSection.stroke.edit(drag.index, in: &style) { item in
+                guard var border = item as? StrokeLayer, let dash = border.dashArray?.first, dash > 0 else { return }
+                border.dashArray = [dash]
+                item = border
+            }
+        }
     }
 
     func previewStyleValue(_ value: Double, field: StyleValue, token: UUID) {

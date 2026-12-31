@@ -15,13 +15,15 @@ public struct StrokeLayer: Codable, Equatable, Sendable {
     public var miterLimit: Double
     public var dashArray: [Double]?
     public var dashOffset: Double?
+    public var centerDashes: Bool?
     public var nonScalingStroke: Bool?
 
     public init(color: RGBAColor? = nil, gradient: LinearGradient? = nil, width: Double = 1,
                 position: StrokePosition = .center, blend: FillBlend = .normal,
                 opacity: Double = 1, enabled: Bool = true, lineCap: StrokeLineCap = .butt,
                 lineJoin: StrokeLineJoin = .miter, miterLimit: Double = 10,
-                dashArray: [Double]? = nil, dashOffset: Double? = nil, nonScalingStroke: Bool? = nil) {
+                dashArray: [Double]? = nil, dashOffset: Double? = nil, centerDashes: Bool? = nil,
+                nonScalingStroke: Bool? = nil) {
         self.color = color
         self.gradient = gradient
         self.width = width
@@ -34,6 +36,7 @@ public struct StrokeLayer: Codable, Equatable, Sendable {
         self.miterLimit = miterLimit
         self.dashArray = dashArray
         self.dashOffset = dashOffset
+        self.centerDashes = centerDashes
         self.nonScalingStroke = nonScalingStroke
     }
 
@@ -51,6 +54,7 @@ public struct StrokeLayer: Codable, Equatable, Sendable {
                       miterLimit: c.decodeIfPresent(Double.self, forKey: .miterLimit) ?? 10,
                       dashArray: c.decodeIfPresent([Double].self, forKey: .dashArray),
                       dashOffset: c.decodeIfPresent(Double.self, forKey: .dashOffset),
+                      centerDashes: c.decodeIfPresent(Bool.self, forKey: .centerDashes),
                       nonScalingStroke: c.decodeIfPresent(Bool.self, forKey: .nonScalingStroke))
     }
 
@@ -117,7 +121,8 @@ extension NodeStyle {
                                position: strokePosition ?? .center, blend: strokeBlend ?? .normal,
                                opacity: strokeOpacity ?? 1, enabled: strokeEnabled ?? true,
                                lineCap: strokeLineCap, lineJoin: strokeLineJoin, miterLimit: miterLimit,
-                               dashArray: dashArray, dashOffset: dashOffset, nonScalingStroke: nonScalingStroke)
+                               dashArray: dashArray, dashOffset: dashOffset, centerDashes: centerDashes,
+                               nonScalingStroke: nonScalingStroke)
         }
         set {
             stroke = newValue?.color
@@ -133,6 +138,7 @@ extension NodeStyle {
             miterLimit = value.miterLimit
             dashArray = value.dashArray
             dashOffset = value.dashOffset
+            centerDashes = value.centerDashes
             nonScalingStroke = value.nonScalingStroke
         }
     }

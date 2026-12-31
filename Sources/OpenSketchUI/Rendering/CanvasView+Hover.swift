@@ -18,7 +18,10 @@ struct CanvasHover {
                 clips.append(path)
             }
             if item.id != id && item.kind == .frame && item.clipsContent {
-                clips.append(CGPath(rect: CGRect(origin:.zero, size:item.frame.size), transform:&transform))
+                let rect = CGRect(origin: .zero, size: item.frame.size)
+                if let clip = SceneGeometry.rectanglePath(rect, style: item.style).copy(using: &transform) {
+                    clips.append(clip)
+                }
             }
         }
         self.clips = clips
@@ -26,7 +29,7 @@ struct CanvasHover {
         let outline: CGPath = switch node.kind {
         case .path: SceneGeometry.cgPath(for: node.path)
         case .ellipse: CGPath(ellipseIn: rect, transform: nil)
-        case .rectangle, .frame: SceneGeometry.rectanglePath(rect, style: node.style)
+        case .rectangle, .frame, .group: SceneGeometry.rectanglePath(rect, style: node.style)
         default: CGPath(rect: rect, transform: nil)
         }
         path = outline.copy(using: &transform) ?? outline
@@ -121,11 +124,17 @@ extension CanvasView {
         if session.tool == .pen || pen != nil { updatePenPreview(event); return }
         if pathEdit != nil { updatePathPreview(event); return }
         guard canHover else { clearHover(); return }
+        let point = world(event)
+        if let axis = CanvasShadow(session: session),
+           let handle = axis.hit(point, zoom: session.zoom, flags: event.modifierFlags) {
+            if transformCursor == nil { clearHover() }
+            transformCursor = handle == .offset ? .openHand : axis.blurCursor
+            return
+        }
         if let label = title(at: location) {
             if hoveredTitle != label.id { clearHover(); highlightTitle(label) }
             return
         }
-        let point = world(event)
         let compare = event.modifierFlags.contains(.option) && !session.selection.isEmpty
         // A one-point gap can be smaller than the edge's resize hit area.
         // Prefer artwork for measuring, while retaining mouse-down hit rules.

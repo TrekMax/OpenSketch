@@ -172,6 +172,7 @@ final class SketchImporter {
                         if (layer.item["style"] as? Object)?["corners"] == nil {
                             node.style.cornerRadius = base.style.cornerRadius
                             node.style.cornerRadii = base.style.cornerRadii
+                            node.style.cornerSmoothing = base.style.cornerSmoothing
                         }
                         if node.style.shadows == nil { node.style.shadows = base.style.shadows }
                         if node.style.backdrops == nil { node.style.backdrops = base.style.backdrops }
@@ -421,6 +422,13 @@ final class SketchImporter {
     private func installBorders(_ item: Object, name: String, on paint: inout NodeStyle) throws {
         guard let layers = (item["style"] as? Object)?["borders"] as? [Object], !layers.isEmpty else { return }
         guard layers.count <= 64 else { throw DocumentCodecError.limitExceeded("borders") }
+        let options = (item["style"] as? Object)?["borderOptions"] as? Object
+        let enabledOptions = options?["isEnabled"] as? Bool == false ? nil : options
+        let cap = enabledOptions?["lineCapStyle"] as? Int ?? 0
+        let join = enabledOptions?["lineJoinStyle"] as? Int ?? 0
+        let pattern = enabledOptions?["dashPattern"] as? [Double] ?? []
+        let dashed = pattern.contains { $0 > 0 }
+        let centered = dashed && enabledOptions?["centerDashes"] as? Bool == true
         var strokes: [StrokeLayer] = []
         for layer in layers {
             let type = layer["fillType"] as? Int ?? 0
@@ -438,7 +446,10 @@ final class SketchImporter {
             if position == nil { note(name, "border.position") }
             strokes.append(StrokeLayer(color: solid, gradient: ramp, width: layer["thickness"] as? Double ?? 1,
                                        position: position ?? .center, blend: blend ?? .normal,
-                                       opacity: context?["opacity"] as? Double ?? 1, enabled: enabled))
+                                       opacity: context?["opacity"] as? Double ?? 1, enabled: enabled,
+                                       lineCap: cap == 1 ? .round : cap == 2 ? .square : .butt,
+                                       lineJoin: join == 1 ? .round : join == 2 ? .bevel : .miter,
+                                       dashArray: dashed ? pattern : nil, centerDashes: centered ? true : nil))
         }
         paint.strokes = strokes
     }
@@ -475,10 +486,28 @@ final class SketchImporter {
         let corners = style["corners"] as? Object
         let radii = corners?["radii"] as? [Double] ?? points.compactMap { $0["cornerRadius"] as? Double }
         paint.cornerRadius = radii.first ?? item["fixedRadius"] as? Double ?? 0
-        if radii.count == 4, Set(radii).count > 1, corners != nil {
-            paint.cornerRadii = radii
-        } else if Set(radii).count > 1 { note(name, "corners") }
-        if (corners?["smoothing"] as? Double ?? 0) > 0 { note(name, "corners") }
+        if Set(radii).count > 1 {
+            if corners != nil && radii.count <= 4 {
+                paint.cornerRadii = (0..<4).map { radii[$0 % radii.count] }
+            } else if type == "rectangle", points.count == 4, !isEditedRectangle(points) {
+                var ordered = [Double](repeating: 0, count: 4)
+                for vertex in points {
+                    guard let location = point(vertex["point"]) else { continue }
+                    let index = location.y < 0.5 ? (location.x < 0.5 ? 0 : 1) : (location.x < 0.5 ? 3 : 2)
+                    ordered[index] = vertex["cornerRadius"] as? Double ?? 0
+                }
+                paint.cornerRadius = ordered[0]
+                paint.cornerRadii = ordered
+            } else { note(name, "corners") }
+        }
+        // Sketch also stores a default smoothing value on ordinary round corners.
+        switch corners?["style"] as? Int ?? 0 {
+        case 1:
+            let strength = corners?["smoothing"] as? Double ?? 0.6
+            paint.cornerSmoothing = min(1, max(0, strength))
+        case -1, 0: break
+        default: note(name, "corners")
+        }
         if let mode = context?["blendMode"] as? Int, mode != 0 {
             paint.compositeBlend = FillBlend(rawValue: mode)
             if paint.compositeBlend == nil { note(name, "blendMode") }

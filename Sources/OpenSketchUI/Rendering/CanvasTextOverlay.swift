@@ -49,7 +49,10 @@ import OpenSketchCore
                 clips.append(path)
             }
             if item.kind == .frame && item.clipsContent {
-                clips.append(CGPath(rect: CGRect(origin: .zero, size: item.frame.size), transform: &world))
+                let rect = CGRect(origin: .zero, size: item.frame.size)
+                if let clip = SceneGeometry.rectanglePath(rect, style: item.style).copy(using: &world) {
+                    clips.append(clip)
+                }
             }
             siblings = item.children
         }

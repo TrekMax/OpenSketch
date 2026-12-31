@@ -172,7 +172,11 @@ private struct StyleRow: View {
                 }
             }
             HStack(spacing: 5) {
-                if let border = paint.stroke(in: style) { strokeOptions(border).frame(width: 16) }
+                if section.isShadow {
+                    ShadowHandleButton(target: target, paint: paint).frame(width: 18, height: 26).disabled(!enabled)
+                } else if let border = paint.stroke(in: style) {
+                    StrokeOptionsButton(target: target, paint: paint, stroke: border).frame(width: 18, height: 26)
+                }
                 InspectorBlendMenu(mode: section.blend(at: index, in: style)) { value in
                     session.setStyleBlend(value, section: section, index: index, nodeID: target.id)
                 }.accessibilityIdentifier(paint.identifier + ".blend")
@@ -222,25 +226,5 @@ private struct StyleRow: View {
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).modifier(PaintFieldSurface())
         .accessibilityIdentifier(paint == .stroke ? "inspector.strokePosition" : paint.identifier + ".position")
-    }
-
-    private func strokeOptions(_ stroke: StrokeLayer) -> some View {
-        Menu {
-            Picker(L10n.text("线帽"), selection: Binding(get: { stroke.lineCap }, set: { value in
-                session.updateStroke(index, nodeID: target.id) { $0.lineCap = value }
-            })) {
-                Text(L10n.text("平头")).tag(StrokeLineCap.butt)
-                Text(L10n.text("圆头")).tag(StrokeLineCap.round)
-                Text(L10n.text("方头")).tag(StrokeLineCap.square)
-            }
-            Picker(L10n.text("连接"), selection: Binding(get: { stroke.lineJoin }, set: { value in
-                session.updateStroke(index, nodeID: target.id) { $0.lineJoin = value }
-            })) {
-                Text(L10n.text("尖角")).tag(StrokeLineJoin.miter)
-                Text(L10n.text("圆角")).tag(StrokeLineJoin.round)
-                Text(L10n.text("斜角")).tag(StrokeLineJoin.bevel)
-            }
-        } label: { Image(systemName: "slider.horizontal.3") }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(L10n.text("边框选项"))
     }
 }

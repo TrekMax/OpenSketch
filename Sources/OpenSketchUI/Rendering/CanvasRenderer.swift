@@ -52,7 +52,12 @@ extension NodeStyle {
                 var nextClips = clips
                 if let clip = node.clip, let path = SceneGeometry.cgPath(for: clip.path).copy(using: &world) { nextClips.append(path) }
                 if node.id == id { return SelectionGeometry(transform: world, localBounds: localBounds(node), clips: nextClips) }
-                if node.kind == .frame && node.clipsContent { nextClips.append(CGPath(rect: CGRect(origin: .zero, size: node.frame.size), transform: &world)) }
+                if node.kind == .frame && node.clipsContent {
+                    let rect = CGRect(origin: .zero, size: node.frame.size)
+                    if let clip = SceneGeometry.rectanglePath(rect, style: node.style).copy(using: &world) {
+                        nextClips.append(clip)
+                    }
+                }
                 if let found = visit(node.children, parent: world, clips: nextClips) { return found }
             }
             return nil
@@ -146,7 +151,10 @@ extension NodeStyle {
                 tint: tint, blend: node.style.fillBlend ?? .normal)
         }
         if !tinted { drawPaints(node, rect: rect, path: path, in: c, cache: filters) }
-        if node.kind == .frame && node.clipsContent { c.clip(to: rect) }
+        if node.kind == .frame && node.clipsContent {
+            if node.style.hasRoundedCorners { c.addPath(path); c.clip() }
+            else { c.clip(to: rect) }
+        }
         let tints = node.style.contentTints
         if tints != nil { c.beginTransparencyLayer(auxiliaryInfo: nil) }
         for child in node.children {
@@ -186,6 +194,10 @@ extension NodeStyle {
            let cgImage = decoded(image, cache: cache),
            let mapping = try? SVGCoordinates.viewport(CGRect(origin: .zero, size: image.pixelSize), size: image.viewportSize ?? rect.size, aspect: image.preserveAspectRatio) {
             c.saveGState()
+            if node.style.hasRoundedCorners && node.kind == .rectangle {
+                c.addPath(path)
+                c.clip()
+            }
             if let v=image.transform {c.concatenate(CGAffineTransform(a:v[0],b:v[1],c:v[2],d:v[3],tx:v[4],ty:v[5]))}
             c.clip(to:CGRect(origin:.zero,size:image.viewportSize ?? rect.size)); c.concatenate(mapping)
             c.translateBy(x: 0, y: image.pixelSize.height); c.scaleBy(x: 1, y: -1)

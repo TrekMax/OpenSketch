@@ -6,7 +6,8 @@ import OpenSketchCore
 @MainActor struct InspectorEditingTests {
     @Test(arguments: InspectorNumberProperty.allCases)
     func numericPropertiesShareFiniteValidationAndRanges(property: InspectorNumberProperty) throws {
-        let s = fixture(kind: .text), id = try #require(s.selection.first)
+        let corner = property.cornerIndex != nil || property == .cornerSmoothing
+        let s = fixture(kind: corner ? .rectangle : .text), id = try #require(s.selection.first)
         let original = s.document
         for value in [Double.nan, .infinity, -.infinity] { s.setInspectorNumber(property, nodeID: id, value: value) }
         #expect(s.document == original)
@@ -17,9 +18,9 @@ import OpenSketchCore
         case .x, .y: (-1e9, 1e9)
         case .width, .height: (1, 1e7)
         case .rotation: (-200, 200)
-        case .opacity: (0, 100)
+        case .opacity, .cornerSmoothing: (0, 100)
         case .strokeWidth: (0, 10000)
-        case .cornerRadius: (0, 1e7)
+        case .cornerRadius, .cornerTopLeft, .cornerTopRight, .cornerBottomRight, .cornerBottomLeft: (0, 1e7)
         case .fontSize: (1, 1000)
         }
         #expect(property.value(in: low) == limits.0)

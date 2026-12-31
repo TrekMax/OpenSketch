@@ -6,7 +6,7 @@ extension EditorSession {
     /// edits in parent coordinates, a multi-selection in page coordinates.
     func inspectorPercentBase(_ property: InspectorNumberProperty, initial: DesignNode,
                               roots: Set<UUID>?) -> Double {
-        if property == .opacity { return 100 }
+        if property == .opacity || property == .cornerSmoothing { return 100 }
         let current = property.value(in: initial, anchor: inspectorAnchor)
         guard property == .width || property == .height else { return current }
         let size: CGSize

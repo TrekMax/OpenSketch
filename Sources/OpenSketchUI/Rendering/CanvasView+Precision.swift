@@ -7,6 +7,7 @@ enum PrecisionInput {
     case spacing(origin: CGPoint, handle: SmartLayout.Handle)
     case arrangement(CanvasArrangementDrag)
     case gradient(CanvasGradientDrag)
+    case shadow(CanvasShadowDrag)
 }
 
 extension CanvasView {
@@ -46,6 +47,9 @@ extension CanvasView {
         switch active {
         case let .marquee(_, _, initial, _): if cancel { session.selection = initial }
         case .nudge(let input): input.finish(in: session, cancel: cancel)
+        case .shadow(let drag):
+            session.finishStyleDrag(drag.token, cancel: cancel)
+            window?.invalidateCursorRects(for: self)
         case .gradient:
             session.finishGradientEdit(cancel: cancel)
             window?.invalidateCursorRects(for: self)

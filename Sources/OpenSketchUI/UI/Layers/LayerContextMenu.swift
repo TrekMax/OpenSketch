@@ -88,6 +88,16 @@ extension EditorSession {
             $0.deleteSelection()
         }
         menu.addItem(.separator())
+        for command in StyleClipboardCommand.allCases {
+            let item = add(command.title, command.identifier, command.symbol, key: command.key,
+                           enabled: command.enabled(in: self, ids: selected)) { session in
+                guard command.enabled(in: session, ids: selected) else { return }
+                session.selection = selected
+                command.perform(in: session)
+            }
+            if !command.key.isEmpty { item.keyEquivalentModifierMask = [.option, .command] }
+        }
+        menu.addItem(.separator())
         func command(_ cmd: LayerCommand, in parent: NSMenu, key: String = "", shift: Bool = false) {
             _ = add(cmd.title, cmd.identifier, cmd.symbol, key: key, shift: shift,
                     enabled: editable && canPerform(cmd, selection: selected), into: parent) {

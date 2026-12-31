@@ -94,8 +94,10 @@ extension CanvasView {
         var point = hit.position
         for node in session.ancestors(of: hit.layer.id).reversed() + [hit.layer.node] {
             point = point.applying(SceneGeometry.localTransform(for: node).inverted())
-            if node.kind == .frame, node.clipsContent,
-               !CGRect(origin: .zero, size: node.frame.size).contains(point) { return false }
+            if node.kind == .frame, node.clipsContent {
+                let rect = CGRect(origin: .zero, size: node.frame.size)
+                if !SceneGeometry.rectanglePath(rect, style: node.style).contains(point) { return false }
+            }
             if let clip = node.clip, !SceneGeometry.cgPath(for: clip.path).contains(point) { return false }
         }
         return true

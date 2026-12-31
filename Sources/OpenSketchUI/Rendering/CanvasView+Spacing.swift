@@ -28,6 +28,10 @@ extension CanvasView {
     }
 
     func invalidateArrangement() {
+        if let drag = shadowDrag, session.styleDrag?.token != drag.token {
+            precision = nil
+            window?.invalidateCursorRects(for: self)
+        }
         if draggingGradient, session.gradientEdit == nil {
             precision = nil
             window?.invalidateCursorRects(for: self)

@@ -104,6 +104,7 @@ extension EditorSession {
         guard let node = selected, node.id == nodeID,
               let gradient = paint.gradient(in: node.style), gradient.stops.indices.contains(index) else { return }
         let next = GradientSelection(nodeID: nodeID, paint: paint, index: index)
+        shadowSelection = nil
         guard next != gradientSelection else { return }
         gradientSelection = next
         invalidateArrangement?()

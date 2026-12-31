@@ -192,6 +192,13 @@ import OpenSketchCore
             if command == .scissors { menuItem.state = session.pathInspector?.scissors == true ? .on : .off }
             return canPerformPathCommand(command, focusedWindow: focusedWindow)
         }
+        if menuItem.action == #selector(performStyleCommand(_:)) {
+            let target = focusedWindow ?? window
+            guard let command = menuItem.representedObject as? StyleClipboardCommand,
+                  !isSettingsWindow(target), window == nil || target === window,
+                  !(target?.firstResponder is NSTextView) else { return false }
+            return command.enabled(in: session, ids: session.selection)
+        }
         if menuItem.action == #selector(performEyedropper(_:)) {
             let target = focusedWindow ?? window
             return !isSettingsWindow(target) && (window == nil || target === window)

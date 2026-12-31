@@ -259,6 +259,9 @@ struct CanvasHost: NSViewRepresentable {
         if !canHover || lastViewport != state || damage?.isNull != true { clearHover() }
         guard lastViewport == state, var damage else { needsDisplay = true; return }
         guard !damage.isNull else { return }
+        // Inner shadow handles can sit outside every painted pixel. Redraw
+        // both their old and new positions even for inspector-only changes.
+        if session.shadowSelection != nil { needsDisplay = true; return }
         // A changed layer can add or remove handles in otherwise untouched
         // gaps. Include the other selected layers to cover both old and new gaps.
         if canHover, session.selection.count > 1 {
@@ -454,6 +457,7 @@ struct CanvasHost: NSViewRepresentable {
         drawArrangement(in: c, draftBounds: draftBounds)
         drawGradientAxis(in: c)
         titles.draw(in: self, dirty: dirtyRect)
+        drawShadowHandles(in: c)
         if canHover { (measurement ?? hover?.offsets)?.draw(in: self, context: c) }
         moveMeasurement?.draw(in: self, context: c)
         if session.page.nodes.isEmpty { (L10n.text("开始设计\n选择上方工具，然后在画布中拖动") as NSString).draw(in: CGRect(x: 40, y: 35, width: 340, height: 70), withAttributes: [.font: NSFont.systemFont(ofSize: 17), .foregroundColor: NSColor.secondaryLabelColor]) }
@@ -482,6 +486,12 @@ struct CanvasHost: NSViewRepresentable {
         if zoomTool != nil {
             let origin = convert(event.locationInWindow, from: nil)
             zoomTool = .tracking(origin, origin)
+            return
+        }
+        if canHover, event.clickCount == 1, let axis = CanvasShadow(session: session),
+           let handle = axis.hit(world(event), zoom: session.zoom, flags: event.modifierFlags) {
+            window?.makeFirstResponder(self)
+            beginShadowDrag(axis, handle: handle, at: world(event))
             return
         }
         if session.tool == .select, pathEdit == nil,
@@ -594,6 +604,7 @@ struct CanvasHost: NSViewRepresentable {
             dragPath(to: p, flags: event.modifierFlags)
             return
         }
+        if updateShadowDrag(to: p, flags: event.modifierFlags) { return }
         if updateGradientDrag(to: p, flags: event.modifierFlags) { return }
         if updateSpacingDrag(to: p) || updateArrangementDrag(to: p) || updateMarquee(to: p) { return }
         guard let start else { return }
@@ -667,6 +678,11 @@ struct CanvasHost: NSViewRepresentable {
             if event.keyCode == 53 { return }
         }
         if event.keyCode == 53 {
+            if canHover, session.shadowSelection != nil {
+                session.shadowSelection = nil
+                clearHover()
+                return
+            }
             if penOutline != nil { showPathHover(nil) }
             clearPenSnapping(reset: true)
             finishText(commit: false)

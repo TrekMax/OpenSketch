@@ -70,7 +70,10 @@ struct ExportOptions: Equatable {
                 }
                 var childClips = activeClips
                 if node.kind == .frame && node.clipsContent {
-                    childClips.append(CGPath(rect: CGRect(origin: .zero, size: node.frame.size), transform: &world))
+                    let rect = CGRect(origin: .zero, size: node.frame.size)
+                    if let outline = SceneGeometry.rectanglePath(rect, style: node.style).copy(using: &world) {
+                        childClips.append(outline)
+                    }
                 }
                 let children = prune(node.children, parent: world, clips: childClips, selected: included)
                 guard included || !children.isEmpty else { return nil }

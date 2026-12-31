@@ -21,6 +21,8 @@ public enum BooleanLayerEditing {
         var result = DesignNode(name: "布尔结果", kind: .path, frame: geometry.frame,
                                 style: prepared.nodes[0].style, path: geometry.path)
         result.style.cornerRadius = 0
+        result.style.cornerRadii = nil
+        result.style.cornerSmoothing = nil
         result.booleanSource = BooleanSource(operation: operation, operands: prepared.nodes)
 
         var candidate = document
@@ -67,9 +69,7 @@ public enum BooleanLayerEditing {
             let rect = CGRect(origin: .zero, size: node.frame.size)
             let local: CGPath
             switch node.kind {
-            case .rectangle:
-                let radius = min(node.style.cornerRadius, min(rect.width, rect.height) / 2)
-                local = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+            case .rectangle: local = SceneGeometry.rectanglePath(rect, style: node.style)
             case .ellipse: local = CGPath(ellipseIn: rect, transform: nil)
             case .path:
                 guard BooleanEditing.isClosed(node.path) else { throw BooleanEditingError.openPath }

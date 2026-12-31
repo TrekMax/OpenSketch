@@ -7,6 +7,9 @@ extension StyleValue {
         switch self {
         case .opacity: L10n.text("样式不透明度")
         case .width: L10n.text("线宽")
+        case .dash: L10n.text("线段长度")
+        case .gap: L10n.text("间隔长度")
+        case .phase: L10n.text("虚线偏移")
         case .x: L10n.text("水平偏移")
         case .y: L10n.text("垂直偏移")
         case .blur: L10n.text("模糊半径")
@@ -18,6 +21,9 @@ extension StyleValue {
         switch self {
         case .opacity: "square.on.square"
         case .width: "lineweight"
+        case .dash: "minus"
+        case .gap: "arrow.left.and.right"
+        case .phase: "arrow.right.to.line"
         case .blur: "drop"
         case .spread: "arrow.up.left.and.arrow.down.right"
         case .x, .y: ""
@@ -108,7 +114,12 @@ private struct StyleMetricInput: NSViewRepresentable {
         func controlTextDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextField, let token, let input = initial,
                   (view.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
-            let value = number(view.currentEditor()?.string ?? view.stringValue) ?? input.value
+            let text = view.currentEditor()?.string ?? view.stringValue
+            if input.field == .gap && text.isEmpty {
+                input.target.session.previewAutomaticGap(token: token)
+                return
+            }
+            let value = number(text) ?? input.value
             input.target.session.previewStyleValue(value / input.field.scale, field: input.field, token: token)
         }
 
@@ -132,15 +143,20 @@ private struct StyleMetricInput: NSViewRepresentable {
         private func finish(_ view: NSTextField, cancel: Bool = false) {
             guard let token, let input = initial else { return }
             let session = input.target.session
-            let value = number(view.currentEditor()?.string ?? view.stringValue)
+            let text = view.currentEditor()?.string ?? view.stringValue
+            let resetGap = input.field == .gap && text.isEmpty
+            let value = number(text)
             self.token = nil
             initial = nil
             guard session.styleDrag?.token == token else { return }
-            if let value, !cancel {
+            if resetGap && !cancel {
+                session.previewAutomaticGap(token: token)
+            } else if let value, !cancel {
                 session.previewStyleValue(value / input.field.scale, field: input.field, token: token)
             }
-            session.inspectorFormulaInvalid = !cancel && value == nil
-            session.finishStyleDrag(token, cancel: cancel || value == nil)
+            let invalid = value == nil && !resetGap
+            session.inspectorFormulaInvalid = !cancel && invalid
+            session.finishStyleDrag(token, cancel: cancel || invalid)
             let final = input.target.value(input.field).map { $0 * input.field.scale } ?? input.value
             view.stringValue = InspectorExpressionCoordinator.display(final)
         }

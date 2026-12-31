@@ -212,7 +212,10 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     public var shadows: [LayerShadow]?
     public var backdrops: [BackdropEffect]?
     public var strokePosition: StrokePosition?
+    /// Clockwise from the top left. Nil keeps all four corners linked.
     public var cornerRadii: [Double]?
+    /// Fraction of the circular turn replaced by tangent transition curves.
+    public var cornerSmoothing: Double?
     public var contentTints: [RGBAColor]?
     public var lowerFills: [FillLayer]?
     public var lowerStrokes: [StrokeLayer]?
@@ -235,6 +238,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     public var miterLimit: Double
     public var dashArray: [Double]?
     public var dashOffset: Double?
+    public var centerDashes: Bool?
     public var evenOddFill: Bool?
     public var nonScalingStroke: Bool?
     public init(fill: RGBAColor? = nil, stroke: RGBAColor? = nil, strokeWidth: Double = 1,
@@ -258,11 +262,11 @@ public struct NodeStyle: Codable, Equatable, Sendable {
         case shadows
         case backdrops
         case strokePosition
-        case cornerRadii
+        case cornerRadii, cornerSmoothing
         case contentTints
         case lowerStrokes, fillOpacity, fillEnabled, strokeBlend, strokeOpacity, strokeEnabled
         case lowerFills, fillBlend, compositeBlend, fill, linearGradient, strokeGradient, stroke, strokeWidth, opacity, cornerRadius
-        case strokeLineCap, strokeLineJoin, miterLimit, dashArray, dashOffset, evenOddFill, nonScalingStroke
+        case strokeLineCap, strokeLineJoin, miterLimit, dashArray, dashOffset, centerDashes, evenOddFill, nonScalingStroke
     }
 
     public init(from decoder: Decoder) throws {
@@ -272,6 +276,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
         backdrops = try container.decodeIfPresent([BackdropEffect].self, forKey: .backdrops)
         strokePosition = try container.decodeIfPresent(StrokePosition.self, forKey: .strokePosition)
         cornerRadii = try container.decodeIfPresent([Double].self, forKey: .cornerRadii)
+        cornerSmoothing = try container.decodeIfPresent(Double.self, forKey: .cornerSmoothing)
         contentTints = try container.decodeIfPresent([RGBAColor].self, forKey: .contentTints)
         lowerStrokes = try container.decodeIfPresent([StrokeLayer].self, forKey: .lowerStrokes)
         fillOpacity = try container.decodeIfPresent(Double.self, forKey: .fillOpacity)
@@ -293,6 +298,7 @@ public struct NodeStyle: Codable, Equatable, Sendable {
         strokeLineJoin = try container.decodeIfPresent(StrokeLineJoin.self, forKey: .strokeLineJoin) ?? .miter
         miterLimit = try container.decodeIfPresent(Double.self, forKey: .miterLimit) ?? 10
         dashArray = try container.decodeIfPresent([Double].self, forKey: .dashArray)
+        centerDashes = try container.decodeIfPresent(Bool.self, forKey: .centerDashes)
         dashOffset = try container.decodeIfPresent(Double.self, forKey: .dashOffset)
         evenOddFill = try container.decodeIfPresent(Bool.self, forKey: .evenOddFill)
         nonScalingStroke = try container.decodeIfPresent(Bool.self, forKey: .nonScalingStroke)

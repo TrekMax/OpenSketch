@@ -13,6 +13,8 @@ struct CanvasGradient {
     @MainActor init?(session: EditorSession) {
         guard let node = session.selected, session.tool == .select, session.pathInspector == nil,
               session.pathOffset == nil, session.editable(node.id) else { return nil }
+        if let focus = session.shadowSelection,
+           session.shadowHandlesActive(nodeID: node.id, paint: .shadow(focus.slot)) { return nil }
         let current = session.gradientSelection
         let preferred = current?.nodeID == node.id ? current?.paint : nil
         let target: InspectorPaint

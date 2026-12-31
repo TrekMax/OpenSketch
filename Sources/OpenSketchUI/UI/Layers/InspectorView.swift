@@ -123,18 +123,14 @@ struct InspectorView: View {
                             .accessibilityIdentifier("inspector.pathReverse")
                     }
                 }
-                sectionTitle(L10n.text("样式"))
+                StyleSectionHeader(session: session)
                 HStack(spacing: 8) {
                     blendControl(node)
                     number(.opacity, node: node).frame(width: 82)
                 }
-                if node.kind != .group {
-                    HStack {
-                        Label(L10n.text("圆角"), systemImage: "rectangle.roundedtop")
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        number(.cornerRadius, node: node).frame(width: 82)
-                    }
+                if node.kind == .rectangle || node.kind == .frame || node.kind == .group {
+                    InspectorCornerControls(session: session, node: node)
+                        .id(node.id)
                 }
                 StyleStackInspector(session: session, node: node)
                     .id(node.id)

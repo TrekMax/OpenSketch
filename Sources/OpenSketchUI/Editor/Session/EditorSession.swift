@@ -55,6 +55,7 @@ struct PathInspectorState: Equatable {
             if newValue != pageID {
                 finishStyleDrag(cancel: true)
                 finishGradientEdit(cancel: true)
+                shadowSelection = nil
                 gradientSelection = nil
                 finishArrangementInput()
                 duplicateStep = nil
@@ -72,6 +73,9 @@ struct PathInspectorState: Equatable {
     @ObservationIgnored var gridCache: (page: DesignPage, ids: Set<UUID>, grid: LayerGrid?)?
     @ObservationIgnored var gridCopies = Set<UUID>()
     @ObservationIgnored var gridSelectionChanges: [(before: Set<UUID>, after: Set<UUID>)] = []
+    var shadowSelection: ShadowSelection? {
+        didSet { if shadowSelection != oldValue { invalidateArrangement?() } }
+    }
     var gradientSelection: GradientSelection?
     @ObservationIgnored var styleDrag: StyleDrag?
     @ObservationIgnored var gradientEdit: GradientEdit?
@@ -86,6 +90,7 @@ struct PathInspectorState: Equatable {
             if newValue != selection {
                 finishStyleDrag(cancel: true)
                 finishGradientEdit(cancel: true)
+                shadowSelection = nil
                 gradientSelection = nil
                 finishArrangementInput(cancel: true)
                 gridCache = nil
@@ -106,7 +111,15 @@ struct PathInspectorState: Equatable {
     var exportDiagnostics: [PluginDiagnostic] = []
     var tool: EditorTool = .select {
         didSet {
-            if oldValue != tool { finishArrangementInput(); finishPathOffset?(false); pathHint = tool == .pen ? .drawing : nil }
+            if oldValue != tool {
+                if shadowSelection != nil {
+                    finishStyleDrag(cancel: true)
+                    shadowSelection = nil
+                }
+                finishArrangementInput()
+                finishPathOffset?(false)
+                pathHint = tool == .pen ? .drawing : nil
+            }
         }
     }
     var zoom: CGFloat = 1
@@ -160,6 +173,9 @@ struct PathInspectorState: Equatable {
     var message: String {
         get {
             if inspectorFormulaInvalid { return L10n.text("算式无效，已保留原值") }
+            if let focus = shadowSelection, shadowHandlesActive(nodeID: focus.nodeID, paint: .shadow(focus.slot)) {
+                return L10n.text("拖动圆点调整偏移，拖动菱形调整模糊，Shift 限定方向，Esc 取消")
+            }
             return activePathHint.map { L10n.text($0.rawValue) } ?? status.text()
         }
         set { setMessage(.key(newValue)) }
@@ -550,7 +566,7 @@ struct PathInspectorState: Equatable {
     }
     // Two windows can contain separate copies of the same native file, down
     // to the document and variable UUIDs. Only this session owns the binding.
-    @ObservationIgnored private var clipboardScope = UUID()
+    @ObservationIgnored private(set) var clipboardScope = UUID()
     private struct LinkedLayers: Codable {
         var scope: UUID
         var nodes: [DesignNode]
@@ -620,6 +636,7 @@ struct PathInspectorState: Equatable {
         gridCache = nil
         paintMemory = InspectorPaintMemory()
         clipboardScope = UUID()
+        shadowSelection = nil
         gradientSelection = nil
         editValidation = nil; sketchReport = ""; svgImportDiagnostics = []; svgImportPluginDiagnostics = []; exportDiagnostics = []; document = d; history = DocumentHistory(document: d); pageID = d.pages[0].id; selectedPageIDs = [pageID]; selection = []; self.url = url; importedSourceURL = nil; pan = CGPoint(x: 60, y: 60); zoom = 1 }
     static func exampleDocument() throws -> DesignDocument {

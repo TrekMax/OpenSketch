@@ -67,7 +67,10 @@ public enum SceneGeometry {
                 if let clip = node.clip, !cgPath(for: clip.path).contains(local) { continue }
                 let bounds = CGRect(origin: .zero, size: node.frame.size)
                 // A frame clips its contents, not its own outside borders.
-                let inside = bounds.contains(local)
+                let inside: Bool
+                if (node.kind == .frame || node.kind == .group) && node.style.hasRoundedCorners {
+                    inside = bounds.contains(local) && rectanglePath(bounds, style: node.style).contains(local)
+                } else { inside = bounds.contains(local) }
                 if !node.children.isEmpty, inside || node.kind != .frame || !node.clipsContent,
                    let child = hit(in: node.children, parentPoint: local) { return child }
                 if node.kind != .path && !inside, !mayHitBorder(local, of: node, in: bounds) { continue }
@@ -144,7 +147,7 @@ public enum SceneGeometry {
     }
 
     public static func strokeOutline(_ path: CGPath, style: NodeStyle) -> CGPath {
-        let dashed = style.dashArray.map { path.copy(dashingWithPhase: style.dashOffset ?? 0, lengths: $0.map { CGFloat($0) }) } ?? path
+        let dashed = dashedPath(path, style: style)
         let cap: CGLineCap = switch style.strokeLineCap { case .butt: .butt; case .round: .round; case .square: .square }
         let join: CGLineJoin = switch style.strokeLineJoin { case .miter: .miter; case .round: .round; case .bevel: .bevel }
         let position = style.strokePosition ?? .center

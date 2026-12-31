@@ -13,7 +13,7 @@ extension EditorSession {
         return nodes
     }
 
-    private func applyingStyles(_ ids: Set<UUID>, _ body: (inout DesignNode) -> Void) -> DesignPage {
+    func applyingStyles(_ ids: Set<UUID>, _ body: (inout DesignNode) -> Void) -> DesignPage {
         var result = page
         let branches = Set(ids.flatMap { ancestors(of: $0).map(\.id) })
         func edit(_ nodes: inout [DesignNode]) {

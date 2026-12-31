@@ -38,6 +38,8 @@ extension CanvasView {
             addCursorRect(visibleRect, cursor: .dragCopy)
         } else if let pointer = pathCursor {
             addCursorRect(visibleRect, cursor: pointer.cursor)
+        } else if let drag = shadowDrag {
+            addCursorRect(visibleRect, cursor: drag.handle == .offset ? .closedHand : drag.axis.blurCursor)
         } else if draggingGradient {
             addCursorRect(visibleRect, cursor: .crosshair)
         } else if let cursor = resizing?.cursor ?? transformCursor ?? spacingCursor ?? arrangementCursor {

@@ -361,6 +361,9 @@ public enum DocumentCodec {
             }
             try color(style.fill); try color(style.stroke)
             try gradient(style.linearGradient); try gradient(style.strokeGradient)
+            if let smoothing = style.cornerSmoothing {
+                try number(smoothing, in: 0...1, field: "cornerSmoothing")
+            }
             if let radii = style.cornerRadii {
                 guard radii.count == 4 else { throw DocumentCodecError.invalidContent("cornerRadii") }
                 for radius in radii { try number(radius, in: 0...1e7, field: "cornerRadii") }

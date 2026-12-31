@@ -119,6 +119,7 @@ extension EditorSession {
 
     func resetPaintOrder(_ id: UUID) {
         paintMemory.modes[id] = nil
+        shadowSelection = nil
         gradientSelection = nil
     }
 }

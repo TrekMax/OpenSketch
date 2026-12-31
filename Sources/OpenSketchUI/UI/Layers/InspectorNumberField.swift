@@ -90,6 +90,7 @@ struct InspectorNumberField: NSViewRepresentable {
         case .strokeWidth: scrubLabel.symbol = "lineweight"
         default: scrubLabel.symbol = nil
         }
+        scrubLabel.cornerIndex = property.cornerIndex
         scrubLabel.stringValue = property.label
         field.setAccessibilityIdentifier(property.identifier)
         field.setAccessibilityLabel(property.title)
@@ -258,7 +259,21 @@ struct InspectorNumberField: NSViewRepresentable {
         }
     }
     private var icon: NSImage?
+    var cornerIndex: Int? { didSet { if cornerIndex != oldValue { needsDisplay = true } } }
     override func draw(_ dirtyRect: NSRect) {
+        if let cornerIndex {
+            let dx: CGFloat = cornerIndex == 0 || cornerIndex == 3 ? 4 : -4
+            let dy: CGFloat = (cornerIndex < 2) == isFlipped ? 4 : -4
+            let corner = CGPoint(x: bounds.midX - dx, y: bounds.midY - dy)
+            let arc = NSBezierPath()
+            arc.move(to: CGPoint(x: corner.x, y: bounds.midY + dy))
+            arc.appendArc(from: corner, to: CGPoint(x: bounds.midX + dx, y: corner.y), radius: 7)
+            arc.lineWidth = 1.2
+            arc.lineCapStyle = .round
+            NSColor.secondaryLabelColor.setStroke()
+            arc.stroke()
+            return
+        }
         guard let icon else { super.draw(dirtyRect); return }
         let origin = NSPoint(x: bounds.midX - icon.size.width / 2, y: bounds.midY - icon.size.height / 2)
         icon.draw(in: NSRect(origin: origin, size: icon.size), from: .zero, operation: .sourceOver,

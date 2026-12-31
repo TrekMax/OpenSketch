@@ -33,7 +33,15 @@ import OpenSketchCore
             let marker = leaf ? " data-opensketch-paints=\"\(paintCount)\"" : ""
             let children = nodes(node.children, parent: .identity)
             let clipID = "clip-\(node.id.uuidString)"
-            let clip = node.clipsContent ? "<defs><clipPath id=\"\(clipID)\"><rect width=\"\(number(node.frame.width))\" height=\"\(number(node.frame.height))\"/></clipPath></defs>" : ""
+            var clip = ""
+            if node.clipsContent {
+                let rect = CGRect(origin: .zero, size: node.frame.size)
+                let outline = SceneGeometry.rectanglePath(rect, style: node.style)
+                let shape = node.style.cornerRadius > 0 || node.style.cornerRadii != nil
+                    ? "<path d=\"\(path(NodeClip.vectorPath(outline)))\"/>"
+                    : "<rect width=\"\(number(rect.width))\" height=\"\(number(rect.height))\"/>"
+                clip = "<defs><clipPath id=\"\(clipID)\">\(shape)</clipPath></defs>"
+            }
             let content = node.clipsContent ? "<g clip-path=\"url(#\(clipID))\">\(children)</g>" : children
             let filter = node.filter == nil ? "" : " filter=\"url(#filter-\(node.id.uuidString))\""
             let nodeClipID = "node-clip-\(node.id.uuidString)"
@@ -90,10 +98,18 @@ import OpenSketchCore
     private static func paintedShape(_ node: DesignNode) -> String {
         guard let shape = shape(for: node), let split = shape.firstIndex(of: " ") else { return "" }
         if node.image != nil {
-            guard node.style.hasVisibleFill || node.style.hasVisibleStroke else { return shape }
+            var bitmap = shape
+            if node.style.hasRoundedCorners && node.kind == .rectangle {
+                let id = "bitmap-clip-\(node.id.uuidString)"
+                let rect = CGRect(origin: .zero, size: node.frame.size)
+                let outline = SceneGeometry.rectanglePath(rect, style: node.style)
+                bitmap = "<defs><clipPath id=\"\(id)\"><path d=\"\(path(NodeClip.vectorPath(outline)))\"/></clipPath></defs>"
+                    + "<g clip-path=\"url(#\(id))\">\(shape)</g>"
+            }
+            guard node.style.hasVisibleFill || node.style.hasVisibleStroke else { return bitmap }
             var overlay = node
             overlay.image = nil
-            return shape + paintedShape(overlay)
+            return bitmap + paintedShape(overlay)
         }
         func styled(_ paint: DesignNode, prefix: String, strokePrefix: String = "stroke-gradient-") -> String {
             let attributes = style(for: paint, gradientPrefix: prefix, strokePrefix: strokePrefix)
@@ -109,7 +125,7 @@ import OpenSketchCore
         paint.style.topFill = node.style.fillEnabled == false ? nil : node.style.topFill
         let borders = node.style.strokes
         // Keep a single editable SVG element when both paints share its compositing mode.
-        if borders.count == 1, let stroke = borders.first, stroke.enabled, stroke.position == .center,
+        if borders.count == 1, let stroke = borders.first, stroke.enabled, stroke.position == .center, stroke.centerDashes != true,
            stroke.blend == (paint.style.fillBlend ?? .normal) {
             paint.style.topStroke = stroke
             return output + styled(paint, prefix: "gradient-")
@@ -119,7 +135,7 @@ import OpenSketchCore
         for (index, border) in borders.enumerated() where border.enabled {
             let prefix = index < (node.style.lowerStrokes?.count ?? 0) ? "border-\(index)-" : "stroke-gradient-"
             paint.style.topStroke = border
-            if border.position == .center {
+            if border.position == .center && border.centerDashes != true {
                 output += styled(paint, prefix: "gradient-", strokePrefix: prefix)
             } else if border.width > 0 {
                 output += strokeBand(paint, border: border, prefix: prefix)
@@ -153,7 +169,7 @@ import OpenSketchCore
         }
         switch node.kind {
         case .rectangle, .frame, .group:
-            if node.style.cornerRadii != nil {
+            if node.style.cornerRadii != nil || (node.style.cornerSmoothing ?? 0) > 0 {
                 let geometry = SceneGeometry.rectanglePath(rect, style: node.style)
                 return "<path d=\"\(path(NodeClip.vectorPath(geometry)))\"/>"
             }
