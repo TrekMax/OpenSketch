@@ -111,6 +111,10 @@ extension EditorSession {
             guard $0.selection == selected else { return }
             $0.tidySelection()
         }
+        _ = add(L10n.text("创建网格"), "layer.grid", "square.grid.3x3", enabled: selected == selection && canMakeGrid) {
+            guard $0.selection == selected else { return }
+            $0.makeGrid()
+        }
         let transforms = submenu(L10n.text("变换"), "layer.transform", "crop.rotate")
         let canTransform = canPerformInspectorTransform(selection: selected)
         for action in InspectorTransformAction.allCases {

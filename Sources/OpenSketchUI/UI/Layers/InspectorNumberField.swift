@@ -60,7 +60,7 @@ struct InspectorNumberField: NSViewRepresentable {
     override var intrinsicContentSize: NSSize { NSSize(width: 100, height: 26) }
     override func layout() {
         super.layout()
-        let compact = bounds.width < 94 && property.label.count == 1
+        let compact = scrubLabel.symbol != nil || (bounds.width < 94 && property.label.count == 1)
         let labelWidth: CGFloat = compact ? 13 : property.label.count > 1 ? 30 : 18
         let inset: CGFloat = compact ? 5 : 7
         let fieldX = inset + labelWidth + (compact ? 1 : 2)
@@ -85,6 +85,11 @@ struct InspectorNumberField: NSViewRepresentable {
         field.isEditable = editable; field.isSelectable = true
         field.textColor = editable ? .labelColor : .secondaryLabelColor
         scrubLabel.isScrubbable = editable
+        switch property {
+        case .cornerRadius: scrubLabel.symbol = "square"
+        case .strokeWidth: scrubLabel.symbol = "lineweight"
+        default: scrubLabel.symbol = nil
+        }
         scrubLabel.stringValue = property.label
         field.setAccessibilityIdentifier(property.identifier)
         field.setAccessibilityLabel(property.title)
@@ -242,6 +247,23 @@ struct InspectorNumberField: NSViewRepresentable {
 @MainActor final class InspectorScrubLabel: NSTextField {
     weak var owner: InspectorNumberControl?
     var isScrubbable = true
+    var symbol: String? {
+        didSet {
+            guard symbol != oldValue else { return }
+            let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .regular)
+                .applying(.init(hierarchicalColor: NSColor.secondaryLabelColor))
+            icon = symbol.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }?
+                .withSymbolConfiguration(config)
+            needsDisplay = true
+        }
+    }
+    private var icon: NSImage?
+    override func draw(_ dirtyRect: NSRect) {
+        guard let icon else { super.draw(dirtyRect); return }
+        let origin = NSPoint(x: bounds.midX - icon.size.width / 2, y: bounds.midY - icon.size.height / 2)
+        icon.draw(in: NSRect(origin: origin, size: icon.size), from: .zero, operation: .sourceOver,
+                  fraction: 1, respectFlipped: true, hints: nil)
+    }
     private var origin: CGFloat?
     private var token: UUID?
     override var acceptsFirstResponder: Bool { isScrubbable }

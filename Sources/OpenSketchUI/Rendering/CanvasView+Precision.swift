@@ -5,6 +5,7 @@ enum PrecisionInput {
     case marquee(origin: CGPoint, rect: CGRect?, initial: Set<UUID>, extending: Bool)
     case nudge(CanvasNudge)
     case spacing(origin: CGPoint, handle: SmartLayout.Handle)
+    case arrangement(CanvasArrangementDrag)
 }
 
 extension CanvasView {
@@ -44,6 +45,12 @@ extension CanvasView {
         switch active {
         case let .marquee(_, _, initial, _): if cancel { session.selection = initial }
         case .nudge(let input): input.finish(in: session, cancel: cancel)
+        case .arrangement(let drag):
+            switch drag.handle {
+            case .reorder: session.endReorderDrag(cancel: cancel)
+            case .grid: session.endGridDrag(cancel: cancel)
+            }
+            window?.invalidateCursorRects(for: self)
         case .spacing:
             session.endSpacingDrag(cancel: cancel)
             window?.invalidateCursorRects(for: self)

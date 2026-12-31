@@ -10,6 +10,11 @@ struct InspectorSpacingControls: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            ForEach(LayerAxis.allCases, id: \.rawValue) { axis in
+                if layout.supports(axis) {
+                    spacingField(axis)
+                }
+            }
             Button {
                 session.previewTidy(false)
                 session.tidySelection()
@@ -35,12 +40,6 @@ struct InspectorSpacingControls: View {
             }
             .onDisappear {
                 if previewing { session.previewTidy(false) }
-            }
-
-            ForEach(LayerAxis.allCases, id: \.rawValue) { axis in
-                if layout.supports(axis) {
-                    spacingField(axis)
-                }
             }
         }
     }
@@ -107,6 +106,6 @@ private struct SpacingField: NSViewRepresentable {
         field.placeholderString = input.placeholder
         let description = value == nil ? L10n.text("间距不一致，增减和百分比以平均间距为准") : title
         field.toolTip = description + "\n" + InspectorNudge.help
-        if field.currentEditor() == nil { field.stringValue = value == nil ? "" : input.display }
+        if !context.coordinator.hasDraft { field.stringValue = value == nil ? "" : input.display }
     }
 }

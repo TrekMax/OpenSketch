@@ -37,6 +37,7 @@ struct CanvasHost: NSViewRepresentable {
     private(set) var filters = FilterRenderer.Cache()
     var precision: PrecisionInput?
     var spacingHover: SmartLayout.Handle?
+    var arrangementHover: CanvasArrangementHandle?
     var zoomTool: CanvasZoomTool?
     let liveZoom = CanvasLiveZoom()
     let zoomPyramid = CanvasZoomPyramid()
@@ -264,8 +265,13 @@ struct CanvasHost: NSViewRepresentable {
             guard let box = session.multipleSelectionBox else { needsDisplay = true; return }
             damage = damage.union(box.rect.applying(box.world))
         }
-        let rect = damage.applying(CGAffineTransform(translationX: state.pan.x, y: state.pan.y)
+        var rect = damage.applying(CGAffineTransform(translationX: state.pan.x, y: state.pan.y)
             .scaledBy(x: state.zoom, y: state.zoom))
+        if canHover, !session.selection.isEmpty {
+            // Redraw both the old and the new grid control outside the artwork.
+            rect.size.width += Self.gridHandleOffset + 2
+            rect.size.height += Self.gridHandleOffset
+        }
         setNeedsDisplay(rect.insetBy(dx: -10, dy: -24))
     }
 
@@ -413,7 +419,9 @@ struct CanvasHost: NSViewRepresentable {
         if showsPixelGrid { drawPixelGrid(in: c) }
         if canHover { hover?.draw(in: c, zoom: session.zoom) }
         let draft = textID.flatMap { CanvasRenderer.selectionGeometry(id: $0, page: textPreview ?? key.page) }
-        if let box = selectionBox(geometry: draft) {
+        var draftBounds: CGRect?
+        if !session.gridDragActive, let box = selectionBox(geometry: draft) {
+            if draft != nil { draftBounds = box.rect.applying(box.world) }
             c.saveGState()
             for clip in box.clips { c.addPath(clip); c.clip() }
             c.setStrokeColor(EditorPalette.accent.cgColor)
@@ -423,7 +431,7 @@ struct CanvasHost: NSViewRepresentable {
             c.strokePath()
             drawTransformHandles(box, in: c)
             c.restoreGState()
-        } else {
+        } else if !session.gridDragActive {
             for id in session.selection {
                 if offsetPreview != nil || pathEdit?.ids.contains(id) == true || (pen != nil && id == creation) { continue }
                 guard let geometry = CanvasRenderer.selectionGeometry(id: id, page: textPreview ?? key.page) else { continue }
@@ -443,7 +451,7 @@ struct CanvasHost: NSViewRepresentable {
         if let offsetPreview { offsetPreview.draw(in: c, zoom: session.zoom) }
         else { drawPathEditingOverlay(in: c) }
         c.restoreGState()
-        drawArrangement(in: c)
+        drawArrangement(in: c, draftBounds: draftBounds)
         titles.draw(in: self, dirty: dirtyRect)
         if canHover { (measurement ?? hover?.offsets)?.draw(in: self, context: c) }
         moveMeasurement?.draw(in: self, context: c)
@@ -529,6 +537,10 @@ struct CanvasHost: NSViewRepresentable {
                 beginSpacingDrag(at: p, handle: handle)
                 return
             }
+            if event.clickCount == 1, let handle = arrangementHit(at: p, flags: event.modifierFlags) {
+                beginArrangementDrag(at: p, handle: handle)
+                return
+            }
             if let (hit, target) = canvasHit(at: p, modifiers: event.modifierFlags) {
                 let move = CanvasLayerMove(session: session, hit: hit)
                 if event.modifierFlags.contains(.shift), !event.modifierFlags.contains(.option) {
@@ -576,7 +588,7 @@ struct CanvasHost: NSViewRepresentable {
             dragPath(to: p, flags: event.modifierFlags)
             return
         }
-        if updateSpacingDrag(to: p) || updateMarquee(to: p) { return }
+        if updateSpacingDrag(to: p) || updateArrangementDrag(to: p) || updateMarquee(to: p) { return }
         guard let start else { return }
         if let id = creation { session.document.updateNode(id: id) { $0.frame = CGRect(x: min(start.x,p.x), y: min(start.y,p.y), width: max(1,abs(p.x-start.x)), height: max(1,abs(p.y-start.y))) } }
         else if resizing != nil {

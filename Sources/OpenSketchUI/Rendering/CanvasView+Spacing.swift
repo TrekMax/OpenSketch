@@ -32,6 +32,10 @@ extension CanvasView {
             precision = nil
             window?.invalidateCursorRects(for: self)
         }
+        if case .arrangement = precision, !session.reorderDragActive, !session.gridDragActive {
+            precision = nil
+            window?.invalidateCursorRects(for: self)
+        }
         needsDisplay = true
     }
 
@@ -92,11 +96,19 @@ extension CanvasView {
         return true
     }
 
-    func drawArrangement(in c: CGContext) {
-        guard canHover || session.spacingDragActive else { return }
+    func drawArrangement(in c: CGContext, draftBounds: CGRect? = nil) {
+        guard canHover || session.spacingDragActive || session.reorderDragActive || session.gridDragActive || draftBounds != nil else { return }
         let transform = screenTransform
         c.saveGState()
         defer { c.restoreGState() }
+        if let draftBounds {
+            // Keep the same visible handles on an inline text draft as after
+            // committing. Like resize handles, these never intercept text input.
+            if session.tool == .select, session.gridSourceBounds != nil {
+                drawGridHandle(in: c, center: gridCenter(draftBounds).applying(transform), active: false)
+            }
+            return
+        }
         if !session.tidyPreview.isEmpty {
             let accent = EditorPalette.accent
             c.setFillColor(accent.withAlphaComponent(0.13).cgColor)
@@ -112,6 +124,10 @@ extension CanvasView {
 
         let active = activeSpacingHandle
         let color = NSColor(srgbRed: 0.86, green: 0.13, blue: 0.32, alpha: 1)
+        if !session.spacingDragActive {
+            drawArrangementHandles(in: c, color: color)
+            if case .arrangement = precision { return }
+        }
         var label: (SmartLayout.Handle, CGPoint)?
         for handle in spacingHandles {
             let horizontal = handle.axis == .horizontal

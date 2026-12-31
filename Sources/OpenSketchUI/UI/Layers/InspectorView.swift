@@ -85,7 +85,8 @@ struct InspectorView: View {
                     .textFieldStyle(.plain).font(.system(size: 12, weight: .semibold))
                     .padding(.vertical, 4).accessibilityIdentifier("inspector.name")
             } else {
-                Text(L10n.text("检查器")).font(.system(size: 12, weight: .semibold)).padding(.vertical, 4)
+                Text(session.selection.isEmpty ? L10n.text("检查器") : L10n.format("已选择 %d 个图层", session.selection.count))
+                    .font(.system(size: 12, weight: .semibold)).padding(.vertical, 4)
             }
             LayerActionsView(session: session)
             if session.pathInspector == nil, let id = session.inspectorTransformID {
@@ -107,6 +108,7 @@ struct InspectorView: View {
                 }
                 if node.kind == .frame {
                     Toggle(L10n.text("裁剪内容"), isOn: Binding(get: { node.clipsContent }, set: { value in session.update(node.id) { $0.clipsContent = value } }))
+                        .toggleStyle(InspectorPaintSwitch())
                         .accessibilityIdentifier("inspector.clip")
                 }
                 if node.kind == .frame || node.kind == .group {
@@ -123,9 +125,16 @@ struct InspectorView: View {
                 }
                 sectionTitle(L10n.text("样式"))
                 HStack(spacing: 8) {
-                    number(.opacity, node: node)
-                    if node.kind != .group { number(.cornerRadius, node: node) }
-                    else { Color.clear.frame(maxWidth: .infinity).frame(height: 26) }
+                    blendControl(node)
+                    number(.opacity, node: node).frame(width: 82)
+                }
+                if node.kind != .group {
+                    HStack {
+                        Label(L10n.text("圆角"), systemImage: "rectangle.roundedtop")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        number(.cornerRadius, node: node).frame(width: 82)
+                    }
                 }
                 if node.kind != .group || node.style.fill != nil || node.style.fillPattern != nil || node.style.lowerFills != nil || node.style.linearGradient != nil {
                     paintSection(node: node, stroke: false)
@@ -161,9 +170,12 @@ struct InspectorView: View {
                     Text(L10n.text("图层或祖先已锁定 / 隐藏")).foregroundStyle(.secondary)
                 }
                 SVGEffectsInspector(session: session, node: node)
-            } else {
-                Text(session.selection.isEmpty ? L10n.text("选择图层以编辑属性") : L10n.format("已选择 %d 个图层", session.selection.count))
-                    .foregroundStyle(.secondary).padding(.top, 8)
+            } else if let nodes = session.styleSelection {
+                MultiStyleMetrics(session: session, nodes: nodes)
+                MultiPaintControls(session: session, nodes: nodes, stroke: false)
+                MultiPaintControls(session: session, nodes: nodes, stroke: true)
+            } else if session.selection.isEmpty {
+                Text(L10n.text("选择图层以编辑属性")).foregroundStyle(.secondary).padding(.top, 8)
             }
         }
         .font(.system(size: 11)).controlSize(.small)
@@ -176,6 +188,7 @@ struct InspectorView: View {
             set: { enabled in
                 session.update(node.id) { $0.stackLayout = enabled ? (node.stackLayout ?? StackLayout()) : nil }
             }))
+            .toggleStyle(InspectorPaintSwitch())
             .accessibilityIdentifier("inspector.stackEnabled")
         if let layout = node.stackLayout {
             Picker(L10n.text("方向"), selection: Binding(get: { layout.axis }, set: { value in session.update(node.id) { $0.stackLayout?.axis = value } })) {
@@ -201,6 +214,7 @@ struct InspectorView: View {
                     $0.stackLayout?.wraps = enabled
                     if enabled && layout.sizing == .fit { $0.stackLayout?.sizing = .fixed }
                 }}))
+                .toggleStyle(InspectorPaintSwitch())
                 .accessibilityIdentifier("inspector.stackWrap")
             if layout.wraps == true {
                 HStack {
@@ -252,13 +266,11 @@ struct InspectorView: View {
         let layers = node.style.lowerFills ?? []
         ForEach(layers.indices.reversed(), id: \.self) { i in
             HStack {
-                if let color = layers[i].color {
-                    ColorPicker(L10n.format("下层填充 %d", i + 1), selection: Binding(
-                        get: { Color(nsColor: color.nsColor) },
-                        set: { value in session.update(node.id) { current in
-                            guard current.style.lowerFills?.indices.contains(i) == true else { return }
-                            current.style.lowerFills?[i].color = RGBAColor(NSColor(value))
-                        }}))
+                if layers[i].color != nil {
+                    let source = InspectorColorSource(session: session, nodeID: node.id, paint: .lower(i),
+                                                      title: L10n.format("下层填充 %d", i + 1))
+                    InspectorColorWell(source: source)
+                    Text("#" + source.color.inspectorHex).monospacedDigit()
                 } else if let pattern = layers[i].pattern {
                     patternControls(pattern) { value in
                         session.update(node.id) { current in
@@ -295,13 +307,6 @@ struct InspectorView: View {
                 } label: { Image(systemName: "minus") }.help(L10n.text("移除填充"))
             }
         }
-        Button(L10n.text("添加下层填充")) {
-            session.update(node.id) { current in
-                var layers = current.style.lowerFills ?? []
-                layers.append(FillLayer(color: .white))
-                current.style.lowerFills = layers
-            }
-        }.disabled(layers.count >= 63)
     }
 
     private func patternControls(_ pattern: ImagePattern, update: @escaping (ImagePattern) -> Void) -> some View {
@@ -334,49 +339,97 @@ struct InspectorView: View {
         }
     }
 
+    private func blendControl(_ node: DesignNode) -> some View {
+        InspectorBlendMenu(mode: node.style.compositeBlend ?? .normal) { mode in
+            session.update(node.id) { $0.style.compositeBlend = mode == .normal ? nil : mode }
+        }
+        .accessibilityIdentifier("inspector.blend")
+    }
+
     private func paintSection(node: DesignNode, stroke: Bool) -> some View {
         let title = stroke ? L10n.text("边框") : L10n.text("填充")
-        let color = stroke ? node.style.stroke : node.style.fill
-        let identifier = stroke ? "stroke" : "fill"
-        return VStack(alignment: .leading, spacing: 8) {
+        let source = InspectorColorSource(session: session, nodeID: node.id, paint: stroke ? .stroke : .fill,
+                                          title: L10n.text(stroke ? "描边颜色" : "填充颜色"))
+        let gradient = stroke ? node.style.strokeGradient : node.style.linearGradient
+        let pattern = stroke ? nil : node.style.fillPattern
+        let active = source.paint.color(in: node.style) != nil || gradient != nil || pattern != nil
+        let toggle = Toggle(isOn: Binding(get: { active }, set: { value in
+            session.setPaintEnabled(value, stroke: stroke, nodeID: node.id)
+        })) { EmptyView() }
+            .toggleStyle(InspectorPaintSwitch()).accessibilityLabel(title)
+            .accessibilityIdentifier(source.paint.identifier + "Enabled")
+        return VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text(title).fontWeight(.medium).foregroundStyle(.secondary)
                 Spacer()
-                Toggle(title, isOn: Binding(get: { color != nil || (stroke ? node.style.strokeGradient != nil : node.style.linearGradient != nil || node.style.fillPattern != nil) }, set: { enabled in
-                    session.update(node.id) {
-                        if stroke { $0.style.stroke = enabled ? .black : nil; if !enabled {$0.style.strokeGradient=nil} }
-                        else { $0.style.fill = enabled ? .white : nil; if !enabled { $0.style.linearGradient = nil; $0.style.fillPattern = nil } }
+                if !active { toggle }
+                if stroke && active {
+                    strokeOptions(node)
+                } else if !stroke {
+                    Button {
+                        if !active { session.setPaintEnabled(true, stroke: false, nodeID: node.id) }
+                        else {
+                            session.update(node.id) { current in
+                                var layers = current.style.lowerFills ?? []
+                                layers.append(FillLayer(color: .white))
+                                current.style.lowerFills = layers
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "plus").frame(width: 16, height: 16)
+                            .background(Color(nsColor: EditorPalette.inspectorControl), in: Circle())
                     }
-                }))
-                .labelsHidden().toggleStyle(.switch)
-                .accessibilityIdentifier("inspector.\(identifier)Enabled")
-            }.padding(.top, 8)
-            if !stroke, let pattern = node.style.fillPattern {
-                patternControls(pattern) { value in session.update(node.id) { $0.style.fillPattern = value } }
-            } else if let color {
-                ColorPicker(stroke ? L10n.text("描边颜色") : L10n.text("填充颜色"), selection: Binding(get: { Color(nsColor: color.nsColor) }, set: { value in
-                    session.update(node.id) {
-                        if stroke { $0.style.stroke = RGBAColor(NSColor(value)) }
-                        else { $0.style.fill = RGBAColor(NSColor(value)) }
-                    }
-                }))
-                .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(Color(nsColor: EditorPalette.inspectorControl), in: RoundedRectangle(cornerRadius: 6))
-                .accessibilityIdentifier("inspector.\(identifier)")
-            }
-            if stroke { number(.strokeWidth, node: node) }
-            if stroke, color != nil {
-                Picker(L10n.text("线帽"), selection: Binding(get: { node.style.strokeLineCap }, set: { value in session.update(node.id) { $0.style.strokeLineCap = value } })) {
-                    Text(L10n.text("平头")).tag(StrokeLineCap.butt)
-                    Text(L10n.text("圆头")).tag(StrokeLineCap.round)
-                    Text(L10n.text("方头")).tag(StrokeLineCap.square)
+                    .buttonStyle(.plain).help(L10n.text(active ? "添加下层填充" : "填充"))
+                    .disabled(active && (node.style.lowerFills?.count ?? 0) >= 63)
                 }
-                Picker(L10n.text("连接"), selection: Binding(get: { node.style.strokeLineJoin }, set: { value in session.update(node.id) { $0.style.strokeLineJoin = value } })) {
-                    Text(L10n.text("尖角")).tag(StrokeLineJoin.miter)
-                    Text(L10n.text("圆角")).tag(StrokeLineJoin.round)
-                    Text(L10n.text("斜角")).tag(StrokeLineJoin.bevel)
+            }.frame(height: 18).padding(.top, 5)
+            if active {
+                HStack(spacing: 6) {
+                    toggle
+                    if pattern != nil { Text(L10n.text("图案")) }
+                    else if gradient != nil { Text(L10n.text("线性渐变")) }
+                    else {
+                        InspectorColorWell(source: source)
+                        if !stroke { PaintColorFields(source: source) }
+                    }
+                    if stroke {
+                        positionControl(node)
+                        number(.strokeWidth, node: node).frame(width: 74)
+                    }
+                }
+                if let pattern {
+                    patternControls(pattern) { value in session.update(node.id) { $0.style.fillPattern = value } }
                 }
             }
         }
+    }
+
+    private func positionControl(_ node: DesignNode) -> some View {
+        let names = ["居中", "内侧", "外侧"]
+        let position = node.style.strokePosition ?? .center
+        return Menu {
+            ForEach(names.indices, id: \.self) { i in
+                Button(L10n.text(names[i])) { session.update(node.id) { $0.style.strokePosition = StrokePosition(rawValue: i) } }
+            }
+        } label: {
+            Text(L10n.text(names[position.rawValue])).lineLimit(1).minimumScaleFactor(0.85).frame(maxWidth: .infinity)
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).modifier(PaintFieldSurface())
+        .accessibilityIdentifier("inspector.strokePosition")
+    }
+
+    private func strokeOptions(_ node: DesignNode) -> some View {
+        Menu {
+            Picker(L10n.text("线帽"), selection: Binding(get: { node.style.strokeLineCap }, set: { value in session.update(node.id) { $0.style.strokeLineCap = value } })) {
+                Text(L10n.text("平头")).tag(StrokeLineCap.butt)
+                Text(L10n.text("圆头")).tag(StrokeLineCap.round)
+                Text(L10n.text("方头")).tag(StrokeLineCap.square)
+            }
+            Picker(L10n.text("连接"), selection: Binding(get: { node.style.strokeLineJoin }, set: { value in session.update(node.id) { $0.style.strokeLineJoin = value } })) {
+                Text(L10n.text("尖角")).tag(StrokeLineJoin.miter)
+                Text(L10n.text("圆角")).tag(StrokeLineJoin.round)
+                Text(L10n.text("斜角")).tag(StrokeLineJoin.bevel)
+            }
+        } label: { Image(systemName: "slider.horizontal.3") }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(L10n.text("边框选项"))
     }
 }

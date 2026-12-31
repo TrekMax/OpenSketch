@@ -52,6 +52,8 @@ struct InspectorExpressionField: NSViewRepresentable {
     var secondary: InspectorExpressionField?
     private let property: PathNumber?
     private var initial: String?
+    // AppKit can keep a field editor attached after Return commits a draft.
+    var hasDraft: Bool { initial != nil }
 
     init(property: PathNumber? = nil) { self.property = property }
 
@@ -98,7 +100,8 @@ struct InspectorExpressionField: NSViewRepresentable {
         if initial == nil || text == initial { return current }
         // A mixed radius has no single baseline for a relative operation.
         let relative = text.first.map { "+*/＋＊／".contains($0) } == true || text.hasPrefix("-=") || text.hasPrefix("－＝")
-        if current == nil && (relative || text.contains("%") || text.contains("％")) { return nil }
+        let percentNeedsValue = secondary?.percentBase == nil && (text.contains("%") || text.contains("％"))
+        if current == nil && (relative || percentNeedsValue) { return nil }
         return InspectorExpression.evaluate(text, current: current ?? 0,
                                              percentBase: secondary?.percentBase ?? current ?? 0,
                                              variables: variables(in: session),

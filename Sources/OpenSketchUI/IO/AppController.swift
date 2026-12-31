@@ -192,10 +192,10 @@ import OpenSketchCore
             if command == .scissors { menuItem.state = session.pathInspector?.scissors == true ? .on : .off }
             return canPerformPathCommand(command, focusedWindow: focusedWindow)
         }
-        if menuItem.action == #selector(performTidy(_:)) {
+        if menuItem.action == #selector(performTidy(_:)) || menuItem.action == #selector(performGrid(_:)) {
             let target = focusedWindow ?? window
             return !isSettingsWindow(target) && (window == nil || target === window)
-                && !(target?.firstResponder is NSTextView) && session.smartLayout != nil
+                && !(target?.firstResponder is NSTextView) && (menuItem.action == #selector(performGrid(_:)) ? session.canMakeGrid : session.smartLayout != nil)
         }
         if menuItem.action == #selector(performLayerCommand(_:)) {
             let target = focusedWindow ?? window

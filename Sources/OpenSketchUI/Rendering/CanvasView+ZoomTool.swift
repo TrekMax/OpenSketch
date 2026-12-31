@@ -38,7 +38,7 @@ extension CanvasView {
             addCursorRect(visibleRect, cursor: .dragCopy)
         } else if let pointer = pathCursor {
             addCursorRect(visibleRect, cursor: pointer.cursor)
-        } else if let cursor = resizing?.cursor ?? transformCursor ?? spacingCursor {
+        } else if let cursor = resizing?.cursor ?? transformCursor ?? spacingCursor ?? arrangementCursor {
             addCursorRect(visibleRect, cursor: cursor)
         }
     }

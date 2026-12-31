@@ -89,8 +89,9 @@ extension CanvasView {
 
     func clearHover() {
         transformCursor = nil
-        if spacingHover != nil {
+        if spacingHover != nil || arrangementHover != nil {
             spacingHover = nil
+            arrangementHover = nil
             window?.invalidateCursorRects(for: self)
             needsDisplay = true
         }
@@ -134,7 +135,8 @@ extension CanvasView {
             return
         }
         transformCursor = nil
-        if updateSpacingHover(at: point, flags: event.modifierFlags) { return }
+        if updateSpacingHover(at: point, flags: event.modifierFlags)
+            || updateArrangementHover(at: point, flags: event.modifierFlags) { return }
         guard let (hit, target) = canvasHit(at: point, modifiers: event.modifierFlags) else { clearHover(); return }
         let direct = compare && event.modifierFlags.contains(.command)
         var id = target

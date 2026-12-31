@@ -24,8 +24,9 @@ extension NativeLayerTree {
             tree.headerView = nil
             tree.style = .plain
             tree.backgroundColor = .clear
-            tree.rowHeight = 25
-            tree.intercellSpacing = NSSize(width: 0, height: 2)
+            // Preserve the 27-point pitch while making adjacent selection edges touch.
+            tree.rowHeight = 27
+            tree.intercellSpacing = .zero
             tree.indentationPerLevel = 14
             // Expanding a deeper level must not push trailing controls outside the sidebar.
             tree.autoresizesOutlineColumn = false
@@ -280,10 +281,29 @@ extension NativeLayerTree {
 }
 
 @MainActor private final class LayerTreeSelectionRow: NSTableRowView {
+    // AppKit changes the neighbor flags without invalidating the row itself.
+    override var isPreviousRowSelected: Bool {
+        didSet { if oldValue != isPreviousRowSelected { needsDisplay = true } }
+    }
+    override var isNextRowSelected: Bool {
+        didSet { if oldValue != isNextRowSelected { needsDisplay = true } }
+    }
+    override var interiorBackgroundStyle: NSView.BackgroundStyle { isSelected ? .emphasized : .normal }
+
     override func drawSelection(in dirtyRect: NSRect) {
         guard isSelected else { return }
         let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        (dark ? NSColor.white.withAlphaComponent(0.12) : EditorPalette.accent).setFill()
-        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 0), xRadius: 7, yRadius: 7).fill()
+        let color = dark ? NSColor(srgbRed: 0.32, green: 0.31, blue: 0.87, alpha: 1) : EditorPalette.accent
+        let radius: CGFloat = 8
+        var rect = bounds.insetBy(dx: 1, dy: 0)
+        // Extend the rounded end behind each selected neighbor. Clipping to the
+        // current row leaves square joins, including across nesting levels.
+        if isPreviousRowSelected { rect.origin.y -= radius; rect.size.height += radius }
+        if isNextRowSelected { rect.size.height += radius }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSBezierPath(rect: bounds).addClip()
+        color.setFill()
+        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
     }
 }

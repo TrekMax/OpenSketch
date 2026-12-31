@@ -176,6 +176,47 @@ package struct SmartLayout {
         return setting(gap, axis: axis)
     }
 
+    /// Row-major slots are frozen at mouse-down. Nearest-slot targeting must
+    /// not hit-test the moving layers, otherwise a swap can oscillate.
+    package var reorderHandles: [(id: UUID, rect: CGRect)] {
+        guard (!supports(.horizontal) || spacing(.horizontal) != nil),
+              (!supports(.vertical) || spacing(.vertical) != nil) else { return [] }
+        return rows.flatMap { row in row.map { ($0.entry.node.id, $0.box) } }
+    }
+
+    package func reordered(from source: Int, to destination: Int) -> Self {
+        var items = rows.flatMap { $0 }
+        guard items.indices.contains(source), items.indices.contains(destination),
+              source != destination else { return self }
+        items.insert(items.remove(at: source), at: destination)
+        let horizontalGap = spacing(.horizontal) ?? 0
+        let verticalGap = spacing(.vertical) ?? 0
+        let bands = rowBounds
+        var result = self
+        var offset = 0
+        var y = bands[0].minY
+        for i in rows.indices {
+            let line = items[offset..<(offset + rows[i].count)]
+            let height = line.map(\.box.height).max() ?? 0
+            var x = bands[i].minX
+            for j in rows[i].indices {
+                var item = items[offset]
+                let slot = rows[i][j].box
+                // Single tracks retain their perpendicular centers. Grid rows
+                // reflow with the incoming layer's real width and row height.
+                item.box.origin.x = horizontal.isEmpty ? slot.midX - item.box.width / 2 : x
+                item.box.origin.y = rows.count == 1 ? slot.midY - item.box.height / 2 :
+                    y + (height - item.box.height) / 2
+                result.rows[i][j] = item
+                x += item.box.width + horizontalGap
+                offset += 1
+            }
+            y += height + verticalGap
+        }
+        result.rebuildIntervals()
+        return result
+    }
+
     func frames() throws -> [UUID: CGRect] {
         var frames: [UUID: CGRect] = [:]
         for row in rows {

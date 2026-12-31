@@ -72,20 +72,27 @@ struct AlignmentControls: View {
     let session: EditorSession
 
     var body: some View {
-        HStack(spacing: 3) {
-            ForEach(LayerCommand.alignment + LayerCommand.distribution, id: \.identifier) { command in
-                Button { session.perform(command) } label: {
-                    Image(systemName: command.symbol).frame(maxWidth: .infinity, minHeight: 22)
-                        .contentShape(Rectangle())
-                }
-                .disabled(!session.canPerform(command))
-                .help(command.title)
-                .accessibilityLabel(command.title)
-                .accessibilityIdentifier(command.identifier)
-            }
+        HStack(spacing: 1) {
+            ForEach(LayerCommand.alignment, id: \.identifier) { button($0) }
+            Circle().fill(.tertiary).frame(width: 3, height: 3).padding(.horizontal, 2)
+                .accessibilityHidden(true)
+            ForEach(LayerCommand.distribution, id: \.identifier) { button($0) }
         }
         .buttonStyle(.plain)
         .foregroundStyle(.secondary)
+    }
+
+    private func button(_ command: LayerCommand) -> some View {
+        Button { session.perform(command) } label: {
+            Image(systemName: command.symbol)
+                .font(.system(size: 12, weight: .medium))
+                .frame(maxWidth: .infinity, minHeight: 24)
+                .contentShape(Rectangle())
+        }
+        .disabled(!session.canPerform(command))
+        .help(command.title)
+        .accessibilityLabel(command.title)
+        .accessibilityIdentifier(command.identifier)
     }
 }
 
@@ -94,7 +101,12 @@ struct LayerActionsView: View {
 
     private func action(_ command: LayerCommand, iconOnly: Bool = false) -> some View {
         Button { session.perform(command) } label: {
-            if iconOnly { Image(systemName: command.symbol).frame(maxWidth: .infinity, minHeight: 22) }
+            if iconOnly {
+                Image(systemName: command.symbol)
+                    .frame(width: 24, height: 24)
+                    .background(Color(nsColor: EditorPalette.inspectorControl), in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+            }
             else { Text(command.title) }
         }
         .disabled(!session.canPerform(command))
@@ -103,29 +115,49 @@ struct LayerActionsView: View {
         .accessibilityIdentifier(command.identifier)
     }
 
+    private func menuLabel(_ title: String) -> some View {
+        HStack(spacing: 4) {
+            Text(title).lineLimit(1)
+            Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold)).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 24)
+        .background(Color(nsColor: EditorPalette.inspectorControl), in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
+            if session.pathInspector == nil { AlignmentControls(session: session) }
+            HStack(spacing: 5) {
                 action(.group, iconOnly: true)
                 action(.ungroup, iconOnly: true)
-                Spacer(minLength: 8)
-                Menu(L10n.text("层级")) {
+                Menu {
                     ForEach(LayerCommand.ordering, id: \.identifier) { action($0) }
-                }.fixedSize().help(L10n.text("调整图层前后顺序"))
+                } label: {
+                    menuLabel(L10n.text("层级"))
+                }
+                .help(L10n.text("调整图层前后顺序"))
+                Menu {
+                    ForEach(BooleanOperation.allCases, id: \.rawValue) { operation in
+                        action(.boolean(operation))
+                    }
+                    Divider()
+                    action(.booleanRestore)
+                } label: {
+                    menuLabel(L10n.text("布尔"))
+                }
+                .help(L10n.text("布尔运算"))
             }
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .foregroundStyle(.primary)
             if session.pathInspector == nil {
-                AlignmentControls(session: session)
                 if let layout = session.smartLayout {
                     InspectorSpacingControls(session: session, layout: layout)
                         .id(session.selection)
                 }
+                GridControls(session: session)
             }
-            Menu(L10n.text("布尔运算")) {
-                ForEach(BooleanOperation.allCases, id: \.rawValue) { operation in
-                    action(.boolean(operation))
-                }
-            }
-            action(.booleanRestore, iconOnly: true)
         }
         .font(.system(size: 11)).controlSize(.small)
     }

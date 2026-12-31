@@ -51,20 +51,35 @@ struct PathInspectorState: Equatable {
     @ObservationIgnored var editValidation: DocumentCodec.EditValidation?
     var history: DocumentHistory
     var pageID: UUID {
-        willSet { if newValue != pageID { endSpacingDrag(); previewTidy(false); duplicateStep = nil; finishPathOffset?(false); sidebarLayerDrag = nil; finishInspectorInput(); discardEffectDrafts() } }
+        willSet {
+            if newValue != pageID {
+                finishArrangementInput()
+                duplicateStep = nil
+                finishPathOffset?(false)
+                sidebarLayerDrag = nil
+                finishInspectorInput()
+                discardEffectDrafts()
+            }
+        }
         didSet { if oldValue != pageID { selectedPageIDs = [pageID] } }
     }
     private(set) var selectedPageIDs: Set<UUID>
     @ObservationIgnored var duplicateStep: DuplicateStep?
     @ObservationIgnored var arrangementCache: (page: DesignPage, selection: Set<UUID>, layout: SmartLayout?)?
+    @ObservationIgnored var gridCache: (page: DesignPage, ids: Set<UUID>, grid: LayerGrid?)?
+    @ObservationIgnored var gridCopies = Set<UUID>()
+    @ObservationIgnored var gridSelectionChanges: [(before: Set<UUID>, after: Set<UUID>)] = []
+    @ObservationIgnored var paintMemory = InspectorPaintMemory()
+    @ObservationIgnored var reorderEdit: ReorderEdit?
+    var gridEdit: GridEdit?
     @ObservationIgnored var spacingEdit: SpacingEdit?
     @ObservationIgnored var invalidateArrangement: (() -> Void)?
     @ObservationIgnored var tidySnapshot: (page: DesignPage, rects: [CGRect])?
     var selection: Set<UUID> = [] {
         willSet {
             if newValue != selection {
-                endSpacingDrag()
-                previewTidy(false)
+                finishArrangementInput(cancel: true)
+                gridCache = nil
                 arrangementCache = nil
                 duplicateStep = nil
                 finishPathOffset?(false)
@@ -82,7 +97,7 @@ struct PathInspectorState: Equatable {
     var exportDiagnostics: [PluginDiagnostic] = []
     var tool: EditorTool = .select {
         didSet {
-            if oldValue != tool { endSpacingDrag(); previewTidy(false); finishPathOffset?(false); pathHint = tool == .pen ? .drawing : nil }
+            if oldValue != tool { finishArrangementInput(); finishPathOffset?(false); pathHint = tool == .pen ? .drawing : nil }
         }
     }
     var zoom: CGFloat = 1
@@ -173,7 +188,15 @@ struct PathInspectorState: Equatable {
     @ObservationIgnored var sidebarRenameText: (() -> String?)?
     /// Canvas keeps ownership of its callback; callers finish all input owners.
     var finishInput: (() -> Void)? {
-        get { { [weak self] in self?.sidebarLayerDrag = nil; self?.finishSidebarRename(); self?.finishInspectorInput(); self?.canvasFinishInput?(); self?.endSpacingDrag() } }
+        get {
+            { [weak self] in
+                self?.sidebarLayerDrag = nil
+                self?.finishSidebarRename()
+                self?.finishInspectorInput()
+                self?.canvasFinishInput?()
+                self?.finishArrangementInput()
+            }
+        }
         set { canvasFinishInput = newValue }
     }
     var canUndoPendingNudge: (() -> Bool)?
@@ -244,7 +267,9 @@ struct PathInspectorState: Equatable {
     }
     var penHistory: PenHistory?
     var canUndo: Bool {
-        penHistory?.canUndo == true || history.canUndo || (spacingDragActive && gestureStart != document) || canUndoInspectorEdit || (canUndoPendingNudge?() ?? false)
+        let arranging = spacingDragActive || gridDragActive || reorderDragActive
+        return penHistory?.canUndo == true || history.canUndo || (arranging && gestureStart != document)
+            || canUndoInspectorEdit || (canUndoPendingNudge?() ?? false)
     }
     var canRedo: Bool { penHistory?.canRedo ?? history.canRedo }
     // Selection, menu validation and inspector fields share one page index.
@@ -432,7 +457,13 @@ struct PathInspectorState: Equatable {
         if let penHistory, penHistory.canUndo { penHistory.step(false); return }
         finishInput?()
         if !effectDraftIDs.isEmpty { discardEffectDrafts(); reconcilePage(); return }
-        if let d = history.undo(current: document) { duplicateStep = nil; document = d }; reconcilePage()
+        if let d = history.undo(current: document) {
+            let old = page
+            duplicateStep = nil
+            document = d
+            restoreGridSelection(from: old, redo: false)
+        }
+        reconcilePage()
     }
     func redo() {
         if let penHistory {
@@ -441,7 +472,12 @@ struct PathInspectorState: Equatable {
         }
         finishInput?()
         discardEffectDrafts()
-        if let d = history.redo(current: document) { duplicateStep = nil; document = d }
+        if let d = history.redo(current: document) {
+            let old = page
+            duplicateStep = nil
+            document = d
+            restoreGridSelection(from: old, redo: true)
+        }
         reconcilePage()
     }
     func reconcilePage() {
@@ -544,7 +580,14 @@ struct PathInspectorState: Equatable {
         else { zoom = value }
     }
     func addPage() { finishInput?(); let p = DesignPage(name: L10n.format("页面 %d", document.pages.count + 1)); change { $0.pages.append(p) }; pageID = p.id; selection = [] }
-    func replace(_ d: DesignDocument, url: URL? = nil) { finishInput?(); discardEffectDrafts(); editValidation = nil; sketchReport = ""; svgImportDiagnostics = []; svgImportPluginDiagnostics = []; exportDiagnostics = []; document = d; history = DocumentHistory(document: d); pageID = d.pages[0].id; selectedPageIDs = [pageID]; selection = []; self.url = url; importedSourceURL = nil; pan = CGPoint(x: 60, y: 60); zoom = 1 }
+    func replace(_ d: DesignDocument, url: URL? = nil) {
+        finishInput?()
+        discardEffectDrafts()
+        gridCopies = []
+        gridSelectionChanges = []
+        gridCache = nil
+        paintMemory = InspectorPaintMemory()
+        editValidation = nil; sketchReport = ""; svgImportDiagnostics = []; svgImportPluginDiagnostics = []; exportDiagnostics = []; document = d; history = DocumentHistory(document: d); pageID = d.pages[0].id; selectedPageIDs = [pageID]; selection = []; self.url = url; importedSourceURL = nil; pan = CGPoint(x: 60, y: 60); zoom = 1 }
     static func exampleDocument() throws -> DesignDocument {
         guard let url = L10n.resourceBundle.url(forResource: "AppIcon", withExtension: "svg") else {
             throw CocoaError(.fileNoSuchFile)

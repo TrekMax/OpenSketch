@@ -30,40 +30,38 @@ struct InspectorTransformControls: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                InspectorAnchorGrid(session: session)
+            HStack(spacing: 6) {
                 VStack(spacing: 8) {
-                    HStack(spacing: 8) { number(.x); number(.y) }
-                    HStack(spacing: 8) { number(.width); number(.height) }
+                    HStack(spacing: 6) { number(.x); number(.y) }
+                    HStack(spacing: 6) { number(.width); number(.height) }
+                }
+                InspectorAnchorGrid(session: session)
+            }
+            GeometryReader { geometry in
+                HStack(spacing: 4) {
+                    // Align with X and W after reserving the anchor grid and two gutters.
+                    number(.rotation).frame(width: max(48, (geometry.size.width - 60 - 12) / 2))
+                    ForEach(InspectorTransformAction.allCases, id: \.rawValue) { action in
+                        transformButton(action)
+                            .disabled(!session.canPerformInspectorTransform)
+                    }
+                    aspectLock
                 }
             }
-            HStack(spacing: 8) {
-                number(.rotation)
-                aspectLock
-            }
-            HStack(spacing: 8) {
-                ForEach(InspectorTransformAction.allCases, id: \.rawValue) { action in
-                    transformButton(action)
-                }
-            }
-            .disabled(!session.canPerformInspectorTransform)
+            .frame(height: 26)
         }
     }
 
     private func transformButton(_ action: InspectorTransformAction) -> some View {
         let hovered = hoveredAction == action && session.canPerformInspectorTransform
         return Button { session.performInspectorTransform(action) } label: {
-            HStack(spacing: 3) {
-                Image(systemName: action.symbol).font(.system(size: 12, weight: .medium))
-                if action == .rotateLeft || action == .rotateRight {
-                    Text(verbatim: "90°").font(.system(size: 10, weight: .medium))
-                }
-            }
-            .foregroundStyle(hovered ? EditorPalette.selectionForeground(scheme) : .primary)
-            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 26)
-            .background(hovered ? EditorPalette.selection(scheme) : Color(nsColor: EditorPalette.inspectorControl),
-                        in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
+            Image(systemName: action.symbol)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(hovered ? EditorPalette.selectionForeground(scheme) : .primary)
+                .frame(maxWidth: .infinity, minHeight: 26)
+                .background(hovered ? EditorPalette.selection(scheme) : Color(nsColor: EditorPalette.inspectorControl),
+                            in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { inside in
@@ -84,15 +82,13 @@ struct InspectorTransformControls: View {
         let locked = session.inspectorAspectLocked
         let title = locked ? L10n.text("解锁比例") : L10n.text("锁定比例")
         return Button { session.toggleInspectorAspectLock() } label: {
-            HStack(spacing: 5) {
-                Image(systemName: locked ? "lock.fill" : "lock.open")
-                Text(title).lineLimit(1)
-            }
-            .foregroundStyle(locked ? EditorPalette.selectionForeground(scheme) : .primary)
-            .frame(minWidth: 0, maxWidth: .infinity, minHeight: 26)
-            .background(locked ? EditorPalette.selection(scheme) : Color(nsColor: EditorPalette.inspectorControl),
-                        in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
+            Image(systemName: locked ? "lock.fill" : "lock.open")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(locked ? EditorPalette.selectionForeground(scheme) : .primary)
+                .frame(maxWidth: .infinity, minHeight: 26)
+                .background(locked ? EditorPalette.selection(scheme) : Color(nsColor: EditorPalette.inspectorControl),
+                            in: RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .keyboardShortcut("l", modifiers: [.option, .command])
@@ -121,10 +117,7 @@ private struct InspectorAnchorGrid: View {
                 }
             }
         }
-        .background {
-            Rectangle().stroke(.secondary.opacity(0.45), lineWidth: 1).padding(10)
-        }
-        .background(surface, in: RoundedRectangle(cornerRadius: 6))
+        .background(surface, in: RoundedRectangle(cornerRadius: 8))
     }
 
     private func point(_ anchor: InspectorAnchor) -> some View {
@@ -132,10 +125,10 @@ private struct InspectorAnchorGrid: View {
         let active = selected || hovered == anchor
         let title = L10n.format("变换锚点 · %@", anchor.positionName)
         return Button { session.setInspectorAnchor(anchor) } label: {
-            Circle()
-                .fill(selected ? accent : surface)
-                .overlay(Circle().strokeBorder(active ? accent : .secondary, lineWidth: active ? 1.5 : 1))
-                .frame(width: active ? 9 : 6, height: active ? 9 : 6)
+            InspectorAnchorMark(anchor: anchor)
+                .stroke(active ? accent : Color.secondary.opacity(0.7),
+                        style: StrokeStyle(lineWidth: selected ? 2.5 : 1.5, lineCap: .round))
+                .background(selected ? accent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
                 .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
         }
@@ -148,6 +141,30 @@ private struct InspectorAnchorGrid: View {
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("inspector.anchor.\(anchor.rawValue)")
+    }
+}
+
+/// The shape points to the fixed corner or edge without changing the 20-point hit area.
+private struct InspectorAnchorMark: Shape {
+    let anchor: InspectorAnchor
+
+    func path(in rect: CGRect) -> Path {
+        let x = CGFloat(anchor.rawValue % 3 - 1)
+        let y = CGFloat(anchor.rawValue / 3 - 1)
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        var path = Path()
+        if anchor == .center {
+            path.addRoundedRect(in: rect.insetBy(dx: 6, dy: 6), cornerSize: CGSize(width: 2, height: 2))
+        } else if x == 0 || y == 0 {
+            path.move(to: CGPoint(x: center.x - 5 * x, y: center.y - 5 * y))
+            path.addLine(to: CGPoint(x: center.x + 5 * x, y: center.y + 5 * y))
+        } else {
+            path.move(to: CGPoint(x: center.x - 8 * x, y: center.y))
+            path.addLine(to: CGPoint(x: center.x - 4 * x, y: center.y))
+            path.addQuadCurve(to: CGPoint(x: center.x, y: center.y - 4 * y), control: center)
+            path.addLine(to: CGPoint(x: center.x, y: center.y - 8 * y))
+        }
+        return path
     }
 }
 

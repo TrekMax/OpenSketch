@@ -8,9 +8,12 @@ extension InspectorView {
             let shadow = shadows[index]
             let binding = effectBinding(node, \.shadows, index, shadow)
             DisclosureGroup(L10n.text(shadow.inner ? "内阴影" : "外阴影")) {
-                ColorPicker(L10n.text("阴影颜色"), selection: Binding(
-                    get: { Color(nsColor: binding.wrappedValue.color.nsColor) },
-                    set: { binding.color.wrappedValue = RGBAColor(NSColor($0)) }))
+                let source = InspectorColorSource(session: session, nodeID: node.id, paint: .shadow(index),
+                                                  title: L10n.text("阴影颜色"))
+                HStack(spacing: 6) {
+                    InspectorColorWell(source: source)
+                    PaintColorFields(source: source)
+                }
                 effectNumber("X", binding.offset.width, -16384...16384)
                 effectNumber("Y", binding.offset.height, -16384...16384)
                 effectNumber(L10n.text("模糊半径"), binding.blur, 0...1024)
@@ -28,7 +31,7 @@ extension InspectorView {
                 if effect.glass {
                     effectNumber(L10n.text("深度"), binding.depth, 0...1, percentBase: 1)
                     effectNumber(L10n.text("畸变"), binding.distortion, 0...1, percentBase: 1)
-                    Toggle(L10n.text("边缘高光"), isOn: binding.lighting)
+                    Toggle(L10n.text("边缘高光"), isOn: binding.lighting).toggleStyle(InspectorPaintSwitch())
                 }
             }
         }
