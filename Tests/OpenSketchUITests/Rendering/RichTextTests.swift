@@ -137,3 +137,97 @@ extension RichTextTests {
         #expect(session.node(node.id) == node && !session.canUndo)
     }
 }
+
+extension RichTextTests {
+    @Test func perSpanTrackingSurvivesAnInlineEditAndReopen() throws {
+        var node = DesignNode(kind: .text, frame: .init(x: 0, y: 0, width: 600, height: 50), text: "A😀BCD")
+        node.characterSpacing = 2.5
+        let session = EditorSession(document: .init(pages: [.init(nodes: [node])]))
+        session.selection = [node.id]
+        let canvas = CanvasView(session: session)
+        canvas.beginText(node.id)
+        let editor = try #require(canvas.editor)
+        let storage = try #require(editor.textStorage)
+        storage.addAttribute(.kern, value: 0.0, range: NSRange(location: 1, length: 2))
+        storage.addAttribute(.kern, value: -1.25, range: NSRange(location: 3, length: 2))
+        editor.didChangeText()
+        canvas.finishText(commit: true)
+        let reopened = try DocumentCodec.decode(DocumentCodec.encode(session.document))
+        let layer = reopened.pages[0].nodes[0]
+        let content = TextLayout.attributedString(layer)
+        #expect(layer.characterSpacing == 2.5)
+        #expect((0..<content.length).map { content.attribute(.kern, at: $0, effectiveRange: nil) as? Double }
+                == [2.5, 0, 0, -1.25, -1.25, 2.5])
+        #expect(session.canUndo)
+        session.undo()
+        #expect(session.selected == node && !session.canUndo)
+        session.redo()
+        #expect(session.selected == layer)
+    }
+}
+
+extension RichTextTests {
+    @Test func trackingCommandReflowsLiveAndResetsOnlySpacing() throws {
+        var node = DesignNode(kind: .text, text: "ABCDE")
+        node.textSizing = .autoWidth
+        node.characterSpacing = 1.5
+        node.textRuns = [.init(range: NSRange(location: 1, length: 3), underline: true)]
+        FontWeights.fit(&node)
+        let session = EditorSession(document: .init(pages: [.init(nodes: [node])]))
+        session.selection = [node.id]
+        let canvas = CanvasView(session: session)
+        canvas.beginText(node.id)
+        let editor = try #require(canvas.editor)
+        let span = NSRange(location: 1, length: 3)
+        editor.setSelectedRange(span)
+        #expect(session.textSelectionFormat?.characterSpacing == 1.5)
+        session.formatSelection?(.characterSpacing(9))
+        #expect(session.textSelectionFormat?.characterSpacing == 9)
+        #expect(editor.bounds.width > node.frame.width + 10)
+        #expect(session.selected == node)
+        editor.setSelectedRange(NSRange(location: 0, length: 5))
+        let mixed = try #require(session.textSelectionFormat)
+        #expect(mixed.characterSpacing == nil)
+        editor.setSelectedRange(span)
+        for value in [Double.nan, .infinity, -10_001, 10_001] {
+            session.formatSelection?(.characterSpacing(value))
+            #expect(session.textSelectionFormat?.characterSpacing == 9)
+        }
+        session.formatSelection?(.characterSpacing(nil))
+        #expect(session.textSelectionFormat?.characterSpacing == 1.5)
+        #expect(session.textSelectionFormat?.underline == true)
+        #expect(editor.selectedRange() == span)
+        #expect(editor.bounds.width == node.frame.width)
+        canvas.finishText(commit: true)
+        #expect(session.selected == node && !session.canUndo)
+    }
+
+    @Test func trackingBoundsOldDocumentsAndClearFormatting() throws {
+        var node = DesignNode(kind: .text, text: "abc")
+        let range = NSRange(location: 1, length: 1)
+        node.textRuns = [.init(range: range, underline: true)]
+        let legacy = try DocumentCodec.encode(.init(pages: [.init(nodes: [node])]))
+        #expect(!String(decoding: legacy, as: UTF8.self).contains("characterSpacing"))
+        #expect(try DocumentCodec.decode(legacy).pages[0].nodes[0] == node)
+        for value in [Double.nan, .infinity, -10_001, 10_001] {
+            node.textRuns = [.init(range: range, characterSpacing: value)]
+            #expect(throws: DocumentCodecError.self) {
+                try DocumentCodec.encode(.init(pages: [.init(nodes: [node])]))
+            }
+        }
+        node.textRuns = [.init(range: range, underline: true, characterSpacing: 0)]
+        let session = EditorSession(document: .init(pages: [.init(nodes: [node])]))
+        session.selection = [node.id]
+        let canvas = CanvasView(session: session)
+        canvas.beginText(node.id)
+        let editor = try #require(canvas.editor)
+        editor.setSelectedRange(range)
+        #expect(editor.textStorage?.attribute(.kern, at: 1, effectiveRange: nil) as? Double == 0)
+        session.formatSelection?(.reset)
+        #expect(editor.textStorage?.attribute(.kern, at: 1, effectiveRange: nil) == nil)
+        canvas.finishText(commit: true)
+        #expect(session.selected?.textRuns == nil)
+        session.undo()
+        #expect(session.selected == node)
+    }
+}

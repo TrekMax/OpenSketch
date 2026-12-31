@@ -15,6 +15,7 @@ extension TextLayout {
                 if let name = run.fontName { text.addAttribute(sourceFace, value: name, range: run.range) }
                 text.addAttribute(.font, value: FontWeights.font(node, run: run), range: run.range)
             }
+            if let spacing = run.characterSpacing { text.addAttribute(.kern, value: spacing, range: run.range) }
             if let ink = run.color { text.addAttribute(.foregroundColor, value: ink.nsColor, range: run.range) }
             if run.underline { text.addAttribute(.underlineStyle, value: 1, range: run.range) }
             if run.strikethrough { text.addAttribute(.strikethroughStyle, value: 1, range: run.range) }
@@ -39,11 +40,13 @@ extension TextLayout {
                 original.fontWeight = nil
                 if FontWeights.font(original).fontName == font.fontName { face = name }
             }
+            let spacing = (attrs[.kern] as? NSNumber)?.doubleValue
             var run = TextRun(range: range, fontName: face,
                               fontSize: font.pointSize == base.pointSize ? nil : font.pointSize,
                               color: ink == baseInk ? nil : RGBAColor(ink),
                               underline: !marked && (attrs[.underlineStyle] as? Int ?? 0) != 0,
-                              strikethrough: (attrs[.strikethroughStyle] as? Int ?? 0) != 0)
+                              strikethrough: (attrs[.strikethroughStyle] as? Int ?? 0) != 0,
+                              characterSpacing: spacing == node.characterSpacing ? nil : spacing)
             guard !run.isPlain else { return }
             if let last = runs.last, NSMaxRange(last.range) == range.location {
                 run.range = last.range
@@ -61,7 +64,7 @@ extension TextLayout {
 
 enum TextFormatAction {
     case bold, italic, underline, strike, reset
-    case font(String), size(CGFloat), color(NSColor)
+    case font(String), size(CGFloat), color(NSColor), characterSpacing(Double?)
 }
 
 struct TextSelectionFormat: Equatable {
@@ -70,6 +73,7 @@ struct TextSelectionFormat: Equatable {
     // can still open directly on a selection with several colors.
     var fontName: String?
     var size: CGFloat?
+    var characterSpacing: Double?
     var color: RGBAColor
     var mixedColor = false
     var bold: Bool?
@@ -83,6 +87,7 @@ struct TextSelectionFormat: Equatable {
         let traits = NSFontManager.shared.traits(of: font)
         fontName = font.familyName ?? font.fontName
         size = font.pointSize
+        characterSpacing = (attributes[.kern] as? NSNumber)?.doubleValue ?? 0
         color = RGBAColor((attributes[.foregroundColor] as? NSColor) ?? .black)
         bold = traits.contains(.boldFontMask)
         italic = traits.contains(.italicFontMask)
@@ -93,6 +98,7 @@ struct TextSelectionFormat: Equatable {
     mutating func merge(_ other: Self) {
         if fontName != other.fontName { fontName = nil }
         if size != other.size { size = nil }
+        if characterSpacing != other.characterSpacing { characterSpacing = nil }
         if color != other.color { mixedColor = true }
         if bold != other.bold { bold = nil }
         if italic != other.italic { italic = nil }
@@ -127,6 +133,13 @@ extension InlineTextView {
             if (line ? selection.underline : selection.strike) == true { replacement.removeAttribute(key, range: all) }
             else { replacement.addAttribute(key, value: 1, range: all) }
         case .color(let color): replacement.addAttribute(.foregroundColor, value: color, range: all)
+        case .characterSpacing(let override):
+            if let value = override ?? node.characterSpacing {
+                guard TextRun.characterSpacingRange.contains(value) else { return }
+                replacement.addAttribute(.kern, value: value, range: all)
+            } else {
+                replacement.removeAttribute(.kern, range: all)
+            }
         default:
             let manager = NSFontManager.shared
             replacement.enumerateAttribute(.font, in: all) { value, span, _ in

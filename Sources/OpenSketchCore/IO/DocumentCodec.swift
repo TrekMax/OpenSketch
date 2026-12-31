@@ -431,6 +431,9 @@ public enum DocumentCodec {
                               run.color?.variableID == nil else { throw DocumentCodecError.invalidContent("textRun") }
                         if let name = run.fontName { try string(name) }
                         if let size = run.fontSize { try number(size, in: 0.1...1e5, field: "fontSize") }
+                        if let k = run.characterSpacing {
+                            try number(k, in: TextRun.characterSpacingRange, field: "characterSpacing")
+                        }
                         try color(run.color)
                         end = NSMaxRange(span)
                     }
@@ -463,7 +466,7 @@ public enum DocumentCodec {
                 }
                 try number(node.fontSize, in: 0.1...1e5, field: "fontSize")
                 if let h = node.lineHeight { try number(h, in: 0.1...1e5, field: "lineHeight") }
-                if let k = node.characterSpacing { try number(k, in: -1e4...1e4, field: "characterSpacing") }
+                if let k = node.characterSpacing { try number(k, in: TextRun.characterSpacingRange, field: "characterSpacing") }
                 if let p = node.paragraphSpacing { try number(p, in: 0...1e5, field: "paragraphSpacing") }
                 if let baseline = node.textBaseline { try number(baseline, in: -1e7...1e7, field: "textBaseline") }
                 if let weight = node.fontWeight, !(1...1000).contains(weight) {
@@ -610,7 +613,7 @@ public enum DocumentCodec {
             try string(type.fontName)
             try number(type.fontSize, in: 0.1...1e5, field: "fontSize")
             if let h = type.lineHeight { try number(h, in: 0.1...1e5, field: "lineHeight") }
-            if let k = type.characterSpacing { try number(k, in: -1e4...1e4, field: "characterSpacing") }
+            if let k = type.characterSpacing { try number(k, in: TextRun.characterSpacingRange, field: "characterSpacing") }
             if let p = type.paragraphSpacing { try number(p, in: 0...1e5, field: "paragraphSpacing") }
         }
         for shared in document.sharedStyles {

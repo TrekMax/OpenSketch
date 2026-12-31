@@ -36,6 +36,27 @@ struct RichTextControls: View {
                     .overlay { if format.mixedColor { mixedMark } }
                     .accessibilityLabel(L10n.text("选区颜色") + (format.mixedColor ? " · " + L10n.text("混合") : ""))
             }
+            HStack(spacing: 5) {
+                Text(L10n.text("字间距")).font(.caption).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                InspectorExpressionField(L10n.text("混合"), session: session, value: format.characterSpacing) { number in
+                    guard session.textSelectionFormat?.range == format.range else { return }
+                    guard TextRun.characterSpacingRange.contains(number) else {
+                        session.inspectorFormulaInvalid = true
+                        return
+                    }
+                    session.formatSelection?(.characterSpacing(number))
+                }
+                .id(format.range)
+                .frame(width: 76, height: 21)
+                .accessibilityLabel(L10n.text("字间距")).accessibilityIdentifier("inspector.range.characterSpacing")
+                Button { session.formatSelection?(.characterSpacing(nil)) } label: {
+                    Image(systemName: "arrow.counterclockwise").frame(width: 21, height: 21)
+                }
+                .buttonStyle(.plain)
+                .help(L10n.text("重置选区字间距")).accessibilityLabel(L10n.text("重置选区字间距"))
+                .accessibilityIdentifier("inspector.range.resetCharacterSpacing")
+            }
         }
         .controlSize(.small).padding(6)
         .background(Color(nsColor: EditorPalette.inspectorControl), in: RoundedRectangle(cornerRadius: 7))

@@ -5,15 +5,19 @@ public struct TextRun: Codable, Equatable, Sendable {
     public var range: NSRange
     public var fontName: String?
     public var fontSize: Double?
+    /// A nil span value inherits the layer's tracking. Zero is an explicit override.
+    public var characterSpacing: Double?
+    package static let characterSpacingRange = -1e4...1e4
     public var color: RGBAColor?
     public var underline: Bool
     public var strikethrough: Bool
 
     public init(range: NSRange, fontName: String? = nil, fontSize: Double? = nil, color: RGBAColor? = nil,
-                underline: Bool = false, strikethrough: Bool = false) {
+                underline: Bool = false, strikethrough: Bool = false, characterSpacing: Double? = nil) {
         self.range = range
         self.fontName = fontName
         self.fontSize = fontSize
+        self.characterSpacing = characterSpacing
         self.color = color?.detached
         self.underline = underline
         self.strikethrough = strikethrough
@@ -29,7 +33,7 @@ public struct TextRun: Codable, Equatable, Sendable {
     }
 
     public var isPlain: Bool {
-        fontName == nil && fontSize == nil && color == nil && !underline && !strikethrough
+        fontName == nil && fontSize == nil && characterSpacing == nil && color == nil && !underline && !strikethrough
     }
 }
 

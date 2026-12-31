@@ -4,4 +4,4 @@
 
 - 新增行为测试先在旧实现复现了 16 个断言失败。以粗斜体并带两条装饰线的字符开头时，旧开关会误清除整个选区的对应属性。
 - 修正后补测包含 emoji 的选区，逐项修改字号和颜色，检查 UTF-16 选区、其他混合属性和取消编辑。未选择文字或正在输入法组字时仍不提供选区格式命令。
-- 本地运行 RichTextTests、TextSizingTests、TextStyleTests、InlineLayoutTests 和 InspectorSecondaryExpressionTests，5 个套件共 27 项通过。使用真实 TextKit 存储和画布编辑会话，未手测 VoiceOver 和字体面板。
+- 本地运行 RichTextTests、TextSizingTests、TextStyleTests、InlineLayoutTests 和 InspectorSecondaryExpressionTests，5 个套件共 27 项，其中 26 项通过，1 项按条件跳过（未启用 iOS UI Kit 探针）。使用真实 TextKit 存储和画布编辑会话，未手测 VoiceOver 和字体面板。

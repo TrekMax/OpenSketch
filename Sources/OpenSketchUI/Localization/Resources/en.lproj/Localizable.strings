@@ -746,6 +746,7 @@
 "清除局部格式" = "Clear local formatting";
 "选区字体" = "Selection font";
 "选区字号" = "Selection size";
+"重置选区字间距" = "Reset selection spacing to the layer value";
 "选区颜色" = "Selection color";
 "创建文字样式" = "Create Text Style";
 "更新文字样式" = "Update Text Style";
