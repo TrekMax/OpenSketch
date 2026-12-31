@@ -138,6 +138,25 @@ extension CanvasEffectCacheTests {
         }
     }
 
+    @Test func nestedShadowWarmupCanResumeOnTheSameActorAndCache() {
+        var first = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 220, height: 60))
+        first.style.shadows = [LayerShadow(inner: true, offset: .zero, blur: 1, spread: 0,
+                                          color: .black, blend: .normal)]
+        var second = first.cloned()
+        second.frame.size.width = 240
+        let group = DesignNode(kind: .group, children: [first, second])
+        let board = DesignNode(kind: .frame, children: [group])
+        let cache = MaterialRenderer.ShadowCache()
+
+        MaterialRenderer.prepareShadows(board, cache: cache) {
+            MainActor.preconditionIsolated()
+            return cache.count == 1
+        }
+        #expect(cache.count == 1)
+        MaterialRenderer.prepareShadows(board, cache: cache) { false }
+        #expect(cache.count == 2)
+    }
+
     @Test func repeatedButtonsShareOneWarmupAndLeaveRoomForDifferentShadows() {
         var button = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 220, height: 60))
         button.style.shadows = [LayerShadow(inner: true, offset: .zero, blur: 1, spread: 0,

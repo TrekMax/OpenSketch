@@ -104,7 +104,8 @@ import OpenSketchCore
     static func prepareShadows(_ board: DesignNode, cache: ShadowCache, inputWaiting: () -> Bool) {
         var remaining = 6
         var visits = 256
-        func visit(_ node: DesignNode) {
+        // Keep the path and cache on the renderer's actor inside each autorelease pool.
+        @MainActor func visit(_ node: DesignNode) {
             visits -= 1
             guard node.isVisible else { return }
             if node.kind == .rectangle, let shadows = node.style.shadows, node.style.evenOddFill != true {
