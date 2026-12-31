@@ -8,6 +8,7 @@ struct CanvasHost: NSViewRepresentable {
     func makeNSView(context: Context) -> CanvasView { CanvasView(session: session, mapPreferences: .shared) }
     func updateNSView(_ view: CanvasView, context: Context) {
         _ = locale; _ = session.document; _ = session.tool; _ = session.selection; _ = session.zoom; _ = session.grid; _ = session.snapping; _ = session.needsInitialFit
+        _ = session.showsLayouts
         _ = session.showsRulers
         view.updatePenCursor()
         if let id = session.pathEditingRequest { session.pathEditingRequest = nil; view.beginPathEditing(id) }
@@ -128,6 +129,10 @@ struct CanvasHost: NSViewRepresentable {
             if let map = self.overview, !map.isHidden { map.needsDisplay = true }
         }
         session.previewSidebarLayer = { [weak self] id in self?.previewSidebarLayer(id) }
+        session.visiblePageRect = { [weak self] in
+            guard let self else { return .zero }
+            return self.bounds.applying(self.screenTransform.inverted())
+        }
         session.fitCanvas = { [weak self] in self?.fit() }
         session.activateZoomTool = { [weak self] in self?.activateZoomTool() }
         bindZoomTargets()
@@ -244,6 +249,7 @@ struct CanvasHost: NSViewRepresentable {
         let pan: CGPoint
         let zoom: CGFloat
         let grid: Bool
+        let layouts: Bool
         let lines: [RulerGuide]?
         let selection: Set<UUID>
         let tool: EditorTool
@@ -254,7 +260,7 @@ struct CanvasHost: NSViewRepresentable {
         if let offsetPreview, !offsetPreview.matches(session) { finishPathOffset(apply: false) }
         overview?.update()
         let state = Viewport(pan: session.pan, zoom: session.zoom, grid: session.grid,
-                             lines: session.showsRulers ? session.page.rulerGuides ?? [] : nil,
+                             layouts: session.showsLayouts, lines: session.showsRulers ? session.page.rulerGuides ?? [] : nil,
                              selection: session.selection, tool: session.tool, language: L10n.locale.identifier)
         defer { lastViewport = state }
         let damage = renderCache.update(session.page)
@@ -425,6 +431,7 @@ struct CanvasHost: NSViewRepresentable {
         c.translateBy(x: key.pan.x, y: key.pan.y)
         c.scaleBy(x: session.zoom, y: session.zoom)
         textOverlay?.draw(in: c)
+        drawLayoutGrids(in: c, page: key.page, dirty: dirtyRect)
         if showsPixelGrid { drawPixelGrid(in: c) }
         if canHover { hover?.draw(in: c, zoom: session.zoom) }
         let draft = textID.flatMap { CanvasRenderer.selectionGeometry(id: $0, page: textPreview ?? key.page) }
@@ -705,6 +712,10 @@ struct CanvasHost: NSViewRepresentable {
     }
     override func keyDown(with event: NSEvent) {
         if event.keyCode == 53, rulerDrag != nil { rulerDrag = nil; needsDisplay = true; return }
+        if event.keyCode == 37, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .control {
+            if !event.isARepeat { session.showsLayouts.toggle(); needsDisplay = true }
+            return
+        }
         if event.keyCode == 15, event.modifierFlags.intersection([.command, .control, .option, .shift]) == .control {
             if !event.isARepeat { session.showsRulers.toggle(); rulerDrag = nil; needsDisplay = true }
             return

@@ -70,6 +70,7 @@ public enum CanvasEditing {
         private let bounds: CGRect?
         private let references: [CGRect]
         private let peers: [CGRect]
+        private let layoutLines: [RulerGuide]
         private let container: CGRect?
         private let ancestors: Set<UUID>
 
@@ -100,13 +101,15 @@ public enum CanvasEditing {
                board.fullBounds == board.visibleBounds {
                 let world = SceneGeometry.localTransform(for: board.node).concatenating(board.parentTransform)
                 container = abs(world.b) < 1e-10 && abs(world.c) < 1e-10 ? board.fullBounds : nil
-            } else { container = nil }
+                layoutLines = board.node.layoutGrid?.guides(size: board.node.frame.size, transform: world) ?? []
+            } else { container = nil; layoutLines = [] }
         }
 
         package func snap(_ translation: CGSize, tolerance: CGFloat, lockedAxis: LayerAxis? = nil,
-                          includeGuides: Bool = true) -> MovementSnap {
+                          includeGuides: Bool = true, includeLayouts: Bool = true) -> MovementSnap {
             CanvasEditing.snap(bounds: bounds, references: references, peers: peers, translation: translation,
-                               tolerance: tolerance, lockedAxis: lockedAxis, lines: includeGuides ? page.rulerGuides ?? [] : [])
+                               tolerance: tolerance, lockedAxis: lockedAxis,
+                               lines: (includeGuides ? page.rulerGuides ?? [] : []) + (includeLayouts ? layoutLines : []))
         }
 
         package func distances(at translation: CGSize) -> [SnapGuide] {

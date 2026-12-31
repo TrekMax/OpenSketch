@@ -89,6 +89,7 @@ import OpenSketchCore
         session.duplicate()
     }
     @objc func delete(_ sender: Any?) { session.deleteSelection() }
+    @objc func toggleLayouts(_ sender: Any?) { session.showsLayouts.toggle() }
     @objc func toggleRulers(_ sender: Any?) { session.showsRulers.toggle() }
     @objc func toggleMap(_ sender: Any?) { CanvasMapPreferences.shared.visible.toggle() }
     @objc func resetMap(_ sender: Any?) { CanvasMapPreferences.shared.reset() }
@@ -148,6 +149,8 @@ import OpenSketchCore
         let view = menu(L10n.text("视图"))
         ZoomCommand.populate(view, target: self, action: #selector(performZoom(_:)), main: true)
         view.addItem(.separator())
+        add(view, L10n.text("显示布局网格"), #selector(toggleLayouts(_:)), "l")
+        view.items.last?.keyEquivalentModifierMask = .control
         add(view, L10n.text("显示标尺"), #selector(toggleRulers(_:)), "r")
         view.items.last?.keyEquivalentModifierMask = .control
         add(view, L10n.text("显示全局预览地图"), #selector(toggleMap(_:)))
@@ -181,6 +184,10 @@ import OpenSketchCore
             let isSource = session.url == nil && session.importedSourceURL != nil
             menuItem.title = isSource ? L10n.text("在访达中显示源文件") : L10n.text("在访达中显示")
             return isSource || session.url != nil
+        }
+        if menuItem.action == #selector(toggleLayouts(_:)) {
+            menuItem.state = session.showsLayouts ? .on : .off
+            return !isSettingsWindow(focusedWindow)
         }
         if menuItem.action == #selector(toggleRulers(_:)) {
             menuItem.state = session.showsRulers ? .on : .off

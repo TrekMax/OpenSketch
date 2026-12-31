@@ -824,3 +824,16 @@
 "锁定辅助线" = "Lock Guides";
 "移除垂直辅助线" = "Remove Vertical Guides";
 "移除水平辅助线" = "Remove Horizontal Guides";
+"显示布局网格" = "Show Layout";
+"新建预设画框" = "New Frame from Preset";
+"画框预设" = "Frame Presets";
+"交换宽高" = "Swap Width and Height";
+"布局网格" = "Layout Grid";
+"粉色" = "Pink";
+"绿色" = "Green";
+"蓝色" = "Blue";
+"列网格" = "Columns";
+"行网格" = "Rows";
+"边距" = "Margin";
+"槽宽" = "Gutter";
+"请减小边距或槽宽" = "Reduce the margin or gutter";

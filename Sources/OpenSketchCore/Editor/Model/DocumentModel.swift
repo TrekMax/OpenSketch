@@ -484,6 +484,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var selectsChildren = false
     public var sharedStyleID: UUID?
     public var textStyleID: UUID?
+    public var layoutGrid: FrameLayoutGrid?
     public var stackLayout: StackLayout?
     public var constraints: NodeConstraints?
 
@@ -507,6 +508,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         case textRuns
         case lineHeight, characterSpacing, paragraphSpacing
         case textSizing, fontWeight, fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID, textStyleID
+        case layoutGrid
         case stackLayout, constraints, selectsChildren, componentSourceID, prototypeLink, omitsBackgroundOnExport, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform, isSVGContainer, svgContainerBaseSize
     }
 
@@ -565,6 +567,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         isExportSlice = try c.decodeIfPresent(Bool.self, forKey: .isExportSlice) ?? false
         sharedStyleID = try c.decodeIfPresent(UUID.self, forKey: .sharedStyleID)
         textStyleID = try c.decodeIfPresent(UUID.self, forKey: .textStyleID)
+        layoutGrid = try c.decodeIfPresent(FrameLayoutGrid.self, forKey: .layoutGrid)
         stackLayout = try c.decodeIfPresent(StackLayout.self, forKey: .stackLayout)
         constraints = try c.decodeIfPresent(NodeConstraints.self, forKey: .constraints)
     }
@@ -600,6 +603,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         if selectsChildren { try c.encode(true, forKey: .selectsChildren) }
         if omitsBackgroundOnExport { try c.encode(true, forKey: .omitsBackgroundOnExport) }
         try c.encode(isExportSlice, forKey: .isExportSlice)
+        try c.encodeIfPresent(layoutGrid, forKey: .layoutGrid)
         try c.encodeIfPresent(stackLayout, forKey: .stackLayout)
         try c.encodeIfPresent(constraints, forKey: .constraints)
         // Avoid recursively boxing whole DesignNode arrays in JSONEncoder's

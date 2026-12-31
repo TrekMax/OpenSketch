@@ -483,6 +483,15 @@ public enum DocumentCodec {
                     try number(basis.width, in: 0...1e7, field: "wrapWidth")
                     try number(basis.height, in: 0...1e7, field: "wrapHeight")
                 }
+                if let grid = node.layoutGrid {
+                    guard node.kind == .frame else { throw DocumentCodecError.invalidContent("layoutGrid") }
+                    try number(grid.opacity ?? 0.12, in: 0...1, field: "layoutOpacity")
+                    for tracks in [grid.columns, grid.rows].compactMap({ $0 }) {
+                        guard (1...128).contains(tracks.count) else { throw DocumentCodecError.invalidContent("trackCount") }
+                        try number(tracks.gutter, in: 0...1e7, field: "trackGutter")
+                        try number(tracks.margin, in: 0...1e7, field: "trackMargin")
+                    }
+                }
                 if let layout = node.stackLayout {
                     if let gap = layout.lineSpacing { try number(gap, in: -1e7...1e7, field: "lineSpacing") }
                     guard node.kind == .frame || node.kind == .group else { throw DocumentCodecError.invalidContent("stackContainer") }

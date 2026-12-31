@@ -88,6 +88,9 @@ struct InspectorView: View {
                 Text(session.selection.isEmpty ? L10n.text("检查器") : L10n.format("已选择 %d 个图层", session.selection.count))
                     .font(.system(size: 12, weight: .semibold)).padding(.vertical, 4)
             }
+            if session.selection.isEmpty {
+                FrameGridInspector(session: session, frame: nil)
+            }
             LayerActionsView(session: session)
             if session.pathInspector == nil, let id = session.inspectorTransformID {
                 sectionTitle(L10n.text("布局"))
@@ -113,6 +116,7 @@ struct InspectorView: View {
                     Text(sizeNotice).font(.caption).foregroundStyle(.secondary)
                 }
                 if node.kind == .frame {
+                    FrameGridInspector(session: session, frame: node).id(node.id)
                     Toggle(L10n.text("裁剪内容"), isOn: Binding(get: { node.clipsContent }, set: { value in session.update(node.id) { $0.clipsContent = value } }))
                         .toggleStyle(InspectorPaintSwitch())
                         .accessibilityIdentifier("inspector.clip")

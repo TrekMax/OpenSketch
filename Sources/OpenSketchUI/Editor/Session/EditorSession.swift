@@ -134,6 +134,8 @@ struct PathInspectorState: Equatable {
     var grid = true
     var showsRulers = false
     var guidesLocked = false
+    var showsLayouts = true
+    @ObservationIgnored var visiblePageRect: (() -> CGRect)?
     var snapping = true
     private enum PathHint: String {
         case offset = "虚线为原路径 · Return 应用偏移 · Esc 取消"
@@ -458,7 +460,8 @@ struct PathInspectorState: Equatable {
     }
 
     func snapDrag(_ delta: CGSize, tolerance: CGFloat, lockedAxis: LayerAxis? = nil) -> MovementSnap {
-        (try? prepareDrag().movement.snap(delta, tolerance: tolerance, lockedAxis: lockedAxis, includeGuides: showsRulers))
+        (try? prepareDrag().movement.snap(delta, tolerance: tolerance, lockedAxis: lockedAxis,
+                                         includeGuides: showsRulers, includeLayouts: showsLayouts))
             ?? MovementSnap(translation: delta, guides: [])
     }
 
