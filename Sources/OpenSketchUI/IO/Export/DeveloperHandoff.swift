@@ -33,7 +33,9 @@ extension DesignNode {
         if kind == .ellipse { properties.append("border-radius: 50%") }
         else if let radii = style.cornerRadii, radii.count == 4 {
             if radii.contains(where: { $0 > 0 }) {
-                let corners = radii.map { number($0) + "px" }.joined(separator: " ")
+                // CSS scales all radii at once. Fit adjacent pairs first, as on the canvas.
+                let fitted = SceneGeometry.fittedCornerLengths(radii, in: frame.size)
+                let corners = fitted.map { number($0) + "px" }.joined(separator: " ")
                 properties.append("border-radius: \(corners)")
             }
         } else if style.cornerRadius > 0 { properties.append("border-radius: \(number(style.cornerRadius))px") }

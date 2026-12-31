@@ -180,8 +180,9 @@ extension NodeStyle {
         let options = immediately ? [kCGImageSourceShouldCacheImmediately: true] as CFDictionary : nil
         guard let source = CGImageSourceCreateWithData(image.data as CFData, nil),
               let info = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString:Any],
-              info[kCGImagePropertyPixelWidth] as? Int == Int(image.pixelSize.width),
-              info[kCGImagePropertyPixelHeight] as? Int == Int(image.pixelSize.height),
+              let width = info[kCGImagePropertyPixelWidth] as? Int,
+              let height = info[kCGImagePropertyPixelHeight] as? Int,
+              image.pixelSize == CGSize(width: width, height: height),
               let bitmap = CGImageSourceCreateImageAtIndex(source, 0, options) else { return nil }
         cache?.remember(bitmap, data: image.data)
         return bitmap

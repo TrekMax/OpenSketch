@@ -1,5 +1,7 @@
 # OpenSketch 项目完成进度与验收状态
 
+2026-12-31 [OpenSketch 0.7.0 Beta](https://github.com/TrekMax/OpenSketch/releases/tag/v0.7.0) 已发布，包含 M5.71 至 M5.80。[标签构建](https://github.com/TrekMax/OpenSketch/actions/runs/52939079091)通过，两个安装包均已通过 Developer ID 签名、Apple 公证和 Gatekeeper 验证。后续 [M5.81 至 M5.90](../roadmap.md) 是本地开发进度，详见[回归与限制](../assessment/2026-12-31-m590-regression.md)。
+
 2026-12-31 在 0.6.0 Beta 基础上完成 [M5.71 至 M5.80](../roadmap.md) 的本地开发和分阶段验证。新增标尺和布局网格、图片编辑、图层搜索、变体、Stack 拖放、设计变量与主题、交互原型和切片交付。参阅[使用指南](../usage.md)和[真实文档回归与限制](../assessment/2026-12-31-m580-regression.md)。
 
 2026-12-27 更新：[M5.8](2026-12-27-m58.md) 已接入横纵换行、图案、内外阴影、模糊和近似玻璃，并对比三份 Sketch 内嵌预览。尚未验证任意画板的跨版本、跨倍率一致性。

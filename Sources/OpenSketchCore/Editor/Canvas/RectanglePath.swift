@@ -9,6 +9,23 @@ extension NodeStyle {
 }
 
 extension SceneGeometry {
+    /// Edge distances to the four tangents, clockwise from the top left.
+    package static func fittedCornerLengths(_ radii: [Double], in size: CGSize, smoothing: Double = 0) -> [Double] {
+        precondition(radii.count == 4)
+        var reach = radii.map { max(0, $0) * (1 + smoothing) }
+        // Each edge shares its length between the two adjacent corners. Only
+        // constrain a corner when it competes for space on one of its edges.
+        let limits = reach.indices.map { i in
+            let sum = reach[i] + reach[(i + 1) % 4]
+            let length = i.isMultiple(of: 2) ? size.width : size.height
+            return sum > length ? length / sum : 1
+        }
+        for i in reach.indices {
+            reach[i] *= min(limits[(i + 3) % 4], limits[i])
+        }
+        return reach
+    }
+
     /// Clockwise from top left, in the editor's downward-positive coordinates.
     package static func rectanglePath(_ rect: CGRect, style: NodeStyle) -> CGPath {
         let smoothing = min(1, max(0, style.cornerSmoothing ?? 0))
@@ -20,24 +37,16 @@ extension SceneGeometry {
         }
 
         let radii = values.count == 4 ? values : Array(repeating: style.cornerRadius, count: 4)
-        let reach = radii.map { max(0, $0) * (1 + smoothing) }
-        // Each edge shares its length between the two adjacent corners. Only
-        // constrain a corner when it competes for space on one of its edges.
-        let limits = reach.indices.map { i in
-            let sum = reach[i] + reach[(i + 1) % 4]
-            let length = i.isMultiple(of: 2) ? rect.width : rect.height
-            return sum > length ? length / sum : 1
-        }
+        let fitted = fittedCornerLengths(radii, in: rect.size, smoothing: smoothing)
         let corners = [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
                        CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)]
         let path = CGMutablePath()
-        func fitted(_ i: Int) -> CGFloat { reach[i] * min(limits[(i + 3) % 4], limits[i]) }
         // Keep the dash origin on the right edge, matching CGPath's rounded
         // rectangle. Slide to the nearest tangent when a corner crosses it.
-        let mid = min(max(rect.midY, rect.minY + fitted(1)), rect.maxY - fitted(2))
+        let mid = min(max(rect.midY, rect.minY + fitted[1]), rect.maxY - fitted[2])
         path.move(to: CGPoint(x: rect.maxX, y: mid))
         for i in [2, 3, 0, 1] {
-            let length = fitted(i)
+            let length = fitted[i]
             // Local positive axes point back along the incoming edge and
             // forward along the outgoing edge, measured from the vertex.
             let corner = corners[i]

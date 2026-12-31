@@ -48,6 +48,24 @@ import OpenSketchCore
         #expect(restored.map(\.characterSpacing) == [nil, 3, 6] as [Double?])
     }
 
+    @Test func spacingKeywordsAndUnsupportedPercentagesIgnoreOuterWhitespace() throws {
+        let source = #"<svg><g font-size="20" letter-spacing="2"><text letter-spacing="30% ">A</text><text letter-spacing=" normal ">B</text><text letter-spacing=" inherit ">C</text></g></svg>"#
+        let result = try SVGImporter.importDocument(data: Data(source.utf8), name: "Whitespace")
+        let labels = SceneGeometry.traversal(in: result.document.pages[0]).filter { $0.kind == .text }
+        #expect(labels.map(\.characterSpacing) == [2, nil, 2] as [Double?])
+        #expect(result.diagnostics.filter { $0.feature == "letter-spacing" }.count == 1)
+    }
+
+    @Test func veryWideLetterSpacingKeepsUniformScaleAsATransform() throws {
+        let source = #"<svg><text transform="scale(2)" letter-spacing="6000" font-size="12">A</text></svg>"#
+        let result = try SVGImporter.importDocument(data: Data(source.utf8), name: "Large spacing")
+        let page = try #require(result.document.pages.first)
+        let label = try #require(SceneGeometry.traversal(in: page).first { $0.kind == .text })
+        #expect(label.characterSpacing == 6000)
+        let world = try #require(SceneGeometry.worldTransform(id: label.id, in: page))
+        #expect(world.a == 2 && world.d == 2)
+    }
+
     @Test func invalidLetterSpacingIsDiagnosedAndKeepsInheritedValue() throws {
         let source = #"<svg><g letter-spacing="2px"><text letter-spacing="bogus">A</text></g></svg>"#
         let result = try SVGImporter.importDocument(data: Data(source.utf8), name: "Invalid")

@@ -270,11 +270,15 @@ extension CanvasEffectCacheTests {
 extension CanvasEffectCacheTests {
     @Test func wrongSourceDimensionsDoNotPromoteAnUnusableBitmap() throws {
         let cache = FilterRenderer.Cache()
-        var source = ImageFillPreset.checker.pattern.image
+        let source = ImageFillPreset.checker.pattern.image
         let image = try #require(CanvasRenderer.originalBitmap(source, cache: cache))
         for n in 1...63 { cache.remember(image, data: Data([UInt8(n)])) }
-        source.pixelSize.width += 1
-        #expect(CanvasRenderer.originalBitmap(source, cache: cache) == nil)
+        for delta: CGFloat in [1, 0.5] {
+            var wrong = source
+            wrong.pixelSize.width += delta
+            #expect(CanvasRenderer.originalBitmap(wrong, cache: nil) == nil)
+            #expect(CanvasRenderer.originalBitmap(wrong, cache: cache) == nil)
+        }
         cache.remember(image, data: Data([64]))
         #expect(cache.decoded[source.data] == nil)
         #expect(cache.decoded[Data([1])] === image)

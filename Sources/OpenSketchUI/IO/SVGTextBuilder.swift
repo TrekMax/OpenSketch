@@ -109,7 +109,7 @@ import OpenSketchCore
                 }
                 var node = scope.node; node.text = String(character); node.id = UUID()
                 let font = FontWeights.font(node)
-                let advance = advance(of: node, font: font)
+                let advance = self.advance(of: node, font: font)
                 var origin = cursor, angle = position("rotate") ?? 0
                 if let path = scope.path {
                     guard let (p,a) = path.location(at: cursor.x + advance/2) else {
@@ -134,7 +134,7 @@ import OpenSketchCore
         scope.node.text = text
         scope.node.id = UUID()
         let font = FontWeights.font(scope.node)
-        let advance = advance(of: scope.node, font: font)
+        let advance = self.advance(of: scope.node, font: font)
         let baseline = scope.attributes["alignment-baseline"] ?? scope.attributes["dominant-baseline"] ?? "alphabetic"
         let shift: Double = switch baseline {
         case "middle": font.xHeight / 2

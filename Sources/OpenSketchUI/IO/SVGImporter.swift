@@ -453,7 +453,7 @@ import OpenSketchCore
             if let raw = values["font-weight"], raw != "inherit", weight(raw, parent: 400) == nil {
                 warn(.unsupportedAttribute, element: name, sourceID: attributes["id"], feature: "font-weight", line: parser.lineNumber)
             }
-            if let raw = values["letter-spacing"], raw != "inherit" {
+            if let raw = values["letter-spacing"]?.trimmingCharacters(in: .whitespacesAndNewlines), raw != "inherit" {
                 let parent = pendingText?.attributes ?? styleContexts.last ?? [:]
                 let style = inheritedStyle(attributes, parent: parent)
                 if resolvedLetterSpacing(raw, style: style) == nil {
@@ -525,7 +525,7 @@ import OpenSketchCore
                 else { result["font-size"] = raw }
             }
             // Descendants inherit a computed length even when their font size changes.
-            if let raw = values["letter-spacing"], raw != "inherit",
+            if let raw = values["letter-spacing"]?.trimmingCharacters(in: .whitespacesAndNewlines), raw != "inherit",
                let spacing = resolvedLetterSpacing(raw, style: result) {
                 result["letter-spacing"] = spacing
             }

@@ -124,6 +124,14 @@ import OpenSketchCore
         #expect(String(decoding: bytes, as: UTF8.self) == css)
     }
 
+    @Test func handoffOnlyFitsCornersSharingACrowdedEdge() {
+        var node = artwork()
+        node.frame.size = CGSize(width: 100, height: 120)
+        node.style.cornerRadii = [80, 80, 10, 10]
+        // CSS would otherwise scale the two unrelated bottom corners to 6.25.
+        #expect(node.handoffCSS.contains("border-radius: 50px 50px 10px 10px;"))
+    }
+
     @Test func handoffMapsTextAlignmentAndHonorsDisabledPaints() {
         for alignment in ParagraphAlignment.allCases {
             var node = DesignNode(kind: .text, text: "Label")

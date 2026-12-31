@@ -77,7 +77,18 @@ enum SVGCoordinates {
         if transform.isIdentity { return original }
         let preservesEffects = original.filter != nil || original.mask != nil || original.kind == .frame && original.clipsContent
         let skewOrRotation = abs(transform.b) > 1e-9 || abs(transform.c) > 1e-9
-        let textNeedsAffine = original.kind == .text && (abs(hypot(transform.a, transform.b) - hypot(transform.c, transform.d)) > 1e-8 || abs(transform.a * transform.c + transform.b * transform.d) > 1e-8 || transform.a * transform.d - transform.b * transform.c < 0)
+        // Keep a legal local tracking value when baking the scale would
+        // put it outside the native document's supported range.
+        let textNeedsAffine: Bool
+        if original.kind == .text {
+            let scale = hypot(transform.a, transform.b)
+            textNeedsAffine = abs(scale - hypot(transform.c, transform.d)) > 1e-8 ||
+                abs(transform.a * transform.c + transform.b * transform.d) > 1e-8 ||
+                transform.a * transform.d - transform.b * transform.c < 0 ||
+                !TextRun.characterSpacingRange.contains((original.characterSpacing ?? 0) * scale)
+        } else {
+            textNeedsAffine = false
+        }
         if original.affineTransform != nil || (preservesEffects && skewOrRotation) || textNeedsAffine {
             var wrapper = DesignNode(name: original.name + " Transform", kind: .group,
                                      frame: CGRect(origin: .zero, size: original.frame.size), children: [original])
