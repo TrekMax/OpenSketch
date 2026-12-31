@@ -219,3 +219,64 @@ extension CanvasEffectCacheTests {
         #expect(cache.decoded.count == 1 && cache.decoded[data]?.width == 64)
     }
 }
+
+extension CanvasEffectCacheTests {
+    @Test func decodedBitmapHitSurvivesCapacityPressureAcrossViewports() throws {
+        let cache = FilterRenderer.Cache()
+        let source = ImageFillPreset.checker.pattern.image
+        let hot = try #require(CanvasRenderer.originalBitmap(source, cache: cache))
+        let cold = try #require(try context(1, 1).makeImage())
+        for n in 1...63 { cache.remember(cold, data: Data([UInt8(n)])) }
+        cache.finishViewport()
+        #expect(CanvasRenderer.originalBitmap(source, cache: cache) === hot)
+        cache.remember(cold, data: Data([64]))
+        #expect(cache.decoded.count == 64)
+        #expect(cache.decoded[Data([1])] == nil)
+        #expect(cache.decoded[Data([2])] === cold)
+        #expect(CanvasRenderer.originalBitmap(source, cache: cache) === hot)
+    }
+
+    @Test func decodedBitmapBudgetIncludesSourceBytesAndChargesReplacementOnce() throws {
+        let cache = FilterRenderer.Cache()
+        let large = try #require(try context(1024, 1024).makeImage())
+        let small = try #require(try context(1, 1).makeImage())
+        // Twelve 4 MiB bitmaps would fit exactly without their encoded keys.
+        for n in 0..<12 { cache.remember(large, data: Data([UInt8(n)])) }
+        #expect(cache.decoded.count == 11)
+        #expect(cache.decoded[Data([0])] == nil)
+        for _ in 0..<12 { cache.remember(large, data: Data([1])) }
+        #expect(cache.decoded.count == 11)
+        cache.remember(small, data: Data([1]))
+        cache.remember(large, data: Data([12]))
+        #expect(cache.decoded.count == 12)
+        #expect(cache.decoded[Data([1])] === small)
+        cache.remember(large, data: Data([13]))
+        #expect(cache.decoded.count == 12)
+        #expect(cache.decoded[Data([2])] == nil)
+        #expect(cache.decoded[Data([3])] === large)
+    }
+
+    @Test func oversizedBitmapBypassesCacheAndLeavesHotEntriesUntouched() throws {
+        let cache = FilterRenderer.Cache()
+        let hot = try #require(try context(2, 2).makeImage())
+        let over = try #require(try context(3072, 4096).makeImage())
+        cache.remember(hot, data: Data([1]))
+        cache.remember(over, data: Data([2]))
+        #expect(cache.decoded.count == 1)
+        #expect(cache.decoded[Data([1])] === hot)
+    }
+}
+
+extension CanvasEffectCacheTests {
+    @Test func wrongSourceDimensionsDoNotPromoteAnUnusableBitmap() throws {
+        let cache = FilterRenderer.Cache()
+        var source = ImageFillPreset.checker.pattern.image
+        let image = try #require(CanvasRenderer.originalBitmap(source, cache: cache))
+        for n in 1...63 { cache.remember(image, data: Data([UInt8(n)])) }
+        source.pixelSize.width += 1
+        #expect(CanvasRenderer.originalBitmap(source, cache: cache) == nil)
+        cache.remember(image, data: Data([64]))
+        #expect(cache.decoded[source.data] == nil)
+        #expect(cache.decoded[Data([1])] === image)
+    }
+}
