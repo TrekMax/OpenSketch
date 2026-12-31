@@ -16,8 +16,7 @@ extension EditorSession {
         case .ungroup:
             if selection.count == 1, let id = selection.first, node(id)?.kind != .group { return false }
         case .booleanRestore:
-            guard selection.count == 1, let id = selection.first, let item = node(id) else { return false }
-            return item.kind == .path && item.booleanSource != nil
+            return BooleanRestoration.canRestore(document, pageID: pageID, selection: selection)
         default: break
         }
         if case .boolean(let operation) = command {

@@ -61,9 +61,9 @@ extension EditorSession {
         guard editable(nodeID),maskEditingGroup==nil,let node=document.node(id:nodeID),let mask=node.mask,
               let world=SceneGeometry.worldTransform(id:nodeID,in:page) else{return}
         var group=DesignNode(name:L10n.text("蒙版内容"),kind:.group,frame:CGRect(origin:.zero,size:node.frame.size),children:mask.nodes.map{$0.cloned()})
-        let center=CGPoint(x:node.frame.width/2,y:node.frame.height/2).applying(world)
-        group.frame.origin=CGPoint(x:center.x-node.frame.width/2,y:center.y-node.frame.height/2)
-        group.rotation=atan2(world.b,world.a)*180 / .pi
+        // Draft and target share the complete world transform, including a
+        // reflected, scaled or sheared ancestor.
+        group = SceneGeometry.settingLocalTransform(world, on: group)
         let previousHistory = history, previousDocument = document
         change{try? $0.insertNode(group,into:pageID)}
         guard document.node(id:group.id) != nil else{return}
@@ -79,7 +79,10 @@ extension EditorSession {
             guard original == maskEditingOriginal else { message = "效果已改变，请取消并重新编辑。"; return }
             do {
                 let transform=from.concatenating(to.inverted())
-                let nodes=try group.children.map{try SVGCoordinates.applying(transform,to:$0.cloned())}
+                let nodes = group.children.map { child in
+                    let local = SceneGeometry.localTransform(for: child).concatenating(transform)
+                    return SceneGeometry.settingLocalTransform(local, on: child.cloned())
+                }
                 var candidate = publishedDocument
                 candidate.updateNode(id: target) { $0.mask = .content(region: original.region, nodes: nodes, alphaOnly: original.alphaOnly) }
                 candidate = try StackLayoutEngine.reconciling(candidate, from: publishedDocument)

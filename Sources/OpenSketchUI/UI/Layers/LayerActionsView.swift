@@ -152,6 +152,28 @@ struct LayerActionsView: View {
             .menuIndicator(.hidden)
             .foregroundStyle(.primary)
             if session.pathInspector == nil {
+                if session.selection.count > 1 {
+                    HStack(spacing: 6) {
+                        Button {
+                            session.createStencil(.mask)
+                        } label: {
+                            Label(L10n.text("底层蒙版"), systemImage: "rectangle.on.rectangle.angled")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .disabled(!session.canCreateStencil(.mask))
+                        .help(L10n.text("用最底层的不透明度遮罩其余选中图层"))
+                        .accessibilityIdentifier("layer.maskFromBottom")
+                        Button {
+                            session.createStencil(.clip)
+                        } label: {
+                            Label(L10n.text("顶层裁剪"), systemImage: "crop")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .disabled(!session.canCreateStencil(.clip))
+                        .help(L10n.text("用最上方的矩形、椭圆或闭合路径裁剪其余选中图层"))
+                        .accessibilityIdentifier("layer.clipFromTop")
+                    }
+                }
                 if let layout = session.smartLayout {
                     InspectorSpacingControls(session: session, layout: layout)
                         .id(session.selection)

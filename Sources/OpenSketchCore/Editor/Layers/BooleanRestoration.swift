@@ -5,7 +5,7 @@ public enum BooleanRestoration {
                                   selection: Set<UUID>) -> Bool {
         guard selection.count == 1, let id = selection.first,
               let node = document.node(id: id), node.kind == .path,
-              node.booleanSource != nil,
+              node.booleanSource != nil, BooleanLayerEditing.accessible(id, in: document),
               document.pageContaining(nodeID: id) == pageID else { return false }
         return true
     }
@@ -22,14 +22,23 @@ public enum BooleanRestoration {
         var candidate = document
         var siblings = parentID.flatMap { candidate.node(id: $0)?.children } ?? candidate.pages[pageIndex].nodes
         guard let index = siblings.firstIndex(where: { $0.id == id }) else { throw LayerEditError.invalidSelection }
-        let local = SceneGeometry.localTransform(for: result)
+        // Stored operands use the original parent's coordinates. Rebuild the
+        // original result bounds, including for older documents and subtraction
+        // where the union of the operands is not the result’s bounding box.
+        let paths = try source.operands.map { try BooleanLayerEditing.outline(of: $0) }
+        let bounds = try PathEditing.normalized(BooleanEditing.combine(paths, operation: source.operation)).frame
+        let delta = CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)
+            .concatenating(CGAffineTransform(scaleX: result.frame.width / bounds.width, y: result.frame.height / bounds.height))
+            .concatenating(SceneGeometry.localTransform(for: result))
         let restored = source.operands.map { original -> DesignNode in
-            var operand = original
-            let center = CGPoint(x: operand.frame.midX, y: operand.frame.midY).applying(local)
-            operand.frame.origin = CGPoint(x: center.x - operand.frame.width / 2,
-                                           y: center.y - operand.frame.height / 2)
-            operand.rotation += result.rotation
-            return operand
+            // Duplicated results in legacy files can share the stored IDs.
+            var operand = document.node(id: original.id) == nil ? original : original.cloned()
+            if delta.a == 1, delta.d == 1, delta.b == 0, delta.c == 0 {
+                operand.frame.origin = operand.frame.origin.applying(delta)
+                return operand
+            }
+            let transform = SceneGeometry.localTransform(for: operand).concatenating(delta)
+            return SceneGeometry.settingLocalTransform(transform, on: operand)
         }
         siblings.remove(at: index)
         siblings.insert(contentsOf: restored, at: index)

@@ -810,3 +810,13 @@
 "隐藏时保留空间" = "Reserve space when hidden";
 "输入 0 解除对应限制" = "Enter 0 to clear a limit";
 "尺寸上下限无效，已保留原值" = "Invalid size range. Original limits kept.";
+"蒙版组" = "Mask Group";
+"裁剪组" = "Clipping Group";
+"底层蒙版" = "Bottom Mask";
+"顶层裁剪" = "Top Clip";
+"用最底层的不透明度遮罩其余选中图层" = "Mask the other selected layers with the bottom layer’s alpha";
+"用最上方的矩形、椭圆或闭合路径裁剪其余选中图层" = "Clip the other selected layers to the top rectangle, ellipse or closed path";
+"Alpha 蒙版" = "Alpha Mask";
+"亮度蒙版" = "Luminance Mask";
+"将蒙版内容还原为可编辑图层" = "Restore the mask as editable layers";
+"删除蒙版" = "Delete Mask";

@@ -4,20 +4,13 @@ import CoreGraphics
 public enum BooleanLayerEditing {
     public static func canApply(_ operation: BooleanOperation, to document: DesignDocument,
                                 pageID: UUID, selection: Set<UUID>) -> Bool {
-        (try? prepare(operation, document: document, pageID: pageID, selection: selection)) != nil
+        (try? prepare(document: document, pageID: pageID, selection: selection)) != nil
     }
 
     public static func apply(_ operation: BooleanOperation, to document: DesignDocument,
                              pageID: UUID, selection: Set<UUID>) throws -> LayerEditResult {
-        let prepared = try prepare(operation, document: document, pageID: pageID, selection: selection)
-        let combinedWorld = try BooleanEditing.combine(prepared.paths, operation: operation)
-        guard let parentTransform = prepared.parentTransform else { throw LayerEditError.invalidGeometry }
-        var localTransform = parentTransform.inverted()
-        guard let localPath = SceneGeometry.cgPath(for: combinedWorld).copy(using: &localTransform) else {
-            throw LayerEditError.invalidGeometry
-        }
-        let localVector = try BooleanEditing.vectorPath(from: localPath)
-        let geometry = try PathEditing.normalized(localVector)
+        let prepared = try prepare(document: document, pageID: pageID, selection: selection)
+        let geometry = try PathEditing.normalized(BooleanEditing.combine(prepared.paths, operation: operation))
         var result = DesignNode(name: "布尔结果", kind: .path, frame: geometry.frame,
                                 style: prepared.nodes[0].style, path: geometry.path)
         result.style.cornerRadius = 0
@@ -46,10 +39,9 @@ public enum BooleanLayerEditing {
         var nodes: [DesignNode]
         var paths: [VectorPath]
         var parentID: UUID?
-        var parentTransform: CGAffineTransform?
     }
 
-    private static func prepare(_ operation: BooleanOperation, document: DesignDocument,
+    private static func prepare(document: DesignDocument,
                                 pageID: UUID, selection: Set<UUID>) throws -> Preparation {
         guard selection.count >= 2, let page = document.pages.first(where: { $0.id == pageID }) else {
             throw LayerEditError.invalidSelection
@@ -60,26 +52,41 @@ public enum BooleanLayerEditing {
         guard nodes.allSatisfy({ document.parentID(of: $0.id) == parentID }) else {
             throw LayerEditError.differentParents
         }
-        var parentTransform = CGAffineTransform.identity
-        if let parentID, let found = SceneGeometry.worldTransform(id: parentID, in: page) {
-            parentTransform = found
-        }
+        guard accessible(parentID, in: document) else { throw LayerEditError.lockedOrHidden }
         let paths = try nodes.map { node -> VectorPath in
-            guard node.isVisible, !node.isLocked, node.style.fill != nil else { throw LayerEditError.invalidSelection }
-            let rect = CGRect(origin: .zero, size: node.frame.size)
-            let local: CGPath
-            switch node.kind {
-            case .rectangle: local = SceneGeometry.rectanglePath(rect, style: node.style)
-            case .ellipse: local = CGPath(ellipseIn: rect, transform: nil)
-            case .path:
-                guard BooleanEditing.isClosed(node.path) else { throw BooleanEditingError.openPath }
-                local = SceneGeometry.cgPath(for: node.path)
-            default: throw LayerEditError.invalidSelection
-            }
-            var transform = SceneGeometry.localTransform(for: node).concatenating(parentTransform)
-            guard let world = local.copy(using: &transform) else { throw LayerEditError.invalidGeometry }
-            return try BooleanEditing.vectorPath(from: world)
+            guard node.isVisible, !node.isLocked else { throw LayerEditError.lockedOrHidden }
+            let path = try outline(of: node)
+            guard node.style.hasVisibleFill else { throw LayerEditError.invalidSelection }
+            return path
         }
-        return Preparation(nodes: nodes, paths: paths, parentID: parentID, parentTransform: parentTransform)
+        return Preparation(nodes: nodes, paths: paths, parentID: parentID)
+    }
+
+    static func accessible(_ id: UUID?, in document: DesignDocument) -> Bool {
+        var current = id
+        while let value = current {
+            guard let node = document.node(id: value), node.isVisible, !node.isLocked else { return false }
+            current = document.parentID(of: value)
+        }
+        return true
+    }
+
+    /// All operands share one parent. Working in that coordinate space avoids
+    /// rounding a rotated or sheared ancestor into the geometry twice.
+    package static func outline(of node: DesignNode) throws -> VectorPath {
+        let rect = CGRect(origin: .zero, size: node.frame.size)
+        let local: CGPath
+        switch node.kind {
+        case .rectangle: local = SceneGeometry.rectanglePath(rect, style: node.style)
+        case .ellipse: local = CGPath(ellipseIn: rect, transform: nil)
+        case .path:
+            guard BooleanEditing.isClosed(node.path) else { throw BooleanEditingError.openPath }
+            try PathEditing.validate(node.path)
+            local = SceneGeometry.cgPath(for: node.path)
+        default: throw LayerEditError.invalidSelection
+        }
+        var transform = SceneGeometry.localTransform(for: node)
+        guard let path = local.copy(using: &transform) else { throw LayerEditError.invalidGeometry }
+        return try BooleanEditing.vectorPath(from: path)
     }
 }

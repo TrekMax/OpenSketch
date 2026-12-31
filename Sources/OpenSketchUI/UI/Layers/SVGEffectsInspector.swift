@@ -15,7 +15,17 @@ struct SVGEffectsInspector: View {
             }
             if let mask=node.mask {
                 Button(L10n.text("编辑蒙版内容")){session.beginMaskEditing(node.id)}
-                HStack { Text(mask.alphaOnly ? "Alpha Mask" : "Luminance Mask");Spacer();Button(L10n.text("解除")){session.editSVGEffect(.removeMask,nodeID:node.id)} }
+                HStack {
+                    Text(L10n.text(mask.alphaOnly ? "Alpha 蒙版" : "亮度蒙版"))
+                    Spacer()
+                    Button(L10n.text("解除")) { session.releaseMask(node.id) }
+                        .help(L10n.text("将蒙版内容还原为可编辑图层"))
+                        .accessibilityIdentifier("layer.releaseMask")
+                    Button { session.editSVGEffect(.removeMask, nodeID: node.id) } label: {
+                        Image(systemName: "trash")
+                    }.help(L10n.text("删除蒙版"))
+                }.disabled(!session.effectDraftIDs.isEmpty)
+
                 LabeledContent(L10n.text("范围"),value:"\(Int(mask.region.width)) × \(Int(mask.region.height))")
                 regionFields(mask.region) { region in session.update(node.id) { n in
                     if let mask=n.mask { n.mask = .content(region:region,nodes:mask.nodes,alphaOnly:mask.alphaOnly) }
