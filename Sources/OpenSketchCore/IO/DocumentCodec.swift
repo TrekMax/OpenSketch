@@ -419,16 +419,10 @@ public enum DocumentCodec {
                         throw DocumentCodecError.invalidContent("textRuns")
                     }
                     let value = node.text as NSString
-                    let length = value.length
-                    func boundary(_ i: Int) -> Bool {
-                        i == length || !(0xDC00...0xDFFF).contains(value.character(at: i))
-                    }
                     var end = 0
                     for run in runs {
                         let span = run.range
-                        guard span.location >= end, span.length > 0, span.length <= length,
-                              span.location <= length - span.length,
-                              boundary(span.location), boundary(NSMaxRange(span)),
+                        guard TextRun.valid(span, after: end, in: value),
                               run.color?.variableID == nil else { throw DocumentCodecError.invalidContent("textRun") }
                         if let name = run.fontName { try string(name) }
                         if let size = run.fontSize { try number(size, in: 0.1...1e5, field: "fontSize") }

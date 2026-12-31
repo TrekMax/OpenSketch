@@ -25,19 +25,15 @@ struct StackInspector: View {
                 }
             }
             if nested {
-                HStack {
-                    Text(L10n.text("脱离布局")).foregroundStyle(.secondary)
-                    Spacer()
-                    Toggle(L10n.text("脱离布局"), isOn: Binding(get: { absolute }, set: { value in
-                        session.changeStackNode(node.id) {
-                            var pins = $0.constraints ?? NodeConstraints()
-                            pins.ignoresStack = value
-                            $0.constraints = pins
-                        }
-                    }))
-                    .labelsHidden().toggleStyle(InspectorPaintSwitch())
-                    .accessibilityIdentifier("inspector.stackIgnore")
-                }
+                Toggle(L10n.text("脱离布局"), isOn: Binding(get: { absolute }, set: { value in
+                    session.changeStackNode(node.id) {
+                        var pins = $0.constraints ?? NodeConstraints()
+                        pins.ignoresStack = value
+                        $0.constraints = pins
+                    }
+                }))
+                .toggleStyle(InspectorPaintSwitch())
+                .accessibilityIdentifier("inspector.stackIgnore")
             }
             if node.stackLayout != nil || (nested && !absolute) {
                 HStack(spacing: 6) {

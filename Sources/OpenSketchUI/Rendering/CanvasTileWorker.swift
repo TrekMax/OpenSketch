@@ -184,11 +184,12 @@ final class CanvasTileWorker: Sendable {
 
     private final class Channel: Sendable {
         let encode: @Sendable (DesignDocument) throws -> Data
-        let process = Process()
+        let process: Process
         let wake = DispatchSemaphore(value: 0)
         let state = Mutex<(closed: Bool, job: Job?)>((false, nil))
 
-        init(encode: @escaping @Sendable (DesignDocument) throws -> Data) {
+        init(process: Process, encode: @escaping @Sendable (DesignDocument) throws -> Data) {
+            self.process = process
             self.encode = encode
         }
 
@@ -301,9 +302,9 @@ final class CanvasTileWorker: Sendable {
     private let viewport: Bool
     var isClosed: Bool { channel.state.withLock { $0.closed } }
 
-    init(page: DesignPage, executable: URL, purpose: Purpose = .pan,
+    init(page: DesignPage, executable: URL, purpose: Purpose = .pan, process: Process = Process(),
          encode: @escaping @Sendable (DesignDocument) throws -> Data = DocumentCodec.encodeRenderSnapshot) {
-        channel = Channel(encode: encode)
+        channel = Channel(process: process, encode: encode)
         let viewport = purpose == .viewport
         self.viewport = viewport
         // DocumentCodec can recurse past the stack of a GCD worker. Keep

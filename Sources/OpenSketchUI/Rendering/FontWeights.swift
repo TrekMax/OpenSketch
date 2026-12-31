@@ -64,6 +64,13 @@ enum FontWeights {
         return faces
     }())
 
+    static func font(_ node: DesignNode, run: TextRun) -> NSFont {
+        var span = node
+        if let name = run.fontName { span.fontName = name; span.fontWeight = nil }
+        if let size = run.fontSize { span.fontSize = size }
+        return font(span)
+    }
+
     static func font(_ node: DesignNode, scale: CGFloat = 1) -> NSFont {
         let size = node.fontSize * scale
         let original = NSFont(name: node.fontName, size: size)

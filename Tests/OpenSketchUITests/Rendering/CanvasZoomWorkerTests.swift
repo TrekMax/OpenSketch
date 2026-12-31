@@ -256,18 +256,18 @@ extension CanvasZoomWorkerTests {
 
 extension CanvasZoomWorkerTests {
     @Test func failedBoardEncodingReapsTheAlreadyStartedViewport() async throws {
-        let tool = try makeTool()
-        defer { try? FileManager.default.removeItem(at: tool.deletingLastPathComponent()) }
-        let log = tool.appendingPathExtension("log")
-        let renderer = CanvasTileWorker(page: DesignPage(nodes: []), executable: tool, purpose: .viewport) { _ in
-            for _ in 0..<100 where !FileManager.default.fileExists(atPath: log.path) {
-                Thread.sleep(forTimeInterval: 0.01)
-            }
+        // Observe the real renderer. On an immediate encoding failure the
+        // child may be reaped before a shell wrapper can even write its PID.
+        let process = Process()
+        let renderer = CanvasTileWorker(page: DesignPage(nodes: []), executable: CanvasWorkerTests.executable,
+                                        purpose: .viewport, process: process) { _ in
+            #expect(process.isRunning && process.processIdentifier > 0)
             throw CocoaError(.fileWriteUnknown)
         }
         let result = await renderer.render(request())
         #expect(result == nil)
-        let pid = try #require(starts(tool).first).pid
+        let pid = process.processIdentifier
+        try #require(pid > 0)
         try await expectExit(pid)
     }
 }

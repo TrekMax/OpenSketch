@@ -12,14 +12,8 @@ extension TextLayout {
         for run in runs where run.range.location >= 0 && run.range.length > 0 &&
             run.range.length <= text.length && run.range.location <= text.length - run.range.length {
             if run.fontName != nil || run.fontSize != nil {
-                var span = node
-                if let name = run.fontName {
-                    span.fontName = name
-                    span.fontWeight = nil
-                    text.addAttribute(sourceFace, value: name, range: run.range)
-                }
-                if let size = run.fontSize { span.fontSize = size }
-                text.addAttribute(.font, value: FontWeights.font(span), range: run.range)
+                if let name = run.fontName { text.addAttribute(sourceFace, value: name, range: run.range) }
+                text.addAttribute(.font, value: FontWeights.font(node, run: run), range: run.range)
             }
             if let ink = run.color { text.addAttribute(.foregroundColor, value: ink.nsColor, range: run.range) }
             if run.underline { text.addAttribute(.underlineStyle, value: 1, range: run.range) }

@@ -19,6 +19,15 @@ public struct TextRun: Codable, Equatable, Sendable {
         self.strikethrough = strikethrough
     }
 
+    /// Reject invalid UTF-16 without adding possibly hostile offsets first.
+    package static func valid(_ span: NSRange, after previousEnd: Int, in value: NSString) -> Bool {
+        func boundary(_ i: Int) -> Bool {
+            i == value.length || !(0xDC00...0xDFFF).contains(value.character(at: i))
+        }
+        return span.location >= previousEnd && span.length > 0 && span.length <= value.length &&
+            span.location <= value.length - span.length && boundary(span.location) && boundary(NSMaxRange(span))
+    }
+
     public var isPlain: Bool {
         fontName == nil && fontSize == nil && color == nil && !underline && !strikethrough
     }
