@@ -122,7 +122,7 @@ struct CanvasTransformDrag {
     var references: PenSnapping?
     var preview: DesignNode?
 
-    func transformed(from down: CGPoint, to point: CGPoint, flags: NSEvent.ModifierFlags) -> DesignNode {
+    @MainActor func transformed(from down: CGPoint, to point: CGPoint, flags: NSEvent.ModifierFlags) -> DesignNode {
         let original = box.node
         if down == point { return original }
         let local = SceneGeometry.localTransform(for: original)
@@ -151,6 +151,7 @@ struct CanvasTransformDrag {
             let size = original.frame.size
             node.frame.size = resized(by: motion, proportional: flags.contains(.shift))
             guard node.frame.size != size else { return original }
+            FontWeights.reflowAfterResize(&node, from: original)
             anchor = centered ? center : handle.point(in: rect, opposite: true)
         }
         return original.adjusted(to: node, keeping: anchor)

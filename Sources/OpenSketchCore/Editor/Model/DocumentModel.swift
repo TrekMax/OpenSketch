@@ -5,6 +5,10 @@ public enum NodeKind: String, Codable, CaseIterable, Sendable {
     case frame, group, rectangle, ellipse, text, path
 }
 
+public enum TextSizing: String, Codable, CaseIterable, Sendable {
+    case autoWidth, autoHeight, fixed
+}
+
 public enum StackAxis: String, Codable, CaseIterable, Sendable { case horizontal, vertical }
 public enum StackAlignment: String, Codable, CaseIterable, Sendable { case leading, center, trailing, fill }
 public enum StackSizing: String, Codable, CaseIterable, Sendable { case fixed, fit, fill }
@@ -444,6 +448,11 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var fontSize: Double
     public var textAlignment: ParagraphAlignment
     public var textBaseline: Double?
+    /// Absent for legacy text and SVG labels with their own baseline anchor.
+    public var textSizing: TextSizing?
+    public var effectiveTextSizing: TextSizing {
+        textSizing ?? (constraints?.fitsTextWidth == true || textBaseline != nil ? .autoWidth : .fixed)
+    }
     public var path: VectorPath
     public var children: [DesignNode]
     public var booleanSource: BooleanSource?
@@ -483,7 +492,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, kind, frame, rotation, isVisible, isLocked, clipsContent, style, text, fontName
-        case fontWeight, fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID
+        case textSizing, fontWeight, fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID
         case stackLayout, constraints, selectsChildren, componentSourceID, prototypeLink, omitsBackgroundOnExport, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform, isSVGContainer, svgContainerBaseSize
     }
 
@@ -520,6 +529,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 24
         textAlignment = try c.decodeIfPresent(ParagraphAlignment.self, forKey: .textAlignment) ?? .left
         textBaseline = try c.decodeIfPresent(Double.self, forKey: .textBaseline)
+        textSizing = try c.decodeIfPresent(TextSizing.self, forKey: .textSizing)
         path = try c.decodeIfPresent(VectorPath.self, forKey: .path) ?? .init()
         children = try c.decodeIfPresent([DesignNode].self, forKey: .children) ?? []
         booleanSource = try c.decodeIfPresent(BooleanSource.self, forKey: .booleanSource)
@@ -551,6 +561,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(fontWeight, forKey: .fontWeight)
         try c.encode(fontSize, forKey: .fontSize); try c.encode(textAlignment, forKey: .textAlignment)
         try c.encodeIfPresent(textBaseline, forKey: .textBaseline)
+        try c.encodeIfPresent(textSizing, forKey: .textSizing)
         try c.encode(path, forKey: .path); try c.encodeIfPresent(booleanSource, forKey: .booleanSource)
         try c.encodeIfPresent(filter, forKey: .filter)
         try c.encodeIfPresent(clip, forKey: .clip)

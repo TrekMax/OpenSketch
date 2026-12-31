@@ -39,6 +39,27 @@ private final class OutlineLayoutManager: NSLayoutManager {
         return (storage, manager, container)
     }
     static func measure(_ node: DesignNode) -> CGSize { let (storage, manager, container) = layout(node); return withExtendedLifetime(storage) { manager.usedRect(for: container).size } }
+    /// Use the same TextKit glyphs and line fragments for measuring, drawing and input.
+    /// A final hard break reserves a visible insertion line even without a glyph.
+    static func fittedSize(_ node: DesignNode) -> CGSize {
+        let mode = node.effectiveTextSizing
+        guard mode != .fixed else { return node.frame.size }
+        var probe = node
+        if mode == .autoWidth {
+            probe.frame.size.width = 1e7
+            probe.textAlignment = .left
+        }
+        probe.frame.size.height = 1e7
+        let (storage, manager, container) = layout(probe)
+        return withExtendedLifetime(storage) {
+            let used = manager.usedRect(for: container)
+            let width = mode == .autoWidth ? min(1e7, max(1, ceil(used.width))) : node.frame.width
+            let natural = manager.defaultLineHeight(for: FontWeights.font(node))
+            let height = max(natural, used.maxY, manager.extraLineFragmentRect.maxY)
+            return CGSize(width: width, height: min(1e7, ceil(height)))
+        }
+    }
+
     static func outline(_ node: DesignNode) -> CGPath {
         let result = CGMutablePath()
         if let baseline = node.textBaseline {

@@ -138,6 +138,7 @@ struct InspectorView: View {
                 materialControls(node)
                 if node.kind == .text {
                     sectionTitle(L10n.text("文字"))
+                    TextSizingControl(session: session, node: node)
                     TextField(L10n.text("文字内容"), text: textBinding(node, \.text), axis: .vertical)
                         .lineLimit(3...8).modifier(EditorFieldStyle(roundedInDark: true))
                         .accessibilityIdentifier("inspector.text")

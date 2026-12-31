@@ -11,21 +11,31 @@ enum FontWeights {
         return (closest + 1) * 100
     }
 
-    static func fit(_ node: inout DesignNode) {
-        guard node.kind == .text, node.constraints?.fitsTextWidth == true || node.textBaseline != nil else { return }
+    @MainActor static func reflowAfterResize(_ node: inout DesignNode, from original: DesignNode) {
+        guard node.kind == .text, node.textBaseline == nil, original.effectiveTextSizing != .fixed else { return }
+        if node.frame.height != original.frame.height {
+            node.textSizing = .fixed
+        } else if node.frame.width != original.frame.width {
+            node.textSizing = .autoHeight
+            node.frame.size = TextLayout.fittedSize(node)
+        }
+    }
+
+    @MainActor static func fit(_ node: inout DesignNode) {
+        guard node.kind == .text, node.effectiveTextSizing != .fixed else { return }
+        if node.textBaseline == nil {
+            let factor: CGFloat = node.textAlignment == .center ? 0.5 : node.textAlignment == .right ? 1 : 0
+            var fitted = node
+            fitted.frame.size = TextLayout.fittedSize(node)
+            node = node.adjusted(to: fitted, keeping: CGPoint(x: factor * node.frame.width, y: 0))
+            return
+        }
         let face = font(node)
         func advance(_ text: String) -> CGFloat {
             let string = NSAttributedString(string: text, attributes: [.font: face])
             return CTLineGetTypographicBounds(CTLineCreateWithAttributedString(string), nil, nil, nil)
         }
-        guard let baseline = node.textBaseline else {
-            // Auto-width labels grow to the longest hard line. Measuring all
-            // lines as one CTLine would merge their advances.
-            let width = node.text.split(whereSeparator: { $0.isNewline }).lazy
-                .map { advance(String($0)) }.max() ?? 0
-            node.frame.size.width = max(0.1, ceil(width))
-            return
-        }
+        guard let baseline = node.textBaseline else { return }
         let width = advance(node.text)
         // Keep the SVG anchor fixed in parent space, including rotated labels.
         let factor: CGFloat = node.textAlignment == .center ? 0.5 : node.textAlignment == .right ? 1 : 0

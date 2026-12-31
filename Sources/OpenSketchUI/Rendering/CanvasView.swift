@@ -533,6 +533,13 @@ struct CanvasHost: NSViewRepresentable {
             finishPathEditing(commit: true)
         }
         session.finishInput?(); window?.makeFirstResponder(self)
+        if session.tool == .text, let (hit, _) = canvasHit(at: point, modifiers: event.modifierFlags),
+           session.node(hit)?.kind == .text, session.editable(hit) {
+            session.selection = [hit]
+            beginText(hit, at: convert(event.locationInWindow, from: nil))
+            if textID == hit { textCreationTool = .text }
+            return
+        }
         let p = point; start = p; creation = nil; creationTool = nil; resizing = nil
         if session.tool == .select {
             if event.clickCount == 1, let axis = CanvasGradient(session: session),
@@ -583,7 +590,13 @@ struct CanvasHost: NSViewRepresentable {
         } else {
             session.beginGesture()
             let kind = NodeKind(rawValue: session.tool.rawValue) ?? .rectangle
-            let node = DesignNode(name: session.tool.title, kind: kind, frame: CGRect(x: p.x, y: p.y, width: kind == .text ? 240 : 120, height: kind == .text ? 80 : 100), text: kind == .text ? L10n.text("输入文字") : "")
+            var node = DesignNode(name: session.tool.title, kind: kind,
+                                  frame: CGRect(x: p.x, y: p.y, width: 120, height: 100))
+            if kind == .text {
+                node.text = L10n.text("输入文字")
+                node.textSizing = .autoWidth
+                FontWeights.fit(&node)
+            }
             if session.create(node) { creation = node.id; creationTool = session.tool } else { session.cancelGesture(); start = nil }
         }
         needsDisplay = true
@@ -608,7 +621,24 @@ struct CanvasHost: NSViewRepresentable {
         if updateGradientDrag(to: p, flags: event.modifierFlags) { return }
         if updateSpacingDrag(to: p) || updateArrangementDrag(to: p) || updateMarquee(to: p) { return }
         guard let start else { return }
-        if let id = creation { session.document.updateNode(id: id) { $0.frame = CGRect(x: min(start.x,p.x), y: min(start.y,p.y), width: max(1,abs(p.x-start.x)), height: max(1,abs(p.y-start.y))) } }
+        if let id = creation {
+            let dx = abs(p.x - start.x), dy = abs(p.y - start.y)
+            let zoom = session.zoom
+            session.updateOnPage(id) { node in
+                node.frame = CGRect(x: min(start.x, p.x), y: min(start.y, p.y), width: max(1, dx), height: max(1, dy))
+                guard node.kind == .text else { return }
+                if dx * zoom < 3 && dy * zoom < 3 {
+                    node.frame.origin = start
+                    node.textSizing = .autoWidth
+                } else if dy < node.fontSize {
+                    node.frame.origin.y = start.y
+                    node.textSizing = .autoHeight
+                } else {
+                    node.textSizing = .fixed
+                }
+                FontWeights.fit(&node)
+            }
+        }
         else if resizing != nil {
             updateTransform(to: p, flags: event.modifierFlags)
         } else {

@@ -726,3 +726,7 @@
 "替换全部" = "Replace All";
 "图层样式" = "Layer Style";
 "本页没有使用该样式的可编辑图层" = "No editable layers on this page use this style.";
+"文字尺寸" = "Text Resizing";
+"自动宽度" = "Auto Width";
+"自动高度" = "Auto Height";
+"固定尺寸" = "Fixed";

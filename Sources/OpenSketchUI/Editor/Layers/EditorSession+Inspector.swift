@@ -78,7 +78,7 @@ enum InspectorNumberProperty: String, CaseIterable {
         case .fontSize: return min(1000, max(1, value))
         }
     }
-    func write(_ value: Double, to node: inout DesignNode) {
+    @MainActor func write(_ value: Double, to node: inout DesignNode) {
         switch self {
         case .x: node.frame.origin.x = value; case .y: node.frame.origin.y = value
         case .width: node.frame.size.width = value; node.syncSVGScale()

@@ -79,7 +79,7 @@ extension InspectorNumberProperty {
     }
 }
 
-extension InspectorNumberEdit {
+@MainActor extension InspectorNumberEdit {
     /// Always start from the mouse-down snapshot. Successive scrubs must not
     /// rescale paths, descendants or gaps using the previous preview.
     func transformed(to value: Double, anchorOverride: InspectorAnchor? = nil) -> DesignNode {
@@ -136,6 +136,7 @@ extension InspectorNumberEdit {
                     ? original.frame.height * (size.height / base.height) : size.height
             }
         }
+        FontWeights.reflowAfterResize(&result, from: original)
         return original.adjusted(to: result, keeping: anchor.localPoint(in: original))
     }
 }

@@ -34,6 +34,8 @@ extension CanvasView {
         super.resetCursorRects()
         if zoomTool != nil {
             addCursorRect(visibleRect, cursor: NSEvent.modifierFlags.contains(.option) ? .zoomOut : .zoomIn)
+        } else if session.tool == .text {
+            addCursorRect(visibleRect, cursor: .iBeam)
         } else if layerMove?.step != nil {
             addCursorRect(visibleRect, cursor: .dragCopy)
         } else if let pointer = pathCursor {
