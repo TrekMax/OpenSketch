@@ -157,6 +157,29 @@ extension CanvasEffectCacheTests {
         #expect(cache.count == 2)
     }
 
+    @Test func warmupKeepsDistinctPathsAndReleasesItsCache() {
+        // The two-point margin makes the 256-point mask saturate at 16x.
+        let rect = CGRect(x: 0, y: 0, width: 254, height: 50)
+        let shadow = LayerShadow(inner: false, offset: .zero, blur: 0, spread: 0, color: .black, blend: .normal)
+        var square = DesignNode(kind: .rectangle, frame: rect)
+        square.style.shadows = [shadow]
+        var rounded = square.cloned()
+        rounded.style.cornerRadius = 12
+        let board = DesignNode(kind: .frame, children: [square, rounded, square.cloned()])
+        weak var released: MaterialRenderer.ShadowCache?
+        do {
+            let cache = MaterialRenderer.ShadowCache()
+            released = cache
+            MaterialRenderer.prepareShadows(board, cache: cache) { false }
+            #expect(cache.count == 2)
+            for node in [square, rounded] {
+                let path = SceneGeometry.rectanglePath(rect, style: node.style)
+                #expect(cache.image(for: shadow, path: path, scale: 16)?.width == 4096)
+            }
+        }
+        #expect(released == nil)
+    }
+
     @Test func repeatedButtonsShareOneWarmupAndLeaveRoomForDifferentShadows() {
         var button = DesignNode(kind: .rectangle, frame: CGRect(x: 0, y: 0, width: 220, height: 60))
         button.style.shadows = [LayerShadow(inner: true, offset: .zero, blur: 1, spread: 0,

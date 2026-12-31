@@ -98,13 +98,29 @@ import OpenSketchCore
         return shadow.inner ? bounds.union(extent) : extent
     }
 
+    // Swift 6.3 diagnoses a direct capture of the path and mutable cache in
+    // the pool even when the recursive visitor is explicitly @MainActor.
+    @MainActor private final class ShadowWarmup {
+        private let path: CGPath
+        private let cache: ShadowCache
+
+        init(path: CGPath, cache: ShadowCache) {
+            self.path = path
+            self.cache = cache
+        }
+
+        func render(_ shadow: LayerShadow, region: CGRect, scale: CGFloat) {
+            _ = MaterialRenderer.shadowMask(shadow, path: path, region: region, scale: scale,
+                                            cache: cache, viewport: nil)
+        }
+    }
+
     // A focused board often has several large inner/outer shadows. At high
     // zoom their masks reach the bitmap limit and stop changing resolution.
     // Only speculate on complete masks, never on a viewport's cropped rows.
     static func prepareShadows(_ board: DesignNode, cache: ShadowCache, inputWaiting: () -> Bool) {
         var remaining = 6
         var visits = 256
-        // Keep the path and cache on the renderer's actor inside each autorelease pool.
         @MainActor func visit(_ node: DesignNode) {
             visits -= 1
             guard node.isVisible else { return }
@@ -119,10 +135,8 @@ import OpenSketchCore
                     guard (4...20).contains(scale) else { continue }
                     if inputWaiting() { remaining = 0; return }
                     guard cache.index(for: shadow, path: path, scale: scale) == nil else { continue }
-                    autoreleasepool {
-                        _ = shadowMask(shadow, path: path, region: region, scale: scale,
-                                       cache: cache, viewport: nil)
-                    }
+                    let warmup = ShadowWarmup(path: path, cache: cache)
+                    autoreleasepool { warmup.render(shadow, region: region, scale: scale) }
                     remaining -= 1
                     if remaining == 0 { return }
                 }
