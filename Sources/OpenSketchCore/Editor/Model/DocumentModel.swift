@@ -316,6 +316,10 @@ public struct NodeStyle: Codable, Equatable, Sendable {
     }
 }
 
+public enum TextVerticalAlignment: String, Codable, Sendable {
+    case top, center, bottom
+}
+
 public enum ParagraphAlignment: String, Codable, CaseIterable, Sendable {
     case left, center, right, justified
 }
@@ -455,6 +459,10 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
     public var fontWeight: Int?
     public var fontSize: Double
     public var textAlignment: ParagraphAlignment
+    public var textVerticalAlignment: TextVerticalAlignment = .top
+    public var effectiveTextVerticalAlignment: TextVerticalAlignment {
+        textBaseline == nil && effectiveTextSizing == .fixed ? textVerticalAlignment : .top
+    }
     public var textBaseline: Double?
     /// Absent for legacy text and SVG labels with their own baseline anchor.
     public var textSizing: TextSizing?
@@ -512,6 +520,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         case textRuns
         case lineHeight, characterSpacing, paragraphSpacing
         case layoutGrid, frameGuides, sourceExportFormats
+        case textVerticalAlignment
         case textSizing, fontWeight, fontSize, textAlignment, path, children, booleanSource, componentDefinitionID, sharedStyleID, textStyleID, numberBindings
         case stackLayout, constraints, selectsChildren, componentSourceID, prototypeLink, isPrototypeHotspot, omitsBackgroundOnExport, isExportSlice, filter, clip, mask, image, textBaseline, affineTransform, isSVGContainer, svgContainerBaseSize
     }
@@ -565,6 +574,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         fontWeight = try c.decodeIfPresent(Int.self, forKey: .fontWeight)
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 24
         textAlignment = try c.decodeIfPresent(ParagraphAlignment.self, forKey: .textAlignment) ?? .left
+        textVerticalAlignment = try c.decodeIfPresent(TextVerticalAlignment.self, forKey: .textVerticalAlignment) ?? .top
         textBaseline = try c.decodeIfPresent(Double.self, forKey: .textBaseline)
         lineHeight = try c.decodeIfPresent(Double.self, forKey: .lineHeight)
         characterSpacing = try c.decodeIfPresent(Double.self, forKey: .characterSpacing)
@@ -618,6 +628,7 @@ public struct DesignNode: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(characterSpacing, forKey: .characterSpacing)
         try c.encodeIfPresent(paragraphSpacing, forKey: .paragraphSpacing)
         try c.encodeIfPresent(textSizing, forKey: .textSizing)
+        if textVerticalAlignment != .top { try c.encode(textVerticalAlignment, forKey: .textVerticalAlignment) }
         try c.encode(path, forKey: .path)
         try c.encodeIfPresent(filter, forKey: .filter)
         try c.encodeIfPresent(clip, forKey: .clip)

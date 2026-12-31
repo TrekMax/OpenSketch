@@ -11,6 +11,14 @@ private final class InputLayoutManager: NSLayoutManager {
 }
 
 @MainActor final class InlineTextView: NSTextView {
+    private var verticalAlignment: TextVerticalAlignment = .top
+    override var textContainerOrigin: CGPoint {
+        guard verticalAlignment != .top, let manager = layoutManager, let container = textContainer else {
+            return super.textContainerOrigin
+        }
+        return TextLayout.origin(verticalAlignment, layout: manager, container: container)
+    }
+
     var requestFormat: ((TextFormatAction) -> Void)?
     var commitEditing: (() -> Void)?
     var markedTextChanged: (() -> Void)?
@@ -73,6 +81,7 @@ private final class InputLayoutManager: NSLayoutManager {
         view.typingAttributes = TextLayout.attributes(node)
         container.widthTracksTextView = false
         container.heightTracksTextView = false
+        view.verticalAlignment = node.effectiveTextVerticalAlignment
         view.place(size: size, transform: transform)
         return (view, storage)
     }

@@ -715,26 +715,44 @@ final class SketchImporter {
             guard let text = item["attributedString"] as? Object, let string = text["string"] as? String else { throw invalid }
             result.text = string
             let runs = text["attributes"] as? [Object] ?? []
+            let textStyle = style["textStyle"] as? Object
+            let defaults = textStyle?["encodedAttributes"] as? Object
             let attrs = runs.first?["attributes"] as? Object
-            let font = (attrs?["MSAttributedStringFontAttribute"] as? Object)?["attributes"] as? Object
-            if let trait = (font?["traits"] as? Object)?["NSCTFontWeightTrait"] as? Double {
+            // The fixed box's alignment wins over legacy run metadata. Sketch
+            // can write a zero on every span even when the layer is centered.
+            switch (textStyle?["verticalAlignment"] ?? attrs?["textStyleVerticalAlignmentKey"]
+                    ?? defaults?["textStyleVerticalAlignmentKey"]) as? Int {
+            case 1: result.textVerticalAlignment = .center
+            case 2: result.textVerticalAlignment = .bottom
+            default: break
+            }
+            let defaultFace = (defaults?["MSAttributedStringFontAttribute"] as? Object)?["attributes"] as? Object
+            let runFace = (attrs?["MSAttributedStringFontAttribute"] as? Object)?["attributes"] as? Object
+            let font = (defaultFace ?? [:]).merging(runFace ?? [:]) { _, run in run }
+            if let trait = (font["traits"] as? Object)?["NSCTFontWeightTrait"] as? Double {
                 result.fontWeight = FontWeights.css(trait)
             }
-            switch (attrs?["paragraphStyle"] as? Object)?["alignment"] as? Int {
+            let baseParagraph = defaults?["paragraphStyle"] as? Object ?? [:]
+            let paragraph = baseParagraph.merging(attrs?["paragraphStyle"] as? Object ?? [:]) { _, run in run }
+            switch paragraph["alignment"] as? Int {
             case 1: result.textAlignment = .right
             case 2: result.textAlignment = .center
             case 3: result.textAlignment = .justified
             default: break
             }
-            result.fontName = font?["name"] as? String ?? "Helvetica Neue"
-            result.fontSize = font?["size"] as? Double ?? 14
-            result.characterSpacing = Self.tracking(attrs?["kerning"])
-            if let paragraph = attrs?["paragraphStyle"] as? Object {
-                if let height = paragraph["maximumLineHeight"] as? Double ?? paragraph["minimumLineHeight"] as? Double,
-                   (0.1...1e5).contains(height) { result.lineHeight = height }
-                if let spacing = paragraph["paragraphSpacing"] as? Double,
-                   (0...1e5).contains(spacing), spacing > 0 { result.paragraphSpacing = spacing }
+            result.fontName = font["name"] as? String ?? "Helvetica Neue"
+            result.fontSize = font["size"] as? Double ?? 14
+            result.characterSpacing = Self.tracking(attrs?["kerning"] ?? defaults?["kerning"])
+            // A maximum of zero is unspecified. A positive minimum still
+            // provides a line-height hint for OpenSketch's fixed leading.
+            for key in ["maximumLineHeight", "minimumLineHeight"] {
+                if let height = paragraph[key] as? Double, (0.1...1e5).contains(height) {
+                    result.lineHeight = height
+                    break
+                }
             }
+            if let spacing = paragraph["paragraphSpacing"] as? Double,
+               spacing > 0, spacing <= 1e5 { result.paragraphSpacing = spacing }
             let usesRunColors = paint.fill == nil && paint.linearGradient == nil && paint.fillPattern == nil
             if usesRunColors { result.style.fill = color(attrs?["MSAttributedStringColorAttribute"]) ?? .black }
             result.textRuns = textRuns(runs, relativeTo: result, useColors: usesRunColors)

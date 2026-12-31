@@ -72,6 +72,30 @@ private final class OutlineLayoutManager: NSLayoutManager {
         }
     }
 
+    /// Use TextKit line fragments, including paragraph gaps and a trailing
+    /// insertion line, so the canvas and caret have one origin in design points.
+    static func origin(_ alignment: TextVerticalAlignment, layout: NSLayoutManager,
+                       container: NSTextContainer) -> CGPoint {
+        guard alignment != .top else { return .zero }
+        let range = layout.glyphRange(for: container)
+        guard NSMaxRange(range) == layout.numberOfGlyphs else { return .zero }
+        let height = max(layout.usedRect(for: container).maxY, layout.extraLineFragmentRect.maxY)
+        let space = max(0, container.size.height - height)
+        return CGPoint(x: 0, y: alignment == .center ? space / 2 : space)
+    }
+
+    static func firstBaseline(_ node: DesignNode) -> CGFloat {
+        if let baseline = node.textBaseline { return baseline }
+        let (storage, manager, container) = layout(node)
+        return withExtendedLifetime(storage) {
+            let range = manager.glyphRange(for: container)
+            guard range.length > 0 else { return node.fontSize }
+            let offset = origin(node.effectiveTextVerticalAlignment, layout: manager, container: container)
+            return offset.y + manager.lineFragmentRect(forGlyphAt: range.location, effectiveRange: nil).minY
+                + manager.location(forGlyphAt: range.location).y
+        }
+    }
+
     static func outline(_ node: DesignNode) -> CGPath {
         let result = CGMutablePath()
         if let baseline = node.textBaseline {
@@ -82,12 +106,13 @@ private final class OutlineLayoutManager: NSLayoutManager {
             // including paragraph alignment and explicit or soft line breaks.
             let (storage, manager, container) = layout(node)
             let range = manager.glyphRange(for: container)
+            let inset = origin(node.effectiveTextVerticalAlignment, layout: manager, container: container)
             manager.enumerateLineFragments(forGlyphRange: range) { rect, _, _, glyphs, _ in
                 guard glyphs.length > 0 else { return }
                 let offset = manager.location(forGlyphAt: glyphs.location)
                 let chars = manager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
                 append(storage.attributedSubstring(from: chars),
-                       at: CGPoint(x: rect.minX + offset.x, y: rect.minY + offset.y), snap: node.style.backdrops != nil, to: result)
+                       at: CGPoint(x: rect.minX + offset.x, y: rect.minY + offset.y + inset.y), snap: node.style.backdrops != nil, to: result)
             }
         }
         return result
@@ -129,7 +154,12 @@ private final class OutlineLayoutManager: NSLayoutManager {
         let ctm = NSGraphicsContext.current?.cgContext.ctm ?? .identity
         let magnified = max(hypot(ctm.a, ctm.b), hypot(ctm.c, ctm.d)) >= 6
         let (storage, manager, container) = layout(node, manager: magnified ? OutlineLayoutManager() : NSLayoutManager())
-        withExtendedLifetime(storage) { let range = manager.glyphRange(for: container); manager.drawBackground(forGlyphRange: range, at: .zero); manager.drawGlyphs(forGlyphRange: range, at: .zero) }
+        withExtendedLifetime(storage) {
+            let range = manager.glyphRange(for: container)
+            let inset = origin(node.effectiveTextVerticalAlignment, layout: manager, container: container)
+            manager.drawBackground(forGlyphRange: range, at: inset)
+            manager.drawGlyphs(forGlyphRange: range, at: inset)
+        }
     }
 }
 extension RGBAColor {

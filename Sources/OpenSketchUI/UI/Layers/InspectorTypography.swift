@@ -64,6 +64,18 @@ struct InspectorTypography: View {
             }
             .labelsHidden().pickerStyle(.segmented)
             .accessibilityLabel(L10n.text("文字对齐")).accessibilityIdentifier("inspector.alignment")
+            if node.effectiveTextSizing == .fixed && node.textBaseline == nil {
+                Picker(L10n.text("垂直"), selection: Binding(
+                    get: { node.textVerticalAlignment },
+                    set: { value in session.update(node.id) { $0.textVerticalAlignment = value } }
+                )) {
+                    alignment("align.vertical.top", L10n.text("顶对齐")).tag(TextVerticalAlignment.top)
+                    alignment("align.vertical.center", L10n.text("垂直居中")).tag(TextVerticalAlignment.center)
+                    alignment("align.vertical.bottom", L10n.text("底对齐")).tag(TextVerticalAlignment.bottom)
+                }
+                .labelsHidden().pickerStyle(.segmented)
+                .accessibilityLabel(L10n.text("垂直")).accessibilityIdentifier("inspector.verticalAlignment")
+            }
         }
     }
 

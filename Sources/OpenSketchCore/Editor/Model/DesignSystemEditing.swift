@@ -147,7 +147,8 @@ public extension DesignDocument {
                 if instance.textRuns == old.textRuns { result.textRuns = new.textRuns }
             }
             inherit(\.fontName); inherit(\.fontSize); inherit(\.fontWeight)
-            inherit(\.textAlignment); inherit(\.path); inherit(\.stackLayout); inherit(\.constraints)
+            inherit(\.textAlignment); inherit(\.textVerticalAlignment)
+            inherit(\.path); inherit(\.stackLayout); inherit(\.constraints)
             inherit(\.lineHeight); inherit(\.characterSpacing); inherit(\.paragraphSpacing)
             inherit(\.textStyleID)
             inherit(\.textBaseline); inherit(\.textSizing)

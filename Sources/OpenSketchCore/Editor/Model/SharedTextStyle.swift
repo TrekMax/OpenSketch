@@ -6,6 +6,7 @@ public struct Typography: Codable, Equatable, Sendable {
     public var fontWeight: Int?
     public var fontSize: Double
     public var alignment: ParagraphAlignment
+    public var verticalAlignment: TextVerticalAlignment?
     public var lineHeight: Double?
     public var characterSpacing: Double?
     public var paragraphSpacing: Double?
@@ -15,6 +16,7 @@ public struct Typography: Codable, Equatable, Sendable {
         fontWeight = node.fontWeight
         fontSize = node.fontSize
         alignment = node.textAlignment
+        verticalAlignment = node.textVerticalAlignment == .top ? nil : node.textVerticalAlignment
         lineHeight = node.lineHeight
         characterSpacing = node.characterSpacing
         paragraphSpacing = node.paragraphSpacing
@@ -25,6 +27,7 @@ public struct Typography: Codable, Equatable, Sendable {
         node.fontWeight = fontWeight
         node.fontSize = fontSize
         node.textAlignment = alignment
+        node.textVerticalAlignment = verticalAlignment ?? .top
         node.lineHeight = lineHeight
         node.characterSpacing = characterSpacing
         node.paragraphSpacing = paragraphSpacing
