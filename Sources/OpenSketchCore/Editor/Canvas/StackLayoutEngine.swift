@@ -31,14 +31,11 @@ public enum StackLayoutEngine {
             // Canvas scaling has already mapped these subtrees. Reapplying
             // pinning or stack layout here would move the children twice.
             guard !transformedRoots.contains(nodes[i].id), old != nodes[i] else { continue }
+            nodes[i].applySizeLimits()
             if nodes[i].stackLayout == nil, let size = old?.frame.size, size != nodes[i].frame.size {
-                let dx = nodes[i].frame.width - size.width, dy = nodes[i].frame.height - size.height
-                for j in nodes[i].children.indices {
-                    guard let c = nodes[i].children[j].constraints else { continue }
-                    if c.pinLeft && c.pinRight && !c.fixedWidth { nodes[i].children[j].frame.size.width = max(1, nodes[i].children[j].frame.width + dx) }
-                    else if c.pinRight && !c.pinLeft { nodes[i].children[j].frame.origin.x += dx }
-                    if c.pinTop && c.pinBottom && !c.fixedHeight { nodes[i].children[j].frame.size.height = max(1, nodes[i].children[j].frame.height + dy) }
-                    else if c.pinBottom && !c.pinTop { nodes[i].children[j].frame.origin.y += dy }
+                let delta = CGSize(width: nodes[i].frame.width - size.width, height: nodes[i].frame.height - size.height)
+                for j in nodes[i].children.indices where nodes[i].children[j].constraints != nil {
+                    nodes[i].children[j].resizePinned(by: delta)
                 }
             }
             let children = old?.children ?? []
@@ -71,7 +68,11 @@ public enum StackLayoutEngine {
 
     /// Lay out one stack in its parent's coordinate system. Paint order is unchanged.
     public static func arrange(_ node: inout DesignNode) {
+        node.applySizeLimits()
         guard let layout = node.stackLayout else { return }
+        for i in node.children.indices where node.children[i].constraints != nil {
+            node.children[i].applySizeLimits()
+        }
         let horizontal = layout.axis == .horizontal
         let pad = layout.padding
         let before = horizontal ? pad.left : pad.top
@@ -138,20 +139,26 @@ public enum StackLayoutEngine {
         var heights: [Double] = []
         for line in lines {
             let fixed = line.reduce(0.0) { $0 + (fills(children[$1]) ? 0 : main(children[$1])) }
-            let fillCount = Double(line.filter { fills(children[$0]) }.count)
+            let flexible = line.filter { fills(children[$0]) }
             let content = fixed + layout.spacing * Double(max(0, line.count - 1))
             if layout.sizing == .fit {
-                let newSize = max(0.1, content + before + after)
+                let fit = max(0.1, content + before + after)
+                let newSize = node.constraints?.constrained(fit, width: horizontal) ?? fit
                 let shift = (main(node) - newSize) * (layout.fitAnchor == .center ? 0.5 : layout.fitAnchor == .trailing ? 1 : 0)
                 if horizontal { node.frame.origin.x += shift; node.frame.size.width = newSize }
                 else { node.frame.origin.y += shift; node.frame.size.height = newSize }
             }
             let free = main(node) - before - after - content
-            let (indent, gap) = distributed(fillCount == 0 ? flow : nil, line.count, free, layout.spacing)
+            let share = fillLength(free, indices: flexible, children: children, width: horizontal)
+            func allocated(_ child: DesignNode) -> Double {
+                child.constraints?.constrained(share, width: horizontal) ?? share
+            }
+            let usedByFill = flexible.reduce(0.0) { $0 + allocated(children[$1]) }
+            let (indent, gap) = distributed(flow, line.count, free - usedByFill, layout.spacing)
             var cursor = before + indent, height = 0.0
             for i in line {
                 var child = children[i]
-                let length = fills(child) ? max(0.1, free / fillCount) : main(child)
+                let length = fills(child) ? allocated(child) : main(child)
                 let stretch = stretches(child)
                 if wrapping && (fills(child) || stretch) && child.constraints?.wrapBasis == nil {
                     var pins = child.constraints ?? NodeConstraints()
@@ -160,7 +167,7 @@ public enum StackLayoutEngine {
                 }
                 if horizontal { child.frame.origin.x = cursor; child.frame.size.width = length }
                 else { child.frame.origin.y = cursor; child.frame.size.height = length }
-                if length != main(children[i]) && !stretch { arrange(&child) }
+                if !stretch { resizeContents(&child, from: children[i].frame.size) }
                 if wrapping && stretch, let basis = child.constraints?.wrapBasis {
                     height = max(height, horizontal ? basis.height : basis.width)
                 } else { height = max(height, cross(child)) }
@@ -172,7 +179,8 @@ public enum StackLayoutEngine {
 
         let extent = heights.reduce(0, +) + lineGap * Double(lines.count - 1)
         if layout.fitCrossAxis == true {
-            let size = max(0.1, near + far + extent)
+            let fit = max(0.1, near + far + extent)
+            let size = node.constraints?.constrained(fit, width: !horizontal) ?? fit
             if horizontal { node.frame.size.height = size } else { node.frame.size.width = size }
         }
         let space = cross(node) - near - far
@@ -183,14 +191,15 @@ public enum StackLayoutEngine {
             for i in line {
                 var child = node.children[i]
                 let stretch = stretches(child)
-                let thickness = stretch ? max(0.1, crossSpace) : cross(child)
+                let space = max(0.1, crossSpace)
+                let thickness = stretch ? (child.constraints?.constrained(space, width: !horizontal) ?? space) : cross(child)
                 var offset = origin
                 if layout.preserveCrossPosition == true && !wrapping { offset = horizontal ? child.frame.minY : child.frame.minX }
                 else if layout.alignment == .center { offset += (crossSpace - thickness) / 2 }
                 else if layout.alignment == .trailing { offset += crossSpace - thickness }
                 if horizontal { child.frame.origin.y = offset; child.frame.size.height = thickness }
                 else { child.frame.origin.x = offset; child.frame.size.width = thickness }
-                if stretch && child.frame.size != children[i].frame.size { arrange(&child) }
+                if stretch { resizeContents(&child, from: children[i].frame.size) }
                 node.children[i] = child
             }
             origin += crossSpace + step

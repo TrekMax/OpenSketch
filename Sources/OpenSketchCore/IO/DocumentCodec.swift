@@ -473,6 +473,18 @@ public enum DocumentCodec {
                 try number(node.style.cornerRadius, in: 0...1e7, field: "cornerRadius")
                 try number(node.style.opacity, in: 0...1, field: "opacity")
                 try node.filter?.validate()
+                if let pins = node.constraints {
+                    for value in [pins.minWidth, pins.maxWidth, pins.minHeight, pins.maxHeight].compactMap({ $0 }) {
+                        try number(value, in: 0.1...1e7, field: "constraintSize")
+                    }
+                    for value in [pins.pinWidth, pins.pinHeight].compactMap({ $0 }) {
+                        try number(value, in: -1e9...1e9, field: "pinnedSize")
+                    }
+                    guard (pins.minWidth ?? 0) <= (pins.maxWidth ?? 1e7),
+                          (pins.minHeight ?? 0) <= (pins.maxHeight ?? 1e7) else {
+                        throw DocumentCodecError.invalidContent("constraintRange")
+                    }
+                }
                 if let basis = node.constraints?.wrapBasis {
                     try number(basis.width, in: 0...1e7, field: "wrapWidth")
                     try number(basis.height, in: 0...1e7, field: "wrapHeight")

@@ -120,6 +120,7 @@ struct InspectorView: View {
                 if node.kind == .frame || node.kind == .group || session.ancestors(of: node.id).first?.stackLayout != nil {
                     StackInspector(session: session, node: node).id(node.id)
                 }
+                ConstraintInspector(session: session, node: node).id(node.id)
                 if node.kind == .path {
                     sectionTitle(L10n.text("路径"))
                     HStack(spacing: 6) {

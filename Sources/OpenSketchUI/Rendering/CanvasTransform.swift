@@ -220,6 +220,8 @@ extension DesignNode {
     /// The canvas and inspector change the same local dimensions. Reapply
     /// the original anchor after moving the center of rotation on resize.
     func adjusted(to target: DesignNode, keeping anchor: CGPoint) -> DesignNode {
+        var target = target
+        target.applySizeLimits()
         var result = target
         var scale = CGAffineTransform.identity
         if target.frame.size != frame.size {

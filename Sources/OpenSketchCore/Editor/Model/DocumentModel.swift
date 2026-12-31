@@ -54,6 +54,13 @@ public struct NodeConstraints: Codable, Equatable, Sendable {
     public var pinBottom: Bool
     public var fixedWidth: Bool
     public var fixedHeight: Bool
+    public var minWidth: Double?
+    public var maxWidth: Double?
+    public var minHeight: Double?
+    public var maxHeight: Double?
+    /// Unclamped pinned size, only persisted while a bound is active.
+    package var pinWidth: Double?
+    package var pinHeight: Double?
     public var fitsTextWidth: Bool?
     public var layoutOrder: Int?
     /// Intrinsic size for line breaking. A stretched child must not feed its
