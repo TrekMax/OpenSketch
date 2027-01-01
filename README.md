@@ -7,7 +7,7 @@
 
 OpenSketch 是一款开源的 macOS 矢量设计工具。你可以在本地绘制界面、编辑 SVG、复用组件，并导出图片、PDF 或交互式 HTML 原型。
 
-**0.7.0 Beta** · [本版更新](docs/releases/v0.7.0.md) · macOS 15+ · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+**0.8.0 Beta** · [本版更新](docs/releases/v0.8.0.md) · macOS 15+ · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/interface-preview-dark.png">
