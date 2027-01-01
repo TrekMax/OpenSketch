@@ -32,11 +32,6 @@ extension InspectorNumberProperty {
 }
 
 extension EditorSession {
-    func setInspectorAnchor(_ anchor: InspectorAnchor) {
-        finishInspectorInput()
-        inspectorAnchor = anchor
-    }
-
     func toggleInspectorAspectLock() {
         finishInspectorInput()
         inspectorAspectLocked.toggle()

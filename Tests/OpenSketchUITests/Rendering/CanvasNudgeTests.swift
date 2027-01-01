@@ -62,7 +62,7 @@ import OpenSketchCore
         f.window.makeFirstResponder(f.canvas)
         #expect(try !f.canvas.performKeyEquivalent(with: arrow(f, 124, [.command, .control])))
         #expect(s.document == original)
-        s.setInspectorAnchor(.center)
+        s.inspectorAnchor = .center
         #expect(try f.canvas.performKeyEquivalent(with: arrow(f, 124, .command)))
         #expect(try f.canvas.performKeyEquivalent(with: arrow(f, 124, .command, repeated: true)))
         #expect(try f.canvas.performKeyEquivalent(with: arrow(f, 126, [.command, .shift])))
@@ -87,7 +87,7 @@ import OpenSketchCore
         let b = DesignNode(kind: .ellipse, frame: .init(x: 30, y: 0, width: 10, height: 20))
         let f = fixture([group, b]); defer { f.window.close() }
         let s = f.session
-        s.setInspectorAnchor(.bottomRight)
+        s.inspectorAnchor = .bottomRight
         s.toggleInspectorAspectLock()
         let original = s.document
         f.canvas.keyDown(with: try arrow(f, 125, [.command, .shift]))
@@ -117,7 +117,7 @@ import OpenSketchCore
     @Test func oppositeFineResizesRestoreExactLockedGeometryAndSkipHistory() throws {
         let f = fixture(); defer { f.window.close() }
         let s = f.session
-        s.setInspectorAnchor(.center)
+        s.inspectorAnchor = .center
         s.toggleInspectorAspectLock()
         let original = s.document
         f.canvas.keyDown(with: try arrow(f, 124, [.command, .option]))

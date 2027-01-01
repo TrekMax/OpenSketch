@@ -32,7 +32,7 @@ import Testing
         let board = try #require(session.selected)
         #expect(board.frame == CGRect(x: 10, y: -40, width: 240, height: 320))
         #expect(board.kind == .frame && board.clipsContent)
-        session.setInspectorAnchor(.center)
+        session.inspectorAnchor = .center
         session.applyFramePreset(FramePreset("LCD", 480, 800), to: board.id)
         #expect(session.selected?.frame == CGRect(x: -110, y: -280, width: 480, height: 800))
         session.undo()

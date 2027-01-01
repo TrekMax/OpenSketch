@@ -227,7 +227,10 @@ struct PathInspectorState: Equatable {
     @ObservationIgnored var selectionFrames = SelectionFrames()
     var inspectorEdit: InspectorNumberEdit?
     var nudgePreferences = NudgePreferences.shared
-    var inspectorAnchor: InspectorAnchor = .topLeft
+    var inspectorAnchor: InspectorAnchor = .topLeft {
+        // Commit the active field with its original coordinate reference.
+        willSet { finishInspectorInput() }
+    }
     var inspectorAspectLocked = false
     let layerBrowser = LayerBrowser()
     var sidebarRename: SidebarRenameEdit?

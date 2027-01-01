@@ -23,7 +23,7 @@ extension InspectorTransformAction {
 }
 
 struct InspectorTransformControls: View {
-    let session: EditorSession
+    @Bindable var session: EditorSession
     let nodeID: UUID
     @Environment(\.colorScheme) private var scheme
     @State private var hoveredAction: InspectorTransformAction?
@@ -35,7 +35,7 @@ struct InspectorTransformControls: View {
                     HStack(spacing: 6) { number(.x); number(.y) }
                     HStack(spacing: 6) { number(.width); number(.height) }
                 }
-                InspectorAnchorGrid(selection: Binding(get: { session.inspectorAnchor }, set: session.setInspectorAnchor),
+                InspectorAnchorGrid(selection: $session.inspectorAnchor,
                                     label: "变换锚点 · %@", identifier: "inspector.anchor")
             }
             GeometryReader { geometry in

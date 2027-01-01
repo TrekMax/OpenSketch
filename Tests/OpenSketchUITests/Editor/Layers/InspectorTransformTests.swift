@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import OpenSketchCore
 import Testing
 @testable import OpenSketchUI
@@ -14,6 +15,27 @@ import Testing
         let a = DesignNode(kind: .rectangle, frame: .init(x: 10, y: 20, width: 20, height: 30))
         let b = DesignNode(kind: .ellipse, frame: .init(x: 90, y: 50, width: 20, height: 20))
         return (make([a,b]), a, b)
+    }
+
+    @Test func anchorBindingFinishesTheOldFieldBeforeChangingItsReferencePoint() throws {
+        let node = DesignNode(kind: .rectangle, frame: CGRect(x: 10, y: 20, width: 80, height: 40))
+        @Bindable var session = make([node])
+        let anchor = $session.inspectorAnchor
+        var previous: InspectorAnchor?
+        session.finishInspectorText = { previous = session.inspectorAnchor }
+        anchor.wrappedValue = .bottomRight
+        #expect(previous == .topLeft)
+        #expect(session.finishInspectorText == nil)
+        #expect(session.inspectorValue(.x, nodeID: node.id) == 90)
+        #expect(!session.canUndo)
+        let edit = try #require(session.beginInspectorEdit(.width, nodeID: node.id))
+        session.scrubInspectorNumber(edit, translation: 10)
+        anchor.wrappedValue = .center
+        #expect(session.inspectorEdit == nil)
+        #expect(anchor.wrappedValue == .center)
+        #expect(session.node(node.id)?.frame == CGRect(x: 0, y: 20, width: 90, height: 40))
+        session.undo()
+        #expect(session.node(node.id)?.frame == node.frame)
     }
 
     @Test func resizeGroupScalesPinnedChildrenExactlyOnce() throws {
@@ -67,7 +89,7 @@ import Testing
         let child = DesignNode(kind: .rectangle, frame: .init(x: 5, y: 6, width: 20, height: 10))
         let group = DesignNode(kind: .group, frame: .init(x: 10, y: 20, width: 100, height: 50), children: [child])
         let s = make([group])
-        s.setInspectorAnchor(anchor)
+        s.inspectorAnchor = anchor
         s.toggleInspectorAspectLock()
         let u = CGFloat(anchor.rawValue % 3) / 2, v = CGFloat(anchor.rawValue / 3) / 2
         let expected = CGPoint(x: 10 + 100 * u, y: 20 + 50 * v)
@@ -89,7 +111,7 @@ import Testing
     @Test func rotationAndWidthShareAnOrientedBoxWithCanvasAndHistory() throws {
         let (s, a, b) = pair()
         let canvas = CanvasView(session: s)
-        s.setInspectorAnchor(.bottomRight)
+        s.inspectorAnchor = .bottomRight
         s.setInspectorNumber(.rotation, nodeID: s.pageID, value: 90)
         let rotated = s.document
         s.setInspectorNumber(.width, nodeID: s.pageID, value: 200)
@@ -116,7 +138,7 @@ import Testing
 
     @Test func lockedProportionsScaleBothWaysAndReturningToOriginIsExact() throws {
         let (s, a, _) = pair()
-        s.setInspectorAnchor(.center)
+        s.inspectorAnchor = .center
         s.toggleInspectorAspectLock()
         let before = s.document
         let token = try #require(s.beginInspectorEdit(.width, nodeID: s.pageID))
@@ -176,7 +198,7 @@ import Testing
         svg.svgContainerBaseSize = leaf.frame.size
         svg.syncSVGScale()
         let s = make([svg])
-        s.setInspectorAnchor(.bottomRight)
+        s.inspectorAnchor = .bottomRight
         s.toggleInspectorAspectLock()
         s.setInspectorNumber(.width, nodeID: svg.id, value: 100)
         #expect(s.node(leaf.id) == leaf)
