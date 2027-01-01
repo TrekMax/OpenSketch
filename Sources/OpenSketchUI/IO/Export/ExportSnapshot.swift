@@ -23,6 +23,22 @@ struct ExportOptions: Equatable {
     let bounds: CGRect
     let name: String
     var assetIDs: Set<UUID> = []
+    private(set) var isSliceSelection = false
+
+    /// Derive one output surface at a time. The original snapshot still
+    /// contains every guide required when preparing a batch of assets.
+    func renderingPage(using index: CanvasRenderCache) -> DesignPage {
+        guard isSliceSelection else { return page }
+        index.update(page)
+        // A backdrop may sample siblings beyond the slice boundary.
+        guard !index.hasBackdrops else { return page }
+        // Keep entire intersecting subtrees, including masks and children
+        // painting outside the nominal frame. Allow for edge antialiasing.
+        let region = bounds.insetBy(dx: -2, dy: -2)
+        var cropped = page
+        cropped.nodes.removeAll { $0.isSliceGuide || !index.includes($0.id, in: region) }
+        return cropped
+    }
 
     static func make(page: DesignPage, selection: Set<UUID>, scope: ExportScope) throws -> ExportSnapshot {
         if scope == .page {
@@ -47,11 +63,24 @@ struct ExportOptions: Equatable {
         if !roots.isEmpty && roots.allSatisfy(\.isSliceGuide) {
             let bounds = roots.reduce(CGRect.null) { box, node in
                 guard let world = SceneGeometry.worldTransform(id: node.id, in: page) else { return box }
-                return box.union(CGRect(origin: .zero, size: node.frame.size).applying(world))
+                // Subtracting translated edges can add a fraction of a pixel
+                // that ceil() then turns into a whole extra output column.
+                let local = CGRect(origin: .zero, size: node.frame.size)
+                var placed = local.applying(world)
+                let width = abs(world.a) * local.width + abs(world.c) * local.height
+                let height = abs(world.b) * local.width + abs(world.d) * local.height
+                // Quarter turns leave a small cosine residue on the other axis.
+                let tolerance = max(width, height).ulp * 8
+                func aligned(_ length: CGFloat) -> CGFloat {
+                    let nearest = length.rounded()
+                    return nearest > 0 && abs(nearest - length) <= tolerance ? nearest : length
+                }
+                placed.size = CGSize(width: aligned(width), height: aligned(height))
+                return box.isNull ? placed : box.union(placed)
             }
             guard !bounds.isNull, !bounds.isEmpty else { throw invisibleSelection() }
             return ExportSnapshot(page: page, bounds: bounds, name: roots.count == 1 ? roots[0].name : L10n.text("切片"),
-                                  assetIDs: Set(roots.map(\.id)))
+                                  assetIDs: Set(roots.map(\.id)), isSliceSelection: true)
         }
         var source = page
         var artboardBounds: CGRect?

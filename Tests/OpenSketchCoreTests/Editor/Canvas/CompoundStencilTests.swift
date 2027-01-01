@@ -63,3 +63,67 @@ struct CompoundStencilTests {
         }
     }
 }
+
+extension CompoundStencilTests {
+    // Older documents recorded the operands and operation only. Construct
+    // that payload independently of the current BooleanSource encoder.
+    private struct LegacySource: Encodable {
+        let operation = BooleanOperation.intersection
+        let operands: [DesignNode]
+    }
+
+    private func restoreLegacyIntersection(of operands: [DesignNode], bounds: CGRect) throws -> [DesignNode] {
+        let data = try JSONEncoder().encode(LegacySource(operands: operands))
+        let local = CGRect(origin: .zero, size: bounds.size)
+        var result = DesignNode(kind: .path, frame: bounds, path: NodeClip.vectorPath(CGPath(rect: local, transform: nil)))
+        result.booleanSource = try JSONDecoder().decode(BooleanSource.self, from: data)
+        let page = DesignPage(nodes: [result])
+        let reopened = try DocumentCodec.decode(DocumentCodec.encode(.init(pages: [page])))
+        let restored = try BooleanRestoration.restore(reopened, pageID: page.id, selection: [result.id])
+        return restored.document.pages[0].nodes
+    }
+
+    private func matches(_ actual: CGRect, _ expected: CGRect) -> Bool {
+        abs(actual.minX - expected.minX) < 1e-8 && abs(actual.minY - expected.minY) < 1e-8 &&
+        abs(actual.width - expected.width) < 1e-8 && abs(actual.height - expected.height) < 1e-8
+    }
+
+    @Test func legacyClippedIntersectionRestoresWithoutShiftingOrScaling() throws {
+        var shape = DesignNode(kind: .rectangle, frame: rect)
+        let right = CGRect(x: 50, y: 0, width: 50, height: 100)
+        shape.clip = NodeClip(path: NodeClip.vectorPath(CGPath(rect: right, transform: nil)))
+        let operands = [shape, DesignNode(kind: .rectangle, frame: rect)]
+        let restored = try restoreLegacyIntersection(of: operands, bounds: rect)
+        #expect(restored.map(\.id) == operands.map(\.id))
+        for node in restored { #expect(matches(node.frame, rect)) }
+        #expect(restored.allSatisfy { $0.affineTransform == nil })
+        #expect(restored.first?.clip == shape.clip)
+    }
+
+    @Test func legacyIntersectionInsideAnEvenOddHoleCanStillBeRestored() throws {
+        let inner = rect.insetBy(dx: 35, dy: 35)
+        let operands = [ring(), DesignNode(kind: .rectangle, frame: inner)]
+        let restored = try restoreLegacyIntersection(of: operands, bounds: inner)
+        #expect(restored == operands)
+    }
+
+    @Test func resizedClippedIntersectionRestoresUsingItsVisibleBoundsAfterReopening() throws {
+        var shape = DesignNode(kind: .rectangle, frame: rect)
+        let right = CGRect(x: 50, y: 0, width: 50, height: 100)
+        shape.clip = NodeClip(path: NodeClip.vectorPath(CGPath(rect: right, transform: nil)))
+        let top = DesignNode(kind: .rectangle, frame: rect)
+        let page = DesignPage(nodes: [shape, top])
+        let result = try BooleanLayerEditing.apply(.intersection, to: .init(pages: [page]), pageID: page.id,
+                                                   selection: [shape.id, top.id])
+        var doc = result.document
+        #expect(matches(doc.pages[0].nodes[0].frame, right))
+        doc.pages[0].nodes[0].frame = CGRect(x: 110, y: 20, width: 100, height: 100)
+        let reopened = try DocumentCodec.decode(DocumentCodec.encode(doc))
+        let restored = try BooleanRestoration.restore(reopened, pageID: page.id, selection: result.selection)
+        #expect(restored.selection == [shape.id, top.id])
+        for node in restored.document.pages[0].nodes {
+            let mapped = rect.applying(SceneGeometry.localTransform(for: node))
+            #expect(matches(mapped, CGRect(x: 10, y: 20, width: 200, height: 100)))
+        }
+    }
+}

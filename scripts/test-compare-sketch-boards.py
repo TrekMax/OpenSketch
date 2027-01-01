@@ -63,6 +63,21 @@ class BoardComparison(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(rows[0]["status"], "threshold")
 
+    def test_blank_references_are_visible_and_still_counted(self):
+        for folder in (self.source, self.render):
+            image(folder / "empty.png", [200, 10, 9, 0])
+        image(self.source / "ref.png", [0, 0, 0, 0])
+        image(self.render / "ref.png", [255, 255, 255, 255])
+        image(self.source / "actual.png", [0, 0, 0, 60])
+        image(self.render / "actual.png", [0, 0, 0, 0])
+        result, rows = self.compare()
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual([row.get("blank") for row in rows], ["render", "both", "reference"])
+        self.assertEqual(float(rows[-1]["MAE"]), 255)
+        self.assertIn("pixels=3", result.stderr)
+        self.assertIn("blankReferenceOnly=1", result.stderr)
+        self.assertIn("blankRenderOnly=1", result.stderr)
+
     def test_empty_or_invalid_never_passes(self):
         self.assertNotEqual(self.compare()[0].returncode, 0)
         for folder in (self.source, self.render):

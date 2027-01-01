@@ -18,29 +18,43 @@ public enum ContainerEditing {
         var byID: [UUID: Entry] = [:]
         var isValid = true
 
-        init(page: DesignPage) {
-            visit(page.nodes, ancestors: [], clippingAncestors: [], nearestFrameID: nil,
-                  world: .identity, editable: true, validGeometry: true)
+        // Keep one cursor per active level. Recursive calls retain large
+        // DesignNode and Entry values on a worker thread's limited stack.
+        private struct Level {
+            var remaining: ArraySlice<DesignNode>
+            var ancestors: [UUID] = []
+            var clippingAncestors: [UUID] = []
+            var nearestFrameID: UUID?
+            var world: CGAffineTransform = .identity
+            var editable = true
+            var validGeometry = true
         }
 
-        private mutating func visit(_ nodes: [DesignNode], ancestors: [UUID], clippingAncestors: [UUID],
-                                    nearestFrameID: UUID?, world: CGAffineTransform,
-                                    editable: Bool, validGeometry: Bool) {
-            guard !nodes.isEmpty else { return }
-            guard ancestors.count < DocumentCodec.maximumDepth else { isValid = false; return }
-            for node in nodes {
-                let transform = SceneGeometry.localTransform(for: node).concatenating(world)
-                let entry = Entry(node: node, ancestors: ancestors, clippingAncestors: clippingAncestors,
-                                  nearestFrameID: nearestFrameID, world: transform,
-                                  isEditable: editable && node.isVisible && !node.isLocked,
-                                  hasValidGeometry: validGeometry && ContainerEditing.validGeometry(node) &&
+        init(page: DesignPage) {
+            var pending = [Level(remaining: page.nodes[...])]
+            while var level = pending.popLast() {
+                guard let node = level.remaining.popFirst() else { continue }
+                if !level.remaining.isEmpty { pending.append(level) }
+                let transform = SceneGeometry.localTransform(for: node).concatenating(level.world)
+                let entry = Entry(node: node, ancestors: level.ancestors, clippingAncestors: level.clippingAncestors,
+                                  nearestFrameID: level.nearestFrameID, world: transform,
+                                  isEditable: level.editable && node.isVisible && !node.isLocked,
+                                  hasValidGeometry: level.validGeometry && ContainerEditing.validGeometry(node) &&
                                       ContainerEditing.validTransform(transform))
-                guard byID.updateValue(entry, forKey: node.id) == nil else { isValid = false; continue }
+                guard byID.updateValue(entry, forKey: node.id) == nil else { isValid = false; return }
                 entries.append(entry)
-                visit(node.children, ancestors: ancestors + [node.id],
-                      clippingAncestors: clippingAncestors + (node.kind == .frame && node.clipsContent ? [node.id] : []),
-                      nearestFrameID: node.kind == .frame ? node.id : nearestFrameID,
-                      world: transform, editable: entry.isEditable, validGeometry: entry.hasValidGeometry)
+                guard !node.children.isEmpty else { continue }
+                guard level.ancestors.count + 1 < DocumentCodec.maximumDepth else { isValid = false; return }
+                level.remaining = node.children[...]
+                level.ancestors.append(node.id)
+                if node.kind == .frame {
+                    level.nearestFrameID = node.id
+                    if node.clipsContent { level.clippingAncestors.append(node.id) }
+                }
+                level.world = transform
+                level.editable = entry.isEditable
+                level.validGeometry = entry.hasValidGeometry
+                pending.append(level)
             }
         }
 

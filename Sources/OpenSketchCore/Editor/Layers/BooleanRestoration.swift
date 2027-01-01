@@ -25,7 +25,9 @@ public enum BooleanRestoration {
         // Stored operands use the original parent's coordinates. Rebuild the
         // original result bounds, including for older documents and subtraction
         // where the union of the operands is not the result’s bounding box.
-        let paths = try source.operands.map { try BooleanLayerEditing.outline(of: $0) }
+        let paths = try source.operands.map {
+            try BooleanLayerEditing.outline(of: $0, respectingClipAndFillRule: source.respectsClipAndFillRule == true)
+        }
         let bounds = try PathEditing.normalized(BooleanEditing.combine(paths, operation: source.operation)).frame
         let delta = CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)
             .concatenating(CGAffineTransform(scaleX: result.frame.width / bounds.width, y: result.frame.height / bounds.height))

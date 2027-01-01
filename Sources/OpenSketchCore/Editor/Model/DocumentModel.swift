@@ -428,9 +428,12 @@ public struct VectorPath: Codable, Equatable, Sendable {
 
 public struct BooleanSource: Codable, Equatable, Sendable {
     public var operation: BooleanOperation
+    /// Missing on legacy results, which ignored vector clips and used nonzero winding.
+    let respectsClipAndFillRule: Bool?
     public var operands: [DesignNode]
     public init(operation: BooleanOperation, operands: [DesignNode]) {
         self.operation = operation
+        self.respectsClipAndFillRule = true
         self.operands = operands
     }
 }

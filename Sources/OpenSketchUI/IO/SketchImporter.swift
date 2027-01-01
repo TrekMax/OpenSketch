@@ -659,12 +659,22 @@ final class SketchImporter {
         try installBorders(item, name: name, on: &paint)
         let points = item["points"] as? [Object] ?? []
         let corners = style["corners"] as? Object
-        let radii = corners?["radii"] as? [Double] ?? points.compactMap { $0["cornerRadius"] as? Double }
+        let editedRectangle = type == "rectangle" && isEditedRectangle(points)
+        var styleRadii = corners?["radii"] as? [Double]
+        // Sketch can store a single default even when vertex radii differ.
+        // Explicit multi-value styles still take precedence.
+        if type == "rectangle", !editedRectangle, points.count == 4, (styleRadii?.count ?? 0) <= 1 {
+            let values = points.compactMap { $0["cornerRadius"] as? Double }
+            if values.count == 4, values.allSatisfy({ (0...1e7).contains($0) }), Set(values).count > 1 {
+                styleRadii = nil
+            }
+        }
+        let radii = styleRadii ?? points.compactMap { $0["cornerRadius"] as? Double }
         paint.cornerRadius = radii.first ?? item["fixedRadius"] as? Double ?? 0
         if Set(radii).count > 1 {
-            if corners != nil && radii.count <= 4 {
+            if styleRadii != nil && radii.count <= 4 {
                 paint.cornerRadii = (0..<4).map { radii[$0 % radii.count] }
-            } else if type == "rectangle", points.count == 4, !isEditedRectangle(points) {
+            } else if type == "rectangle", points.count == 4, !editedRectangle {
                 var ordered = [Double](repeating: 0, count: 4)
                 for vertex in points {
                     guard let location = point(vertex["point"]) else { continue }
@@ -776,7 +786,11 @@ final class SketchImporter {
                     note(name, "font.substitution")
                 }
             }
-        } else if kind == .path || (type == "rectangle" && isEditedRectangle(points)) {
+        } else if type == "oval",
+                  let outline = editedOval(points, size: frame.size, closed: item["isClosed"] as? Bool ?? true) {
+            result.kind = .path
+            result.path = outline
+        } else if kind == .path || editedRectangle {
             result.kind = .path
             let closed = item["isClosed"] as? Bool ?? (type != "shapePath")
             result.path = try path(points, size: frame.size, closed: closed)
@@ -901,11 +915,28 @@ final class SketchImporter {
         return corners.count != 4
     }
 
+    // Converted ovals can retain their original class after edits, including
+    // opening the contour. Missing or unusable metadata keeps the native oval.
+    private func editedOval(_ points: [Object], size: CGSize, closed: Bool) -> VectorPath? {
+        guard points.count >= (closed ? 3 : 2) else { return nil }
+        if closed, points.count == 4 {
+            let axes = [CGPoint(x: 0.5, y: 0), CGPoint(x: 1, y: 0.5),
+                        CGPoint(x: 0.5, y: 1), CGPoint(x: 0, y: 0.5)]
+            let anchors = points.compactMap { point($0["point"]) }
+            if axes.allSatisfy({ axis in
+                anchors.contains { abs($0.x - axis.x) < 0.00001 && abs($0.y - axis.y) < 0.00001 }
+            }) { return nil }
+        }
+        return try? path(points, size: size, closed: closed)
+    }
+
     private func path(_ points: [Object], size: CGSize, closed: Bool) throws -> VectorPath {
         guard !points.isEmpty, points.count <= DocumentCodec.maximumPathCommands else { throw invalid }
         func location(_ i: Int, _ key: String) throws -> CGPoint {
             guard let p = point(points[i][key]) else { throw invalid }
-            return CGPoint(x: p.x*size.width, y: p.y*size.height)
+            let scaled = CGPoint(x: p.x * size.width, y: p.y * size.height)
+            guard abs(scaled.x) <= 1e9, abs(scaled.y) <= 1e9 else { throw invalid }
+            return scaled
         }
         var commands: [PathCommand] = [.move(to: try location(0, "point"))]
         for index in 1..<(points.count + (closed ? 1 : 0)) {

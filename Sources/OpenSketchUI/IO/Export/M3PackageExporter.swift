@@ -106,7 +106,9 @@ import OpenSketchCore
         for (_, snapshot) in snapshots {
             for scale in densities { _ = try Exporter.pixelSize(bounds: snapshot.bounds, scale: scale) }
         }
+        let sliceIndex = CanvasRenderCache()
         for (id, snapshot) in snapshots {
+            let surface = snapshot.renderingPage(using: sliceIndex)
             let base = id.uuidString
             var names = [String]()
             var variants = [[String: Any]]()
@@ -114,14 +116,14 @@ import OpenSketchCore
                 let suffix = String(format: "%g", locale: Locale(identifier: "en_US_POSIX"), scale)
                 let name = "\(base)@\(suffix)x.png"
                 let pixels = try Exporter.pixelSize(bounds: snapshot.bounds, scale: scale)
-                let png = try autoreleasepool { try Exporter.png(page: snapshot.page, bounds: snapshot.bounds, scale: scale) }
+                let png = try autoreleasepool { try Exporter.png(page: surface, bounds: snapshot.bounds, scale: scale) }
                 try add(name, png)
                 names.append(name)
                 variants.append(["file": name, "scale": scale, "pixelWidth": Int(pixels.width),
                                  "pixelHeight": Int(pixels.height), "bytes": png.count])
             }
             let svg = base + ".svg"
-            try add(svg, SVGExporter.data(page: snapshot.page, bounds: snapshot.bounds)); names.append(svg)
+            try add(svg, SVGExporter.data(page: surface, bounds: snapshot.bounds)); names.append(svg)
             entries.append(["id": base, "name": snapshot.name, "files": names, "variants": variants,
                             "x": snapshot.bounds.minX, "y": snapshot.bounds.minY,
                             "width": snapshot.bounds.width, "height": snapshot.bounds.height])

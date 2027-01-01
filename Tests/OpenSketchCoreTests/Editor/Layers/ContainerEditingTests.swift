@@ -235,6 +235,28 @@ struct ContainerEditingTests {
         #expect(reopened.version == 1)
     }
 
+    @Test func deepestDropTargetFitsOnAWorkerStack() async {
+        let moving = DesignNode(kind: .rectangle)
+        let target = DesignNode(kind: .frame)
+        var nested = target
+        for _ in 1..<DocumentCodec.maximumDepth {
+            nested = DesignNode(kind: .group, children: [nested])
+        }
+        let page = DesignPage(nodes: [moving, DesignNode(kind: .frame), nested])
+        let tooDeep = DesignPage(nodes: [moving, DesignNode(kind: .group, children: [nested])])
+        let hits: [UUID?] = await withCheckedContinuation { continuation in
+            let worker = Thread {
+                let point = CGPoint(x: 20, y: 20)
+                continuation.resume(returning: [page, tooDeep].map {
+                    ContainerEditing.dropTarget(in: $0, selection: [moving.id], at: point)
+                })
+            }
+            worker.stackSize = 512 * 1024
+            worker.start()
+        }
+        #expect(hits == [target.id, nil])
+    }
+
     @Test func maximumLegalDepthRemainsEditableAndExcessiveResultDepthIsAtomic() throws {
         let a = DesignNode(kind: .rectangle)
         var deep = a

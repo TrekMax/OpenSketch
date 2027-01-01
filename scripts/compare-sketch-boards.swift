@@ -19,7 +19,7 @@ func pixels(_ url: URL) throws -> CGContext {
           let space = CGColorSpace(name: CGColorSpace.sRGB),
           let bitmap = CGContext(data: nil, width: width, height: height,
                                  bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
-                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else {
         throw CocoaError(.fileReadCorruptFile)
     }
     bitmap.setBlendMode(.copy)
@@ -31,6 +31,16 @@ struct Metrics {
     var count = 0
     var error = 0
     var changed = 0
+    var referenceVisible = false
+    var renderVisible = false
+    var blank: String {
+        switch (referenceVisible, renderVisible) {
+        case (true, true): return ""
+        case (true, false): return "render"
+        case (false, true): return "reference"
+        case (false, false): return "both"
+        }
+    }
     var mean: Double { Double(error) / (4 * Double(count)) }
     var percent: Double { 100 * Double(changed) / Double(count) }
 
@@ -41,6 +51,9 @@ struct Metrics {
             let x = a.data!.assumingMemoryBound(to: UInt8.self)
             let y = b.data!.assumingMemoryBound(to: UInt8.self)
             for i in stride(from: 0, to: 4 * n, by: 4) {
+                // premultipliedLast, explicit RGBA byte order.
+                if x[i+3] != 0 { referenceVisible = true }
+                if y[i+3] != 0 { renderVisible = true }
                 var peak = 0
                 for c in i..<(i + 4) {
                     let delta = abs(Int(x[c]) - Int(y[c]))
@@ -65,15 +78,15 @@ func files(_ path: String) throws -> [String: URL] {
 }
 
 func compare(_ reference: [String: URL], _ actual: [String: URL], limit: Double) -> Bool {
-    print("objectID,referenceSize,renderSize,pixels,absoluteError,over8,MAE,over8Percent,status")
+    print("objectID,referenceSize,renderSize,pixels,absoluteError,over8,MAE,over8Percent,status,blank")
     var total = Metrics()
-    var failures = 0, compared = 0
+    var failures = 0, compared = 0, blankReferences = 0, blankRenders = 0
     let names = Set(reference.keys).union(actual.keys).sorted()
     for name in names {
         autoreleasepool {
             let id = "\"" + name.replacingOccurrences(of: "\"", with: "\"\"") + "\""
             func failure(_ status: String, _ sizes: String = ",") {
-                print("\(id),\(sizes),,,,,,\(status)")
+                print("\(id),\(sizes),,,,,,\(status),")
                 failures += 1
             }
             guard let source = reference[name] else { return failure("extra") }
@@ -83,16 +96,19 @@ func compare(_ reference: [String: URL], _ actual: [String: URL], limit: Double)
             guard a.width == b.width && a.height == b.height else { return failure("size", sizes) }
             var stats = Metrics()
             stats.add(a, b)
+            if stats.blank == "reference" { blankReferences += 1 }
+            if stats.blank == "render" { blankRenders += 1 }
             total.count += stats.count
             total.error += stats.error
             total.changed += stats.changed
             compared += 1
             let status = stats.mean > limit ? "threshold" : "ok"
             if status != "ok" { failures += 1 }
-            print("\(id),\(sizes),\(stats.count),\(stats.error),\(stats.changed),\(stats.mean),\(stats.percent),\(status)")
+            print("\(id),\(sizes),\(stats.count),\(stats.error),\(stats.changed),\(stats.mean),\(stats.percent),\(status),\(stats.blank)")
         }
     }
     log("compared=\(compared) failures=\(failures) pixels=\(total.count)" +
+        " blankReferenceOnly=\(blankReferences) blankRenderOnly=\(blankRenders)" +
         (total.count == 0 ? "" : " MAE=\(total.mean) over8Percent=\(total.percent)"))
     return compared > 0 && failures == 0
 }
