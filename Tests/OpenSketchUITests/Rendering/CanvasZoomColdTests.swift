@@ -188,6 +188,59 @@ extension CanvasZoomColdTests {
 }
 
 extension CanvasZoomColdTests {
+    // A reshaped oval imports as four cubic segments. Keep its clip on the
+    // destination while the independent blur is prepared from the curve.
+    private func editedOvalGlow() -> DesignNode {
+        var glow = DesignNode(kind: .path, frame: CGRect(x: 0, y: 0, width: 95.4, height: 39),
+                              style: NodeStyle(fill: RGBAColor(red: 1, green: 0.4, blue: 0)))
+        glow.path.commands = [
+            .move(to: CGPoint(x: 47, y: 39)),
+            .cubic(control1: CGPoint(x: 74, y: 39), control2: CGPoint(x: 95.4, y: 36), to: CGPoint(x: 95.4, y: 21)),
+            .cubic(control1: CGPoint(x: 95.4, y: 5), control2: CGPoint(x: 74, y: 0), to: CGPoint(x: 47, y: 0)),
+            .cubic(control1: CGPoint(x: 21, y: 0), control2: CGPoint(x: 0, y: 5), to: CGPoint(x: 0, y: 21)),
+            .cubic(control1: CGPoint(x: 0, y: 36), control2: CGPoint(x: 21, y: 39), to: CGPoint(x: 47, y: 39)),
+            .close
+        ]
+        let clip = CGRect(x: 39, y: -10, width: 68, height: 66)
+        glow.clip = NodeClip(path: NodeClip.vectorPath(CGPath(rect: clip, transform: nil)))
+        glow.filter = NodeFilter(region: CGRect(x: -23, y: -23, width: 141.4, height: 85),
+                                 primitives: [.init(kind: .blur, x: 7.4, y: 7.4)], linearRGB: false)
+        return glow
+    }
+
+    @Test func editedOvalStartsBlurAheadOfPaintOnlyWithinTheSurfaceBudget() {
+        let glow = editedOvalGlow()
+        let filters = FilterRenderer.Cache()
+        defer { filters.finishViewport() }
+        let strip = CGRect(x: 31, y: 58, width: 32, height: 5)
+        func prepare(_ shape: DesignNode, scale: CGFloat) -> UUID? {
+            FilterRenderer.prepareBlur([shape], scale: scale, viewport: strip, visible: { _ in true }, cache: filters)
+        }
+        var rotated = glow
+        rotated.rotation = 10
+        #expect(prepare(rotated, scale: 20) == nil)
+        var complex = glow
+        complex.path.commands += Array(repeating: .line(to: .zero), count: 59)
+        #expect(prepare(complex, scale: 20) == nil)
+        #expect(prepare(glow, scale: 25) == nil) // More than six million source pixels.
+        #expect(prepare(glow, scale: 20) == glow.id)
+    }
+
+    @Test(arguments: [9.0, 10.0])
+    func editedOvalBlurMatchesFullRenderAcrossTheClipEdge(zoom: Double) throws {
+        let glow = editedOvalGlow()
+        let page = DesignPage(nodes: [glow])
+        let rect = CGRect(x: 32, y: 32, width: 320, height: 192)
+        let pan = CGPoint(x: -283.5, y: -376.5)
+        let full = try render(page, pan: pan, zoom: zoom, visible: nil, filters: .init())
+        let transient = FilterRenderer.Cache()
+        let cropped = try render(page, pan: pan, zoom: zoom, visible: rect, filters: transient)
+        let pixels = viewport(full, rect: rect)
+        #expect(Set(pixels).count > 16)
+        #expect(Bool(viewport(cropped, rect: rect) == pixels))
+        #expect(transient.image(for: glow, scale: 2 * zoom) == nil)
+    }
+
     @Test func onlyOneVisibleIndependentBlurStartsAheadOfSiblingPaints() throws {
         var glow = DesignNode(kind: .ellipse, frame: CGRect(x: 0, y: 0, width: 58, height: 32),
             style: NodeStyle(fill: RGBAColor(red: 1, green: 0.45, blue: 0, alpha: 0.7)))

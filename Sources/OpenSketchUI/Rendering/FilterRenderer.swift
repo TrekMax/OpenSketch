@@ -468,7 +468,10 @@ extension FilterRenderer {
                     continue
                 }
                 let region = filter.region
-                guard node.children.isEmpty, node.kind == .ellipse || node.kind == .rectangle,
+                // An edited oval is a path. Limit speculative rasterization to
+                // short outlines so a complex drawing cannot delay its siblings.
+                let simplePath = node.kind == .path && (1...64).contains(node.path.commands.count)
+                guard node.children.isEmpty, node.kind == .ellipse || node.kind == .rectangle || simplePath,
                       node.image == nil, node.style.shadows == nil, node.style.fillPattern == nil,
                       node.style.lowerFills == nil, region.intersects(local),
                       let blur = filter.singleSRGBSourceBlur, blur.x == blur.y, blur.x > 0,
